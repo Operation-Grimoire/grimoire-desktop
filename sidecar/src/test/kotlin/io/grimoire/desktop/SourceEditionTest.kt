@@ -4,6 +4,7 @@ import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.LocalBooks
 import io.grimoire.reading.sync.QueuedEdit
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncDevice
@@ -25,7 +26,8 @@ import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 
 /**
- * Another edition of the same EPUB from a source. Its chapters have the addresses `<novel>/<position>`; what the
+ * Another edition of the same EPUB from a source, without lasting addresses ([SourceBookMoveTest] has those). Its
+ * chapters have the addresses `<novel>/<position>`; what the
  * reader has follows the chapter, and what is in doubt stays beside the list. Android's `SourceEditionTest`.
  */
 class SourceEditionTest {
@@ -139,7 +141,9 @@ class SourceEditionTest {
         Files.write(file, EpubSourceTest.book(chapters.map { it.title to (it.content.single() as PageContent.Text).text }))
         if (book(key) == null) remember(key, io.grimoire.api.model.novel.Novel("/n/1", "Treasure Island", io.grimoire.api.model.lang.Language.EN), emptyList())
         favorite(key, true)
-        return checkNotNull(keepSourceEpub(key, file, "Treasure Island", now, account))
+        // As versions before the lasting addresses took a file, and as one that cannot have them is taken now.
+        val (novel, parsed) = parseSourceEpub(file, key.url, "Treasure Island")
+        return checkNotNull(storeSourceEpub(key, novel, parsed, now, file, Files.newInputStream(file).use(LocalBooks::sha256), account))
     }
 
     @Test fun backupMarksAtReusedAndMissingAddressesStayBesideTheFileUntilTheirChaptersReturn() {

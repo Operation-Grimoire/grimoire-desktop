@@ -264,7 +264,7 @@ class SyncSchemaMigrationTest {
         val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet()
         val expected = SyncSchema.statements.mapNotNull { Regex("CREATE TABLE IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1) } +
             listOf("sync_changes", "sync_category_rows", "book_locker_files", "sync_read_requests", "sync_held_places",
-                "sync_history", "sync_reentry", "sync_retractions")
+                "sync_history", "sync_reentry", "sync_retractions", "epub_numbers", "epub_moves", "numbered_marks", "sync_devices")
         assertTrue("$tables", tables.containsAll(expected))
         val categories = db.query("SELECT sql FROM sqlite_master WHERE name='categories'") { it.getString(1) }.single()
         assertFalse(categories, categories.contains("UNIQUE"))
@@ -635,6 +635,41 @@ class SyncSchemaMigrationTest {
                 }
             }
         }
+    }
+
+    /** Version 27 keeps what the old chapter numbers of a source EPUB mean. It changes nothing in the library by itself. */
+    @Test fun version26GainsTheOldChapterNumbers() {
+        val dir = temp.newFolder().toPath()
+        val key = NovelKey(17, "/n/1")
+        val book = NumberedBook(NumberedBook.PERSUASION, temp.newFile().toPath())
+        val before = LocalLibrary(dir).use { library ->
+            with(NumberedBook) { library.storeNumbered(key, book) }
+            library.markChapters(listOf(ChapterKey(key, "/n/1/1")), true, 5L)
+            library.book(key)
+        }
+        // The database the released 0.1.0-alpha.32 wrote.
+        val added = listOf("epub_numbers", "epub_moves", "numbered_marks", "sync_devices")
+        val triggers = listOf("numbered_mark_read", "numbered_mark_place", "numbered_mark_begun", "numbered_mark_asked")
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            triggers.forEach { db.execute("DROP TRIGGER $it") }
+            added.forEach { db.execute("DROP TABLE $it") }
+            db.execute("PRAGMA user_version=26")
+        }
+        repeat(2) {
+            LocalLibrary(dir).use { library ->
+                assertEquals(27L, DESKTOP_SCHEMA_VERSION)
+                library.extensionRead { db ->
+                    assertEquals(27L, db.scalar("PRAGMA user_version"))
+                    for (table in added) assertEquals(table, 0L, db.scalar("SELECT COUNT(*) FROM $table"))
+                    assertEquals(triggers.toSet(), db.query("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'numbered_mark_*'") { it.getString(1) }.toSet())
+                }
+                assertEquals(before, library.book(key))
+                assertFalse(library.hasLastingChapters(key))
+            }
+        }
+        // The version before refuses a library whose chapters may have other addresses, as this one refuses a later one.
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { it.execute("PRAGMA user_version=28") }
+        org.junit.Assert.assertThrows(UnsupportedDesktopDatabaseException::class.java) { LocalLibrary(dir) }
     }
 
     private fun downgradeToVersionTwelve(dir: Path) {

@@ -1,0 +1,445 @@
+package io.grimoire.desktop
+
+import io.grimoire.desktop.NumberedBook.Companion.PERSUASION
+import io.grimoire.desktop.NumberedBook.Companion.storeNumbered
+import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.epub.NumberingApp
+import io.grimoire.reading.sync.PushResponse
+import io.grimoire.reading.sync.RemoteFailure
+import io.grimoire.reading.sync.StampedEdit
+import io.grimoire.reading.sync.StampedHiddenLock
+import io.grimoire.reading.sync.SyncDevice
+import io.grimoire.reading.sync.SyncEdit
+import io.grimoire.reading.sync.SyncEngine
+import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncRecord
+import io.grimoire.reading.sync.SyncRecords
+import io.grimoire.reading.sync.SyncRemote
+import io.grimoire.reading.sync.SyncRemoteException
+import io.grimoire.reading.sync.SqlSyncStore
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.util.Random
+
+/**
+ * Source EPUBs that earlier versions of the two apps numbered differently, on devices of one account that move to the
+ * lasting addresses at different times, or never. As Android's `NumberedBooksTest`.
+ */
+class NumberedBooksTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private val counted = listOf(BookPage("Cover"), BookPage("Volume 1", text = false)) + (1..3).map { BookPage("Chapter $it") } +
+        BookPage("Volume 2", text = false) + (1..3).map { BookPage("Chapter $it") }
+    /** The way of Northanger Abbey: every page is called like the book. */
+    private val alike = listOf(BookPage("Northanger Abbey"), BookPage("Northanger Abbey", text = false)) + List(5) { BookPage("Northanger Abbey") }
+
+    private var service = FakeSyncService()
+    /** The answer to the next push is lost. */
+    private var loses = false
+    private val remote = object : SyncRemote {
+        override suspend fun register(deviceId: String, device: SyncDevice) = service.remote.register(deviceId, device)
+        override suspend fun pull(deviceId: String, cursor: String?, limit: Int) = service.remote.pull(deviceId, cursor, limit)
+        override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>) = push(deviceId, clientToken, edits, null)
+        override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>, hiddenLock: StampedHiddenLock?): PushResponse {
+            val answer = service.remote.push(deviceId, clientToken, edits, hiddenLock)
+            if (loses) { loses = false; throw SyncRemoteException(RemoteFailure.UNAVAILABLE) }
+            return answer
+        }
+    }
+    private val open = ArrayList<LocalLibrary>()
+    @After fun close() = open.forEach { it.close() }
+    private var seed = 5L
+    /** The times of two things that are done one after the other differ. */
+    private fun advance(): Long { Thread.sleep(3); return System.currentTimeMillis() }
+    private fun restart() { service = FakeSyncService() }
+    private val files = HashMap<List<BookPage>, NumberedBook>()
+
+    private inner class Device(pages: List<BookPage>, val computer: Boolean, has: Boolean = true) :
+        LibraryRows(LocalLibrary(temp.newFolder().toPath()).also { open += it }) {
+        val book = files.getOrPut(pages) { NumberedBook(pages, temp.newFile().toPath()) }
+        private val app = if (computer) NumberingApp.COMPUTER else NumberingApp.PHONE
+        private val own = book.listOf(app)
+        val key = key(1)
+        private val database = DesktopSyncDatabase(library)
+        private val mirror = DesktopLibraryMirror(Random(++seed))
+        private var engine = engine()
+        private fun engine() = SyncEngine("owner", syncDevice("1.0"), SqlSyncStore(database, mirror), remote, random = Random(++seed))
+
+        init {
+            library.setHistoryRecording(true)
+            runBlocking { database.transaction { mirror.install(it) } }
+            if (has) library.storeNumbered(key, book, app)
+            else library.rememberSourceBook(key, book.now.novel.copy(url = key.url)).also { library.favorite(key, true) }
+        }
+
+        fun <T> sql(read: (JdbcSyncSql) -> T): T = library.extensionRead { read(JdbcSyncSql(it)) }
+        val moved get() = library.hasLastingChapters(key)
+        fun move() {
+            val now = advance()
+            if (computer && library.sourceOriginal(key) != null) assertTrue(library.moveSourceBook(key))
+            else library.storeSourceEpub(key, book.now.novel, book.now.chapters, now, book.path, book.hash, null, if (computer) book.now.addresses else book.ofPhone)
+            assertTrue(moved)
+        }
+        fun sync() { advance(); assertEquals(0, runBlocking { engine.sync() }.rejected) }
+        fun signOut() = runBlocking { database.transaction { LibraryAccount(it).leave() } }
+        fun signIn() {
+            runBlocking { database.transaction { mirror.install(it) } }
+            engine = engine()
+            sync()
+        }
+        fun knows(vararg others: Device) = library.extensionWrite { db ->
+            NumberWriters.remember(JdbcSyncSql(db), others.associate { other ->
+                other.text("SELECT deviceId FROM sync_state")!! to
+                    if (other.computer == computer) SyncDevice.Platform.DESKTOP_LINUX else SyncDevice.Platform.ANDROID
+            })
+        }
+
+        fun has(page: Int) = moved || page in own
+        fun url(page: Int) = if (moved) book.addresses[page] else "${key.url}/${own.indexOf(page).also { check(it >= 0) }}"
+        fun pageOf(url: String): Int? = if (isAbsentChapter(url)) null else sourceChapterPlace(key.url, url)?.let(own::get) ?: book.addresses.indexOf(url)
+        private fun chapter(page: Int) = ChapterKey(key, url(page))
+        fun mark(page: Int, read: Boolean = true) = library.markChapters(listOf(chapter(page)), read, advance())
+        fun place(page: Int, at: Double) {
+            advance()
+            library.position(chapter(page), 0, 0, portable = PortableChapterProgress(at, 1, 0))
+            library.flush()
+        }
+        fun placeOf(page: Int) = library.chapterProgress(chapter(page)) ?: 0.0
+        fun open(page: Int) = library.recordOpenedChapter(DesktopOpenedChapter(chapter(page), "Book", book.pages[page].title, url(page) in library.book(key)!!.readChapters), advance())
+
+        private fun marked(mark: String) = sql { numberedMarks(it, key) }.filterValues { it == mark }.keys
+            .filterTo(HashSet()) { mark != PASSED || it in library.book(key)!!.incognitoMarks }
+        /** The pages that are read, without those the reader was only past. A page that has no chapter any more is -1. */
+        fun read(): Set<Int> = library.book(key)!!.let { it.readChapters - marked(PASSED) }.map { pageOf(it) ?: -1 }.toSortedSet()
+        fun passed(): Set<Int> = marked(PASSED).map { pageOf(it)!! }.toSortedSet()
+        fun doubted(): Set<Int> = marked(DOUBTED).map { pageOf(it)!! }.toSortedSet()
+        fun unread(): Int = library.book(key)!!.run { chapters.count { it.url !in readChapters } }
+
+        /** The page the account resumes at, as this device reads it. */
+        fun resume(): Int? = sql { sql ->
+            val novelId = SyncIds.novelId(key.sourceId, key.url)
+            val record = SyncRecords(sql).resume(novelId)?.let { SourceChapters(sql).here(key, it) } ?: return@sql null
+            library.book(key)!!.chapters.firstOrNull { SyncIds.chapterId(novelId, it.url) == record.chapterId }?.let { pageOf(it.url) }
+        }
+        /** The page that Continue opens here. */
+        fun goesOn(): Int? = library.book(key)!!.resumeChapterUrl?.let(::pageOf)
+    }
+
+    private fun settle(vararg devices: Device) {
+        repeat(4) { devices.forEach { it.sync() } }
+        val before = service.pushed.size
+        devices.forEach { it.sync(); assertEquals(emptyList<String>(), it.notes()) }
+        assertEquals("Sent again with no reader action", emptyList<SyncEdit>(), service.pushed.drop(before))
+    }
+    private fun records() = service.live().values.filterIsInstance<SyncRecord.ChapterState>()
+
+    @Test fun theTwoAppsNumberedTheseBooksDifferently() {
+        for (pages in listOf(PERSUASION, counted, alike)) {
+            val device = Device(pages, computer = true)
+            assertEquals(pages.indices.toList(), device.book.listOf(NumberingApp.PHONE))
+            assertEquals(pages.indices.filter { pages[it].text }, device.book.listOf(NumberingApp.COMPUTER))
+            assertEquals(pages.map { it.title }, device.book.now.chapters.map { it.title })
+        }
+    }
+
+    @Test fun everythingOfABookMovesWithItsTimes() {
+        val computer = Device(PERSUASION, computer = true)
+        computer.mark(2); computer.place(3, .4); computer.open(3); computer.mark(4); computer.mark(4, read = false)
+        settle(computer)
+        val then = records().associate { it.chapterTitle to it.hlc.wallMillis }
+        computer.mark(6) // Waits through the move.
+        computer.move()
+        // Page 5 is a heading before a chapter that was read.
+        assertEquals(setOf(2, 6), computer.read())
+        assertEquals(.4, computer.placeOf(3), 1e-6)
+        assertEquals(3, computer.goesOn())
+        assertEquals(3, computer.resume())
+        assertEquals(emptySet<Int>(), computer.doubted())
+        settle(computer)
+        val now = records().filter { it.chapterUrl.startsWith("epub:") }
+        assertEquals(setOf("Kellynch", "Uppercross", "Lyme", "Bath"), now.map { it.chapterTitle }.toSet())
+        for (record in now) if (record.chapterTitle != "Bath") assertEquals(record.chapterTitle, then[record.chapterTitle], record.hlc.wallMillis)
+        computer.library.keepSourceEpub(computer.key, computer.book.path, "Book", advance())
+        settle(computer)
+        assertEquals(setOf(2, 6), computer.read())
+    }
+
+    @Test fun bothMoveInEitherOrder() {
+        for (pages in listOf(PERSUASION, counted)) for (phoneFirst in listOf(true, false)) {
+            restart()
+            val what = "${pages.first().title}, phone first: $phoneFirst"
+            val phone = Device(pages, computer = false)
+            val computer = Device(pages, computer = true)
+            phone.mark(7); phone.place(3, .4); computer.mark(8)
+            settle(phone, computer)
+            computer.mark(2)
+            val (a, b) = if (phoneFirst) phone to computer else computer to phone
+            a.move(); settle(a, b); b.move(); settle(b, a)
+            assertEquals(what, setOf(2, 7, 8), phone.read())
+            assertEquals(what, setOf(2, 7, 8), computer.read())
+            for (device in listOf(phone, computer)) assertEquals(what, .4, device.placeOf(3), 1e-6)
+        }
+    }
+
+    @Test fun anOldDeviceIsUnderstoodAndShowsNothingWrong() {
+        for (phoneMoves in listOf(true, false)) {
+            restart()
+            val what = "phone moves: $phoneMoves"
+            val moves = Device(PERSUASION, computer = !phoneMoves)
+            val old = Device(PERSUASION, computer = phoneMoves)
+            moves.mark(7); settle(moves, old); moves.move(); settle(moves, old)
+            old.mark(4); old.place(6, .5); settle(old, moves)
+            assertEquals(what, setOf(4, 7), moves.read())
+            assertEquals(what, .5, moves.placeOf(6), 1e-6)
+            val before = old.read()
+            moves.mark(3); settle(moves, old)
+            assertEquals(what, before, old.read())
+            old.mark(4, read = false); settle(old, moves)
+            assertEquals("$what: a later unread there", setOf(3, 7), moves.read())
+            moves.mark(4); settle(moves, old)
+            old.move(); settle(old, moves)
+            assertEquals(what, setOf(3, 4, 7), old.read())
+            assertEquals(what, moves.read(), old.read())
+        }
+    }
+
+    @Test fun aNewDeviceReadsWhatTheAccountHasUnderNumbers() {
+        val phone = Device(PERSUASION, computer = false)
+        val computer = Device(PERSUASION, computer = true)
+        phone.mark(7); computer.mark(8); phone.place(3, .4); computer.open(4)
+        settle(phone, computer)
+        val fresh = Device(PERSUASION, computer = true, has = false)
+        settle(fresh)
+        fresh.library.keepSourceEpub(fresh.key, fresh.book.path, "Book", advance())
+        settle(fresh)
+        assertEquals(setOf(7, 8), fresh.read())
+        assertEquals(.4, fresh.placeOf(3), 1e-6)
+        assertEquals(4, fresh.resume())
+        assertEquals(4, fresh.goesOn())
+    }
+
+    @Test fun continueGoesToTheChapterTheOldNumberMeant() {
+        for (phoneMoves in listOf(true, false)) {
+            restart()
+            val what = "phone moves: $phoneMoves"
+            val phone = Device(PERSUASION, computer = false)
+            val computer = Device(PERSUASION, computer = true)
+            phone.open(2); settle(phone, computer)
+            computer.open(7); settle(computer, phone)
+            val (moves, other) = if (phoneMoves) phone to computer else computer to phone
+            moves.move(); settle(moves, other)
+            assertEquals(what, 7, moves.resume())
+            assertEquals(what, 7, moves.goesOn())
+            other.open(3); settle(other, moves)
+            assertEquals(what, 3, moves.resume())
+            assertEquals(what, 3, moves.goesOn())
+        }
+    }
+
+    /** A number that names one chapter on the phone and the next one on the computer. */
+    @Test fun aContinueOfThePhoneNeverBecomesTheChapterAfterIt() {
+        val titles = listOf(BookPage("Persuasion"), BookPage("Volume 1", text = false)) + (1..12).map { BookPage("Chapter $it") } +
+            BookPage("Volume 2", text = false) + (1..12).map { BookPage("Chapter $it") }
+        for (syncedBefore in listOf(true, false)) {
+            restart()
+            val phone = Device(titles, computer = false)
+            val computer = Device(titles, computer = true)
+            // "Chapter 7" of the second volume: by its number, the computer had "Chapter 9" there.
+            val page = titles.indexOfLast { it.title == "Chapter 7" }
+            phone.open(page); settle(phone)
+            if (syncedBefore) settle(computer)
+            computer.move()
+            settle(computer)
+            assertEquals("synced before: $syncedBefore", page, computer.resume())
+            assertEquals("synced before: $syncedBefore", page, computer.goesOn())
+            val said = service.pushed.filterIsInstance<SyncEdit.PutResume>().mapNotNull { it.chapterTitle }.toSet()
+            assertEquals(setOf("Chapter 7"), said)
+            phone.move(); settle(phone, computer)
+            assertEquals(page, phone.resume())
+        }
+    }
+
+    /** The move, or what the old computer does, falls into the time without an account. */
+    @Test fun aSignOutInBetween() {
+        for (heard in listOf(false, true)) for (movesSignedOut in listOf(false, true)) {
+            restart()
+            val what = "heard $heard, moves signed out $movesSignedOut"
+            val computer = Device(PERSUASION, computer = true)
+            val phone = Device(PERSUASION, computer = false)
+            computer.mark(2); computer.open(3); settle(computer, phone)
+            if (!movesSignedOut) computer.move()
+            fun phoneReadsOn() { phone.mark(3); phone.open(7); settle(phone) }
+            if (heard) { phoneReadsOn(); computer.sync() }
+            computer.signOut()
+            if (!heard) phoneReadsOn()
+            if (movesSignedOut) computer.move()
+            computer.mark(4); computer.open(3)
+            computer.signIn()
+            settle(computer, phone)
+            assertEquals(what, setOf(2, 3, 4), computer.read())
+            // Shown as read when it was opened: a reread. Otherwise the computer was simply behind, also where it had the
+            // phone's mark only under a number that it could not read yet.
+            assertEquals(what, if (heard && !movesSignedOut) 3 else 7, computer.resume())
+            phone.move(); settle(phone, computer)
+            assertEquals(what, setOf(2, 3, 4), phone.read())
+            assertEquals(what, computer.resume(), phone.resume())
+        }
+    }
+
+    @Test fun equalTitlesNeedToKnowTheApp() {
+        for (known in listOf(true, false)) {
+            restart()
+            val computer = Device(alike, computer = true)
+            val phone = Device(alike, computer = false)
+            settle(computer, phone)
+            if (known) computer.knows(phone)
+            phone.mark(3); settle(phone, computer)
+            assertEquals("The old fault: another page with that name", setOf(4), computer.read())
+            computer.mark(6); settle(computer)
+            computer.move()
+            assertEquals("It stays here, and is no one else's", setOf(4), computer.doubted())
+            settle(computer)
+            assertEquals("The account is asked", !known, computer.sql(NumberWriters::asked).isNotEmpty())
+            assertEquals("known: $known", if (known) setOf(3, 4, 6) else setOf(4, 6), computer.read())
+            assertTrue(records().none { it.chapterUrl == computer.url(4) })
+            // The reader has the last word.
+            computer.mark(4); settle(computer)
+            assertEquals(emptySet<Int>(), computer.doubted())
+            assertTrue(records().single { it.chapterUrl == computer.url(4) }.read)
+            phone.mark(5); settle(phone, computer)
+            assertEquals(known, 5 in computer.read())
+        }
+    }
+
+    /** Which chapter a number without a title of its own means is not guessed, and nothing goes out for it. */
+    @Test fun aContinueInDoubtIsLeftAlone() {
+        val computer = Device(alike, computer = true)
+        val phone = Device(alike, computer = false)
+        phone.open(3); settle(phone, computer)
+        val before = service.pushed.size
+        computer.move(); settle(computer)
+        assertEquals(emptyList<SyncEdit>(), service.pushed.drop(before).filterIsInstance<SyncEdit.PutResume>())
+        computer.knows(phone)
+        computer.library.extensionWrite { DesktopLibraryMirror.numbersToRead(JdbcSyncSql(it), computer.key) }
+        settle(computer)
+        assertEquals(3, computer.resume())
+    }
+
+    @Test fun anotherDeviceOfTheSameAppIsNoDoubt() {
+        val one = Device(alike, computer = true)
+        val two = Device(alike, computer = true)
+        settle(one, two)
+        one.knows(two)
+        two.mark(4); settle(two, one)
+        one.move(); settle(one)
+        assertEquals(emptySet<Int>(), one.doubted())
+        assertEquals(setOf(4), one.read())
+    }
+
+    @Test fun aFinishedBookStaysFinishedAndNobodyElseHearsOfIt() {
+        val computer = Device(PERSUASION, computer = true)
+        PERSUASION.indices.filter { PERSUASION[it].text }.forEach { computer.mark(it) }
+        settle(computer)
+        computer.move()
+        assertEquals(setOf(1, 5), computer.passed())
+        assertEquals(0, computer.unread())
+        settle(computer)
+        assertTrue(records().none { it.chapterTitle.orEmpty().startsWith("Volume") })
+        assertEquals(0, computer.unread())
+        // Unread by hand ends it, and that is said.
+        computer.mark(5, read = false); settle(computer)
+        assertEquals(setOf(1), computer.passed())
+        assertEquals(1, computer.unread())
+
+        restart()
+        val partly = Device(PERSUASION, computer = true)
+        (0..3).filter { PERSUASION[it].text }.forEach { partly.mark(it) }
+        partly.move(); settle(partly)
+        assertEquals(setOf(1), partly.passed())
+        assertEquals(5, partly.unread())
+        assertTrue(records().none { it.chapterTitle.orEmpty().startsWith("Volume") })
+        // The place of the next chapter is where it was.
+        assertEquals("Lyme", partly.library.book(partly.key)!!.run { chapters.first { it.url !in readChapters } }.name)
+    }
+
+    @Test fun anUnreadMarkOfABookThatLeftTheLibraryFindsItsChapter() {
+        for (movesAway in listOf(true, false)) {
+            restart()
+            val phone = Device(PERSUASION, computer = false)
+            val computer = Device(PERSUASION, computer = true)
+            settle(computer, phone)
+            computer.library.favorite(computer.key, false); settle(computer, phone)
+            for (page in listOf(4, 7)) { computer.mark(page); computer.mark(page, read = false) }
+            assertEquals(2L, computer.long("SELECT COUNT(*) FROM sync_absent_marks"))
+            if (movesAway) computer.move()
+            service.pushed.clear()
+            phone.library.favorite(phone.key, true); phone.sync()
+            if (!movesAway) computer.move()
+            settle(computer)
+            val unread = service.pushed.filterIsInstance<SyncEdit.PutChapterState>().filter { it.read?.read == false }
+            assertEquals("moves away: $movesAway", setOf(computer.book.addresses[4], computer.book.addresses[7]), unread.map { it.chapterUrl }.toSet())
+            assertEquals(0L, computer.long("SELECT COUNT(*) FROM sync_absent_marks"))
+            assertEquals(emptySet<Int>(), computer.read())
+        }
+    }
+
+    @Test fun aPushThatIsRepeatedStillNamesTheOldNumber() {
+        val computer = Device(PERSUASION, computer = true)
+        computer.sync()
+        computer.mark(7)
+        loses = true
+        assertTrue(runCatching { computer.sync() }.exceptionOrNull() is SyncRemoteException)
+        val old = computer.url(7)
+        computer.move(); settle(computer)
+        assertEquals(setOf(old, computer.url(7)), records().filter { it.read }.map { it.chapterUrl }.toSet())
+        assertEquals(setOf(7), computer.read())
+    }
+
+    /** Whatever they do, in whatever order they move: nobody has a chapter read that no one read, and both agree at the end. */
+    @Test fun anyOrder() {
+        val names = mapOf("volumes" to PERSUASION, "counted" to counted, "alike" to alike)
+        for ((name, pages) in names) repeat(ROUNDS) { round ->
+            restart()
+            val random = Random(round * 7L + name.hashCode())
+            val phone = Device(pages, computer = false)
+            val computer = Device(pages, computer = true)
+            val devices = listOf(phone, computer)
+            val ever = HashSet<Int>()
+            val done = ArrayList<String>()
+            settle(phone, computer)
+            devices.forEach { it.knows(*(devices - it).toTypedArray()) }
+            repeat(16) {
+                val device = devices[random.nextInt(2)]
+                val who = if (device === phone) "phone" else "computer"
+                when (random.nextInt(9)) {
+                    0 -> if (!device.moved) { device.move(); done += "$who moves" }
+                    in 1..4 -> random.nextInt(pages.size).takeIf(device::has)?.let { page ->
+                        val read = random.nextInt(4) > 0
+                        if (read) ever += page
+                        device.mark(page, read)
+                        done += "$who marks $page $read"
+                    }
+                    else -> { device.sync(); done += "$who syncs" }
+                }
+            }
+            devices.forEach { if (!it.moved) it.move() }
+            settle(phone, computer)
+            for (device in devices) {
+                val sure = device.read() - device.doubted()
+                // Before the move the old fault could mark another page with the same name.
+                if (pages !== alike) assertTrue("$name $round: $sure of $ever $done", ever.containsAll(sure))
+            }
+            if (pages !== alike) assertEquals("$name $round $done", phone.read(), computer.read())
+            devices.forEach { it.library.close(); open -= it.library }
+        }
+    }
+
+    private companion object {
+        val ROUNDS = System.getenv("SYNC_FUZZ_SEEDS")?.toIntOrNull() ?: 15
+    }
+}

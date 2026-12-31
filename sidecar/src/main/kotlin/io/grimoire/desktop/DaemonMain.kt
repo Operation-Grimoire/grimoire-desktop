@@ -298,6 +298,8 @@ internal fun runDaemon(
             firstStateEmitted.await()
             runCatching { activeLibrary.rewrapEpubBooks { openChapter(activeModel.state.value)?.novel } }
                 .onFailure { stderr.println("Reading EPUBs again failed (${it.javaClass.simpleName})") }
+            runCatching { activeModel.moveSourceBooks() }
+                .onFailure { if (it is CancellationException) throw it else stderr.println("Moving source books failed (${it.javaClass.simpleName})") }
         }
         syncJob = daemonScope.launch {
             firstStateEmitted.await()

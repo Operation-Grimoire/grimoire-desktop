@@ -5,6 +5,7 @@ import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.*
+import io.grimoire.reading.epub.NumberingApp
 import io.grimoire.reading.sync.LocalBooks
 import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.place.ContinueChapter
@@ -56,6 +57,11 @@ private const val EPUB_TEXT = "epub_text"
 private const val EPUB_TEXT_VERSION = "reading-core-0.8-rich-1"
 private const val EPUB_TEXT_ATTEMPTS = "epub_text_attempts"
 private const val MAX_EPUB_UPGRADE_ATTEMPTS = 3
+private const val MAX_SOURCE_MOVES = 3
+
+/** How many downloads of a book, one after the other, an address on screen is followed through. */
+private const val MAX_CHAPTER_MOVES = 20
+private const val SQLITE_FULL = 13
 
 /**
  * How far in-chapter progress has to move to count for sync: one point of a hundred. Less is a scroll
@@ -1040,12 +1046,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             } else if (oldPages.map { it.content } != parsed.content) {
                 // An HTML-only upgrade must preserve exact paragraph and letter
                 // offsets, including positions at a paragraph boundary.
-                val formattingOnly = oldPages.size == newPages.size && oldPages.indices.all { i ->
-                    val old = oldPages[i].content
-                    val new = newPages[i].content
-                    old == new || old is PageContent.Text && new is PageContent.Text && old.text == new.text
-                }
-                if (!formattingOnly) {
+                if (!sameBlocks(oldPages, newPages)) {
                     moveCheckpointByLetters(chapterKey, oldPages, newPages)
                     if (updatedPosition?.chapterUrl == chapter.url) {
                         val mapped = mapParagraphByLetters(oldPages, newPages, updatedPosition.paragraph, updatedPosition.offset)
@@ -1063,6 +1064,13 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             changed = true
         }
         return changed
+    }
+
+    /** Whether the two texts differ in their formatting at most. */
+    private fun sameBlocks(old: List<NovelPage>, new: List<NovelPage>): Boolean = old.size == new.size && old.indices.all { i ->
+        val a = old[i].content
+        val b = new[i].content
+        a == b || a is PageContent.Text && b is PageContent.Text && a.text == b.text
     }
 
     /** Updates `contents` in place without touching `reading_checkpoints` (caller already migrated it) or `chapter_progress`. */
@@ -1406,14 +1414,128 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         validate: (Connection) -> Unit = {},
     ): SavedBook? {
         val hash = Files.newInputStream(path).use(LocalBooks::sha256)
-        val (epub, chapters) = parseSourceEpub(path, key.url, title)
-        return storeSourceEpub(key, epub, chapters, now, path, hash, automaticAccount, validate)
+        // What the old numbers mean is said best by the file they were made of, which another edition replaces.
+        if (sourceFileIdentity(key)?.first != hash) moveSourceBook(key)
+        val book = readSourceBook(path, hash, key.url, title, lasting = hasLastingChapters(key))
+        return storeSourceEpub(key, book.novel, book.chapters, now, path, hash, automaticAccount, book.addresses, validate)
+    }
+
+    /** Whether the chapters of the source EPUB at [key] left the numbers that earlier versions gave them. */
+    @Synchronized internal fun hasLastingChapters(key: NovelKey): Boolean = !closed && savedNumbers(JdbcSyncSql(db), key) != null
+
+    /** Where the chapters of source EPUBs went since the app started: what is on screen can still have their old addresses. */
+    private val movedChapters = HashMap<ChapterKey, String?>()
+
+    /** The address now of the chapter that was at [url] in the book at [key]: one it lists, or null. */
+    @Synchronized internal fun chapterNow(key: NovelKey, url: String): String? {
+        if (closed) return null
+        val listed = book(key)?.chapters?.mapTo(HashSet()) { it.url } ?: return null
+        var now = url
+        repeat(MAX_CHAPTER_MOVES) {
+            if (now in listed) return now
+            now = movedChapters[ChapterKey(key, now)] ?: return SourceChapters(JdbcSyncSql(db)).chapterAt(key, url, null, null, NumberingApp.COMPUTER)?.takeIf { it in listed }
+        }
+        return null
+    }
+
+    /**
+     * Source EPUBs with a kept file whose chapters only have the numbers of an earlier version. A file that failed
+     * [MAX_SOURCE_MOVES] times is left alone: its book keeps working by its numbers.
+     */
+    @Synchronized internal fun numberedSourceBooks(): List<NovelKey> = if (closed) emptyList() else db.query(
+        """SELECT f.source_id, f.novel_url FROM novel_files f JOIN books b USING(source_id, novel_url)
+           LEFT JOIN epub_moves m ON m.storedAs = f.storedAs
+           WHERE f.storedAs IS NOT NULL AND f.source_id != 0 AND COALESCE(m.attempts, 0) < $MAX_SOURCE_MOVES AND NOT EXISTS
+           (SELECT 1 FROM epub_numbers n WHERE n.source_id = f.source_id AND n.novel_url = f.novel_url) ORDER BY b.rowid""",
+    ) { NovelKey(it.getLong(1), it.getString(2)) }
+
+    /** Files whose move failed since the app started: they wait for the next start. */
+    private val failedMoves = HashSet<String>()
+
+    /** A kept source EPUB at [key], read to give its chapters their lasting addresses. */
+    internal class SourceMove(val key: NovelKey, val storedAs: String, val read: SourceBook)
+
+    /**
+     * Reads the kept file of the source EPUB at [key], whose chapters still have the numbers of an earlier version. Nothing
+     * is locked meanwhile. An attempt counts before it is made, so also when the app is closed in the middle of it; a full
+     * disk or a file that cannot be read now is none. Null when there is nothing to move, or it cannot.
+     */
+    internal fun readSourceMove(
+        key: NovelKey,
+        read: (Path, String, SavedBook) -> SourceBook = { path, hash, book -> readSourceBook(path, hash, book.key.url, book.novel.title) },
+    ): SourceMove? {
+        val (name, hash, book) = synchronized(this) {
+            if (key !in numberedSourceBooks()) return null
+            val name = sourceStoredName(key)?.takeIf { it !in failedMoves && Files.isRegularFile(sourceOriginals.resolve(it)) } ?: return null
+            countSourceMove(name, 1)
+            Triple(name, checkNotNull(sourceFileIdentity(key)).first, checkNotNull(book(key)))
+        }
+        val path = sourceOriginals.resolve(name)
+        val source = try {
+            if (Files.newInputStream(path).use(LocalBooks::sha256) != hash) null else read(path, hash, book)
+        } catch (failure: Throwable) {
+            // Only what the file itself is the reason of fails the same way each time.
+            val passing = failure is java.io.IOException && failure !is java.util.zip.ZipException && failure !is java.io.EOFException
+            sourceMoveFailed(name, failure, if (passing) -1 else 0)
+            return null
+        }
+        if (source?.addresses == null) {
+            sourceMoveFailed(name, null, MAX_SOURCE_MOVES)
+            return null
+        }
+        return SourceMove(key, name, source)
+    }
+
+    /** Moves what [readSourceMove] read: with all that names a chapter, or not at all. False when it did not, also while the book is [open]. */
+    @Synchronized internal fun applySourceMove(move: SourceMove, open: () -> Boolean = { false }): Boolean {
+        if (closed) return false
+        if (open() || sourceStoredName(move.key) != move.storedAs || hasLastingChapters(move.key)) {
+            countSourceMove(move.storedAs, -1)
+            return false
+        }
+        return try {
+            if (pendingPositions.isNotEmpty()) flush()
+            write(invalidatesPositionEligibility = true) {
+                val current = checkNotNull(book(move.key))
+                putSourceEpub(current, null, move.read.chapters, current.lastUpdated, move.read.addresses, same = true)
+                db.execute("DELETE FROM epub_moves WHERE storedAs = ?", move.storedAs)
+            }
+            true
+        } catch (failure: Exception) {
+            sourceMoveFailed(move.storedAs, failure, if ((failure as? java.sql.SQLException)?.errorCode == SQLITE_FULL) -1 else 0)
+            false
+        }
+    }
+
+    /** [readSourceMove] and [applySourceMove] at once, for a book that nothing on screen reads. */
+    internal fun moveSourceBook(key: NovelKey): Boolean = readSourceMove(key)?.let { applySourceMove(it) } == true
+
+    @Synchronized private fun sourceMoveFailed(name: String, failure: Throwable?, attempts: Int) {
+        // A class name only: a message could name the file.
+        System.err.println("Moving a source book failed (${failure?.javaClass?.simpleName ?: "Unreadable"})")
+        failedMoves += name
+        if (!closed) countSourceMove(name, attempts)
+    }
+
+    /** Forgets the attempts for files that no book has any more. */
+    @Synchronized internal fun forgetSourceMoves() {
+        if (closed) return
+        val gone = "storedAs NOT IN (SELECT storedAs FROM novel_files WHERE storedAs IS NOT NULL)"
+        if (db.query("SELECT 1 FROM epub_moves WHERE $gone") { true }.isNotEmpty()) write { db.execute("DELETE FROM epub_moves WHERE $gone") }
+    }
+
+    private fun countSourceMove(name: String, attempts: Int) {
+        if (attempts == 0) return
+        write {
+            db.execute("INSERT INTO epub_moves VALUES (?, ?) ON CONFLICT(storedAs) DO UPDATE SET attempts = MAX(0, attempts + excluded.attempts)",
+                name, attempts)
+        }
     }
 
     /**
      * Stores the book an [io.grimoire.api.source.epub.EpubSource] delivered for [key]: its chapters, each
-     * downloaded, as `<novel URL>/<index>` from 0, the URLs Android gives them, so read state syncs. [epub]
-     * is the parsed file; its title, author and language replace the stored ones when it has them, and its
+     * downloaded, at their [addresses], the same on Android, so read state syncs. Without those they are only numbered
+     * ([readSourceBook]). [epub] is the parsed file; its title, author and language replace the stored ones when it has them, and its
      * cover is used only when the source shows none. Downloading the book again keeps each chapter's state
      * where its title, or its place in a book of the same length, says it is the same chapter. A novel from
      * another device takes what was read there as its chapters arrive. Null when [key] is not stored.
@@ -1421,7 +1543,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun storeSourceEpub(
         key: NovelKey, epub: Novel, chapters: List<ImportedChapter>, now: Long,
         path: Path? = null, hash: String? = null, automaticAccount: String? = null,
-        validate: (Connection) -> Unit = {},
+        addresses: SourceAddresses? = null, validate: (Connection) -> Unit = {},
     ): SavedBook? {
         require(key.sourceId != ANDROID_LOCAL_SOURCE_ID && chapters.isNotEmpty())
         if (pendingPositions.isNotEmpty()) flush()
@@ -1431,8 +1553,12 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         try {
             write(invalidatesPositionEligibility = true) {
                 validate(db)
-                putSourceEpub(current, epub, chapters, now)
-                if (kept != null) retainSource(key, path!!, hash!!, epub.title, automaticAccount, previous, kept)
+                putSourceEpub(current, epub, chapters, now, addresses, same = previous != null && sourceFileIdentity(key)?.first == hash)
+                if (kept != null) {
+                    retainSource(key, path!!, hash!!, epub.title, automaticAccount, previous, kept)
+                    // The same file fails again each time.
+                    if (addresses == null) db.execute("INSERT OR REPLACE INTO epub_moves VALUES (?, ?)", kept, MAX_SOURCE_MOVES)
+                }
             }
         } catch (failure: Throwable) {
             // Not referenced by any book: nothing but this call knows of it.
@@ -1485,17 +1611,44 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             kept?.first ?: account, storedAs)
     }
 
-    /** [storeSourceEpub] for the stored book [current]. Callers hold a transaction. */
-    private fun putSourceEpub(current: SavedBook, epub: Novel, chapters: List<ImportedChapter>, now: Long) {
+    /**
+     * [storeSourceEpub] for the stored book [current]. Without an [epub] its details stay as they are. [same] says that the
+     * stored chapters were made of this very file. Callers hold a transaction.
+     */
+    private fun putSourceEpub(
+        current: SavedBook, epub: Novel?, chapters: List<ImportedChapter>, now: Long, addresses: SourceAddresses? = null, same: Boolean = false,
+    ) {
         val key = current.key
-        val listed = sourceEpubChapters(key.url, chapters)
+        val listed = sourceEpubChapters(key.url, chapters, addresses)
         // The rows take the addresses of this file: its chapters by what they say, and a title only when it is all there is.
-        val edition = SourceEdition.take(db, key, current.chapters, chapters)
+        val edition = SourceEdition.take(db, key, current.chapters, chapters, addresses, same)
         val stored = checkNotNull(book(key))
         // A novel from another device that had no chapters yet takes what was read there.
-        storeBook(key, stored, withEpubDetails(stored.novel, epub), listed, now)
-        listed.zip(chapters).forEach { (chapter, parsed) -> putImportedContent(key, chapter, parsed) }
+        storeBook(key, stored, if (epub == null) stored.novel else withEpubDetails(stored.novel, epub), listed, now)
+        listed.zip(chapters).forEach { (chapter, parsed) ->
+            if (addresses == null) putImportedContent(key, chapter, parsed) else putContentByLetters(key, chapter, parsed)
+        }
+        // Not the reader's marks: sync and backups never hear of them.
+        for (url in edition.passed) if (url !in stored.readChapters) storeCompletion(ReadingCompletionInput.MarkRead(ChapterKey(key, url), now), incognito = true)
         edition.note(db)
+        for ((old, new) in edition.moved) if (old != new) movedChapters[ChapterKey(key, old)] = new
+        if (addresses != null) DesktopLibraryMirror.takeNumbered(JdbcSyncSql(db), key)
+    }
+
+    /** Stores the text of a chapter whose saved places move by the letters before them: the old and the new reader can split it apart. */
+    private fun putContentByLetters(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
+        val chapterKey = ChapterKey(key, chapter.url)
+        val old = storedPages(chapterKey)
+        val new = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
+        if (old != null && old.map { it.content } != parsed.content && !sameBlocks(old, new)) {
+            moveCheckpointByLetters(chapterKey, old, new)
+            db.storedBook(key)?.let { book ->
+                val position = book.position?.takeIf { it.chapterUrl == chapter.url } ?: return@let
+                val (paragraph, offset) = mapParagraphByLetters(old, new, position.paragraph, position.offset)
+                db.putBook(book.copy(position = position.copy(paragraph = paragraph, offset = offset)))
+            }
+        }
+        putImportedContentInPlace(key, chapter, parsed)
     }
 
     private fun putImportedContent(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
@@ -1566,12 +1719,16 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 val old = book(backup.key)
                 val entry = when {
                     backup.key.sourceId == ANDROID_LOCAL_SOURCE_ID -> backup.onImportedBook(checkNotNull(old), numberings[backup.key])
-                    old != null -> db.bindBackup(backup, old, now, binding).onSourceBook(db, old)
+                    old != null -> db.bindBackup(backup, old, now, binding).onSourceBook(db, old, contents.app)
                     else -> db.bindBackup(backup, null, now, binding)
                 }
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
                 marked += restoreChapterValues(entry, stored, now)
+                for (page in backup.noteNumbers(db, old, checkNotNull(book(backup.key)), contents.app)) {
+                    storeCompletion(ReadingCompletionInput.MarkRead(page, now), incognito = true)
+                    putNumberedMark(JdbcSyncSql(db), page, PASSED)
+                }
                 entry.readChapters.mapTo(publicMarks) { ChapterKey(entry.key, it) }
                 entry.progress.filterValues { !it.privatePlace }.keys.mapTo(publicPlaces) { ChapterKey(entry.key, it) }
             }
@@ -2281,6 +2438,16 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }.toHashSet()
             val asked = requested.filter { it in targets }
             val chapters = changes.filter { it in targets }
+            // The reader's own word ends a doubt, also where nothing changes by it. Nobody heard of that mark before.
+            for (key in asked) {
+                val said = db.query("SELECT app FROM numbered_marks WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                    key.novel.sourceId, key.novel.url, key.url) { it.getString(1) }.singleOrNull() ?: continue
+                db.execute("DELETE FROM numbered_marks WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                    key.novel.sourceId, key.novel.url, key.url)
+                if (said == DOUBTED && (key.url in request.books.getValue(key.novel).readChapters) == read) {
+                    DesktopLibraryMirror.noteMarkedAgain(JdbcSyncSql(db), key)
+                }
+            }
             val captured = mutableSetOf<NovelKey>()
             val before = db.query("SELECT COALESCE(MAX(id),0) FROM sync_changes") { it.getLong(1) }.single()
             if (db.query("SELECT 1 FROM sync_state") { true }.isNotEmpty()) asked.groupBy { it.novel }.forEach { (novel, keys) ->
@@ -2393,7 +2560,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }
             else {
                 storeBook(move.to, present, move.novel, present?.chapters.orEmpty(), now)
-                putSourceEpub(requireNotNull(book(move.to)), move.file.epub, move.file.chapters, now)
+                putSourceEpub(requireNotNull(book(move.to)), move.file.epub, move.file.chapters, now, move.file.addresses,
+                    same = previous != null && sourceFileIdentity(move.to)?.first == move.file.hash)
                 retainSource(move.to, move.file.path, move.file.hash, move.file.epub.title, move.file.account, previous, kept!!)
             }
             val stored = requireNotNull(book(move.to))

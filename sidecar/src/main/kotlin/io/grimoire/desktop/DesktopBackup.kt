@@ -8,6 +8,8 @@ import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.epub.NumberingApp
+import io.grimoire.reading.epub.newPagesRead
 import io.grimoire.reading.anchor.LegacyReaderViewport
 import org.json.JSONArray
 import org.json.JSONObject
@@ -119,6 +121,8 @@ internal data class BackupContents(
     val nuBookmarks: List<JSONObject> = emptyList(),
     /** Android's manual NovelUpdates links ([ANDROID_NU_LINKS_PREFERENCE]). */
     val nuLinks: List<NuLink> = emptyList(),
+    /** The app that wrote the backup, when it says so. The two numbered the chapters of an EPUB differently. */
+    val app: NumberingApp? = null,
 )
 
 /**
@@ -179,6 +183,7 @@ internal fun readBackup(path: Path): BackupContents {
         nuBookmarks = restorableNuBookmarks(root.optJSONArray("nuBookmarks")),
         nuLinks = preferences.lastOrNull { it.key == ANDROID_NU_LINKS_PREFERENCE && it.type == "s" }
             ?.let { decodeAndroidNuLinks(it.value) }.orEmpty(),
+        app = NumberingApp.ofBackup(root.optNullableString("appVersionName")),
     )
 }
 
@@ -317,16 +322,20 @@ internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?
  * A source EPUB numbers chapters by position. As for a synced mark, a title from another
  * edition at that position is no evidence about the chapter here. Keep its reading beside
  * the list so a later file can find it by title. A backup never extends the file's list.
+ *
+ * An old number says which chapter it is by the lists saved with the book, as [app] counted.
  */
-internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook): BackupNovel {
+internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook, app: NumberingApp? = null): BackupNovel {
     val sources = SourceChapters(JdbcSyncSql(db))
     if (!sources.hasNovel(key)) return this
     val listed = book.chapters.associateBy { it.url }
     val targets = mutableMapOf<String, String>()
     for (chapter in chapters) {
         val url = chapter.url
-        val here = listed[url] ?: continue
-        if (sources.has(key, url) && !sources.isOfAnother(key, url, here.name, chapter.name, null)) targets[url] = url
+        val here = listed[url]
+        if (here == null) {
+            sources.chapterAt(key, url, chapter.name, null, app)?.takeIf { it in listed }?.let { targets[url] = it }
+        } else if (sources.has(key, url) && !sources.isOfAnother(key, url, here.name, chapter.name, null)) targets[url] = url
     }
     if (targets.size < chapters.size) {
         // Reserve exact matches first. A unique, non-counting title can also identify a moved chapter
@@ -351,9 +360,39 @@ internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook): BackupNo
             }
         }
     }
-    val resume = resumeChapterUrl?.let(targets::get)?.takeIf { it in listed }
-    return mapChapters(targets::get).copy(chapters = emptyList(), resumeChapterUrl = resume,
+    val resume = resumeChapterUrl?.let { targets[it] ?: sources.chapterAt(key, it, null, null, app) }?.takeIf { it in listed }
+    // An earlier version could list one document twice. Of its two entries the one that was read further says how far that was.
+    val said = targets.keys.groupBy(targets::getValue).values.mapTo(HashSet()) { same ->
+        same.maxWith(compareBy<String> { it in readChapters || it in incognitoRead }
+            .thenBy { it !in privateMarks && progress[it]?.privatePlace != true }.thenBy { progress[it]?.fraction ?: 0.0 })
+    }
+    return mapChapters { url -> targets[url]?.takeIf { url in said } }.copy(chapters = emptyList(), resumeChapterUrl = resume,
         resumeAbsent = resumeChapterUrl != null && resume == null)
+}
+
+/**
+ * What a restored backup with old chapter numbers leaves to be known: which [app] counted them, for the day the file of the
+ * novel comes, or with the file here already, the pages that app did not list and the reader was past. Those are returned,
+ * to be noted as [PASSED]. [old] is the novel as it was before, and [stored] as it is now.
+ */
+internal fun BackupNovel.noteNumbers(db: Connection, old: SavedBook?, stored: SavedBook, app: NumberingApp?): List<ChapterKey> {
+    val named = chapters.map { it.url } + readChapters + incognitoRead + progress.keys
+    val numbered = named.filterTo(LinkedHashSet()) { sourceChapterPlace(key.url, it) != null }
+    if (app == null || key.sourceId == ANDROID_LOCAL_SOURCE_ID || numbered.isEmpty()) return emptyList()
+    val sql = JdbcSyncSql(db)
+    val numbers = savedNumbers(sql, key)
+    if (numbers == null) {
+        val before = old?.let { it.readChapters + it.portableProgress.keys + listOfNotNull(it.position?.chapterUrl) }.orEmpty()
+        val listed = stored.chapters.mapTo(HashSet()) { it.url }
+        for (url in numbered) if (url in listed && url !in before) {
+            putNumberedMark(sql, ChapterKey(key, url), if (app == NumberingApp.COMPUTER) FROM_COMPUTER else FROM_PHONE)
+        }
+        return emptyList()
+    }
+    val counted = numbers.of(app)?.mapNotNullTo(HashSet()) { it.address } ?: return emptyList()
+    val touched = stored.portableProgress.keys + stored.firstReadAt.keys + stored.readChapters
+    return stored.chapters.newPagesRead { chapter -> if (chapter.url in counted) chapter.url in stored.readChapters else null }
+        .filter { it.url !in touched }.map { ChapterKey(key, it.url) }
 }
 
 internal fun BackupNovel.mapChapters(chapter: (String) -> String?): BackupNovel {

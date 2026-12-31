@@ -1,16 +1,22 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.epub.EpubNumbers
+import io.grimoire.reading.epub.NumberingApp
 import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncRecord
 import io.grimoire.reading.sync.SyncSql
 import io.grimoire.reading.sync.decodeHlc
 import io.grimoire.reading.sync.encodeHlc
 
 /**
- * The address of a chapter of a source EPUB is only its position in the file, and another device can have another
- * edition, with another chapter there. A record that names a chapter this computer never had there is about that one:
- * it is not applied here, and does not count for Continue. For one transaction. As Android's `SourceChapters`.
+ * An earlier version gave a chapter of a source EPUB only its position in the file for an address, and another device can
+ * have another edition, with another chapter there. A record that names a chapter this computer never had there is about
+ * that one: it is not applied here, and does not count for Continue.
+ *
+ * Once the chapters of a book have their lasting addresses, what comes under an old number is read by the lists that were
+ * saved then ([chapterAt]). For one transaction. As Android's `SourceChapters`.
  */
 internal class SourceChapters(private val sql: SyncSql) {
     /**
@@ -73,11 +79,81 @@ internal class SourceChapters(private val sql: SyncSql) {
     /** Whether a book is a source EPUB here. */
     fun hasNovel(key: NovelKey): Boolean = of(key).isNotEmpty()
 
+    private val numbers = HashMap<NovelKey, EpubNumbers?>()
+    private val marks = HashMap<NovelKey, HashMap<String, String>>()
+    private val said = HashMap<SyncRecord.Resume, SyncRecord.Resume>()
+    private val writers by lazy { NumberWriters(sql) }
+
+    private fun numbersOf(key: NovelKey): EpubNumbers? = numbers.getOrPut(key) { savedNumbers(sql, key) }
+
+    /** Whether the chapters of the book left the numbers of earlier versions. */
+    fun hasMoved(key: NovelKey): Boolean = numbersOf(key) != null
+
+    /** Whether [url] is an address that earlier versions gave a chapter of the book, and none has now. */
+    fun isEarlier(key: NovelKey, url: String): Boolean = sourceChapterPlace(key.url, url) != null && hasMoved(key)
+
+    /**
+     * The address of the chapter here that something under such an [earlier address][isEarlier] is about, or null when that
+     * is in doubt or in no list. The two apps numbered an EPUB differently: [hlc] says whose number it is, or [writer].
+     */
+    fun chapterAt(key: NovelKey, url: String, title: String?, hlc: Hlc?, writer: NumberingApp? = hlc?.let { writers.of(it.deviceId) }): String? =
+        sourceChapterPlace(key.url, url)?.let { numbersOf(key)?.chapterAt(it, title, writer) }
+
+    /** The same for a [record] of the account. When only the app that made it could say more, the account is asked which one that was. */
+    fun chapterOf(key: NovelKey, record: SyncRecord.ChapterState): String? =
+        chapterAt(key, record.chapterUrl, record.chapterTitle, record.hlc) ?: null.also { writers.ask(record.hlc.deviceId) }
+
+    /**
+     * Where the account resumes the book, as a chapter here: a device with an earlier version says it by an old number.
+     * When it is in doubt which chapter that is, only a title that no other has says more. The record as it is otherwise.
+     */
+    fun here(key: NovelKey, resume: SyncRecord.Resume): SyncRecord.Resume = said.getOrPut(resume) {
+        val url = earlierUrl(key, resume) ?: return@getOrPut resume
+        val now = chapterAt(key, url, resume.chapterTitle, resume.hlc)
+            ?: named(key, listed(key).associateWith { "" }, resume.chapterTitle) ?: return@getOrPut resume
+        resume.copy(chapterId = SyncIds.chapterId(resume.novelId, now), anchor = null)
+    }
+
+    private fun earlierUrl(key: NovelKey, resume: SyncRecord.Resume): String? =
+        numbersOf(key)?.numberOf(resume.chapterId, resume.novelId, key.url)?.let { "${key.url}/$it" }
+
+    /** The chapter here that [resume] names by an old number, without any doubt. Otherwise the account is asked as for [chapterOf]. */
+    fun certain(key: NovelKey, resume: SyncRecord.Resume): String? = earlierUrl(key, resume)?.let { url ->
+        chapterAt(key, url, resume.chapterTitle, resume.hlc) ?: null.also { writers.ask(resume.hlc.deviceId) }
+    }
+
+    private fun marksOf(key: NovelKey) = marks.getOrPut(key) { HashMap(numberedMarks(sql, key)) }
+
+    /**
+     * Whether the mark or place of the chapter came under an old number and may have been meant for another one. It stays
+     * on this computer until the reader does something to the chapter.
+     */
+    fun isDoubted(key: NovelKey, url: String): Boolean = marksOf(key)[url] == DOUBTED
+
+    /** Something that is about this very chapter came. */
+    fun endDoubt(key: NovelKey, url: String) {
+        if (!isDoubted(key, url)) return
+        marksOf(key).remove(url)
+        sql.execute("DELETE FROM numbered_marks WHERE source_id = ? AND novel_url = ? AND chapter_url = ?", listOf(key.sourceId, key.url, url))
+    }
+
+    /** Forgets what is known of the last decision about the chapter: the account took it back. */
+    fun undecided(key: NovelKey, url: String) {
+        val known = of(key)[url]?.takeIf { it.decision != null } ?: return
+        sql.execute(
+            "UPDATE source_chapter_identities SET others = ? WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+            listOf(known.others.filterNot { it.startsWith(DECIDED) }.joinToString("\n"), key.sourceId, key.url, url),
+        )
+        novels.remove(key)
+    }
+
     /**
      * Whether what has this [title] and stamp, at the address [url], is about another chapter than the one called
      * [name] here. [texts] are read only for a chapter an earlier version stored.
      */
     fun isOfAnother(key: NovelKey, url: String, name: String?, title: String?, hlc: Hlc?, texts: () -> List<String> = { emptyList() }): Boolean {
+        // Such an address names the file too, and in it no other chapter.
+        if (hasLastingAddress(url)) return false
         val known = of(key)[url] ?: return false
         if (hlc != null && known.others.isNotEmpty() && encodeHlc(hlc) in known.others) return true
         if (title == null || isTitleOf(known.titles + listOfNotNull(name), title)) return false

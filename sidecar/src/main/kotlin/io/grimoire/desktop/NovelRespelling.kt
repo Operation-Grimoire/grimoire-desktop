@@ -147,7 +147,10 @@ internal fun Connection.foldBook(from: NovelKey, into: NovelKey) {
     for (url in urls("chapter_progress", from) intersect urls("chapter_progress", into)) {
         drop("chapter_progress", if (takeOldProgress) into else from, url)
     }
-    for (table in listOf("library_updates", "download_queue")) {
+    val chapterNotes = listOf("source_chapter_identities", "numbered_marks").filter { table ->
+        query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table) { true }.isNotEmpty()
+    }
+    for (table in listOf("library_updates", "download_queue") + chapterNotes) {
         for (url in urls(table, from) intersect urls(table, into)) drop(table, from, url)
     }
 
@@ -157,6 +160,7 @@ internal fun Connection.foldBook(from: NovelKey, into: NovelKey) {
         execute("UPDATE update_issues SET source_id=?, novel_url=? WHERE source_id=? AND novel_url=?", into.sourceId, into.url, from.sourceId, from.url)
     }
     moveSourceFile(from, into)
+    moveNumbers(from, into)
     execute("DELETE FROM books WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
     moveNuLink(from, into)
 }

@@ -1,0 +1,52 @@
+package io.grimoire.desktop
+
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.epub.EpubNumbers
+import io.grimoire.reading.epub.NumberedEpubLists
+import io.grimoire.reading.epub.NumberingApp
+import io.grimoire.reading.sync.LocalBooks
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** A document of a source EPUB: what it is called, and whether it has more than a heading. Only Android listed one without. */
+internal class BookPage(val title: String, val text: Boolean = true)
+
+/** A source EPUB on disk, with what each version of the two apps makes of it. */
+internal class NumberedBook(val pages: List<BookPage>, val path: Path) {
+    init {
+        Files.write(path, EpubSourceTest.book(pages.mapIndexed { i, page ->
+            page.title to if (page.text) "<p>What page $i of ${page.title} tells, at some length.</p><p>And more of it.</p>" else ""
+        }))
+    }
+
+    val hash: String = Files.newInputStream(path).use(LocalBooks::sha256)
+    val now: SourceBook = readSourceBook(path, hash, "/n/1", "Book")
+    val addresses: List<String> = checkNotNull(now.addresses).addresses
+
+    /** The pages in the list of a version before the lasting addresses. */
+    fun listOf(app: NumberingApp): List<Int> = NumberedEpubLists.of(path.toFile(), app)!!.map { old -> now.chapters.indexOfFirst { it.file == old.file } }
+
+    /** The address book as the other app has it: to the code here, its own list is always the one of the computer. */
+    val ofPhone: SourceAddresses = SourceAddresses(addresses, checkNotNull(EpubNumbers.decode(now.addresses!!.numbers.encode()
+        .replace("\"phone\"", "\"other\"").replace("\"computer\"", "\"phone\"").replace("\"other\"", "\"computer\""))))
+
+    companion object {
+        /** The way of Persuasion: Desktop left the headings of the volumes out. */
+        val PERSUASION = listOf(
+            BookPage("Persuasion"), BookPage("Volume the First", text = false), BookPage("Kellynch"), BookPage("Uppercross"), BookPage("Lyme"),
+            BookPage("Volume the Second", text = false), BookPage("Bath"), BookPage("The Letter"), BookPage("Finis"),
+        )
+
+        /** As versions before the lasting addresses stored [book]; without [noted], as one before chapter identities did. */
+        fun LocalLibrary.storeNumbered(key: NovelKey, book: NumberedBook, app: NumberingApp = NumberingApp.COMPUTER, noted: Boolean = true) {
+            val (novel, chapters) = parseSourceEpub(book.path, key.url, "Book")
+            if (book(key) == null) rememberSourceBook(key, novel.copy(url = key.url))
+            favorite(key, true)
+            storeSourceEpub(key, novel, if (app == NumberingApp.COMPUTER) chapters else book.listOf(app).map { book.now.chapters[it] }, 1L, book.path, book.hash)
+            extensionWrite {
+                it.execute("DELETE FROM epub_moves")
+                if (!noted) it.execute("DELETE FROM source_chapter_identities")
+            }
+        }
+    }
+}

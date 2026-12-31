@@ -93,6 +93,10 @@ internal object DesktopSyncSchema {
             FOREIGN KEY (source_id, novel_url) REFERENCES books(source_id, novel_url) ON UPDATE CASCADE ON DELETE CASCADE
         )
         """,
+        CREATE_EPUB_NUMBERS,
+        CREATE_EPUB_MOVES,
+        CREATE_NUMBERED_MARKS,
+        CREATE_SYNC_DEVICES,
         // The chapters the user marked read or unread by a command, and when: a mark another device made
         // before it can still arrive after it (see [DesktopLibraryMirror]). The last command counts.
         """

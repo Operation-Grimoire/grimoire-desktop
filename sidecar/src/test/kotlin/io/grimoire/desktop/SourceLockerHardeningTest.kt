@@ -224,7 +224,7 @@ class SourceLockerHardeningTest {
                 assertTrue(sync.downloadAndRead(key))
                 val reader = withTimeout(5000) { model.state.first { it.view == View.READER } }
                 assertEquals(key, reader.book?.key)
-                assertEquals("/n/1/0", reader.chapter?.url)
+                assertEquals(reader.book?.chapters?.first(), reader.chapter)
             } finally { model.close() }
         }
     }
@@ -244,14 +244,16 @@ class SourceLockerHardeningTest {
             // Another edition without the chapter that was read: what was read stays beside the list, not in it.
             val other = Files.write(temp.newFile("changed.epub").toPath(), EpubSourceTest.book(listOf("One" to "Here")))
             val replaced = d.library.keepSourceEpub(key, other, "Book", 4L)!!
-            assertEquals(listOf("/n/1/0"), replaced.chapters.map { it.url })
+            assertEquals(listOf("One"), replaced.chapters.map { it.name })
+            assertTrue(replaced.chapters.all { hasLastingAddress(it.url) })
             assertTrue(replaced.readChapters.isEmpty())
             assertEquals(1L, d.long("SELECT count(*) FROM source_chapter_identities WHERE listed=0"))
             assertEquals(1L, d.long("SELECT count(*) FROM reading_states WHERE chapter_url GLOB 'absent:*'"))
             assertEquals(-1L, Files.mismatch(other, d.library.sourceOriginal(key)!!))
             // The file with that chapter again lists it, and what was read of it is its own again.
             val again = d.library.keepSourceEpub(key, path, "Book", 5L)!!
-            assertEquals(before.readChapters, again.readChapters)
+            assertEquals(setOf("/n/1/1"), before.readChapters)
+            assertEquals(setOf(again.chapters[1].url), again.readChapters)
             assertEquals(0L, d.long("SELECT count(*) FROM source_chapter_identities WHERE listed=0"))
             assertTrue(d.view().localMatchesCloud)
         }
@@ -340,14 +342,15 @@ class SourceLockerHardeningTest {
                 val next = SyncIds.novelId(relative.sourceId, relative.url)
                 d.books.automatic(true)
                 d.library.keepSourceEpub(absolute, path, "Book", 1L, "A")
-                d.library.markChapters(listOf(ChapterKey(absolute, "${absolute.url}/1")), true, 2L)
+                val second = d.library.book(absolute)!!.chapters[1].url
+                d.library.markChapters(listOf(ChapterKey(absolute, second)), true, 2L)
                 d.store.transaction { enqueue(SyncEdit.PutNovel(old, absolute.sourceId, absolute.url, file = file), stamp, null) }
                 d.exec("INSERT INTO book_locker_files VALUES('A',?,'local')", old)
                 d.library.foldBooks(mapOf(absolute to relative))
                 assertNull(d.library.book(absolute))
                 assertEquals(-1L, Files.mismatch(path, d.library.sourceOriginal(relative)!!))
-                assertTrue("${relative.url}/1" in d.library.book(relative)!!.readChapters)
-                assertNotNull(d.library.downloaded(ChapterKey(relative, "${relative.url}/1")))
+                assertTrue(second in d.library.book(relative)!!.readChapters)
+                assertNotNull(d.library.downloaded(ChapterKey(relative, second)))
                 assertEquals("A", d.text("SELECT uploadAccount FROM novel_files WHERE novelId=? AND autoUpload=1", next))
                 assertEquals("local", d.text("SELECT state FROM book_locker_files WHERE novelId=?", next))
                 assertEquals(0L, d.long("SELECT count(*) FROM sync_outbox WHERE record=?", old))

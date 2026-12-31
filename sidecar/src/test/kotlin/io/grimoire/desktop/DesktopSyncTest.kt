@@ -103,6 +103,8 @@ class DesktopSyncTest {
                                 else -> error("No test sends $kind")
                             }
                             pushed += "$account ${edit.optString("novelUrl").ifEmpty { record }}"
+                            // A record says what the chapter is, an edit what the reader did.
+                            edit.optJSONObject("read")?.let { edit.put("read", it.getBoolean("read")) }
                             edit.put("seq", ++seq)
                             val wrapped = JSONObject().put(record, edit)
                             val key = "$record:" + (edit.optString("chapterId").ifEmpty {
@@ -593,6 +595,57 @@ class DesktopSyncTest {
                 instead = { null }
             }
         }
+    }
+
+    // ---- Which app counted the chapters of a source EPUB ----
+
+    /** Another device's mark under an old chapter number, in a novel whose pages all have the same name. */
+    private fun numberedRead(n: Int, device: String, seq: Int): String {
+        val novel = SyncIds.novelId(LibraryRows.SOURCE, "/n/1")
+        val url = "/n/1/$n"
+        return """{"chapterState":{"chapterId":"${SyncIds.chapterId(novel, url)}","novelId":"$novel","chapterUrl":"$url","read":true,
+            "chapterTitle":"Tales","seq":$seq,"hlc":{"wallMillis":1700000000000,"counter":0,"deviceId":"$device"}}}"""
+    }
+
+    @Test fun theAccountSaysWhichAppCountedTheChapters() {
+        val install = Install()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/1")
+        // Android listed the second page, which has only a heading.
+        val book = NumberedBook(List(6) { BookPage("Tales", text = it != 1) }, temp.newFile().toPath())
+        with(NumberedBook) { install.rows.library.storeNumbered(key, book) }
+        assertTrue(install.rows.library.moveSourceBook(key))
+        val changes = CopyOnWriteArrayList(listOf(novel("/n/1", 89), numberedRead(4, "dev_phone", 90), numberedRead(2, "dev_gone", 91)))
+        var answers = 0
+        instead = { request ->
+            when {
+                request.path!!.startsWith("/v1/devices?") -> when (answers++) {
+                    0 -> MockResponse().setResponseCode(503)
+                    1 -> MockResponse().setBody("""{"devices":[{"id":"dev_pc","platform":"desktop_linux","appVersion":"1.0","createdAt":"2026-12-01T00:00:00Z"}],"nextToken":"more"}""")
+                    else -> MockResponse().setBody("""{"devices":[{"id":"dev_phone","platform":"android","appVersion":"1.0","createdAt":"2026-12-01T00:00:00Z"}]}""")
+                }
+                request.path!!.startsWith("/v1/sync/changes") && changes.isNotEmpty() -> MockResponse().setBody(
+                    """{"changes":[${changes.joinToString(",")}],"cursor":"c1","upToDate":true,"serverTime":"2026-12-15T00:00:00Z"}""").also { changes.clear() }
+                else -> null
+            }
+        }
+        fun read() = install.rows.library.book(key)!!.run { chapters.indices.filter { chapters[it].url in readChapters } }
+        fun asked() = requests.count { it.endsWith("GET /v1/devices") }
+        install.running {
+            install.synced("acct_a")
+            withTimeout(10_000) { while (answers < 1) delay(10) }
+            delay(200)
+            assertEquals("No answer, and nothing guessed", emptyList<Int>(), read())
+            install.rows.save(Book(2))
+            withTimeout(10_000) { while (read().isEmpty()) delay(10) }
+            assertEquals("Its fifth page. What a device the account does not know wrote stays in doubt", listOf(4), read())
+            assertEquals(3, asked())
+            install.rows.save(Book(3))
+            withTimeout(10_000) { while (pushed.none { it.endsWith("/n/3") }) delay(10) }
+            delay(300)
+            assertEquals("Nobody asks again", 3, asked())
+        }
+        // Said at its lasting address too, for the devices that go by it.
+        assertTrue(install.rows.long("SELECT COUNT(*) FROM sync_chapter_states WHERE chapterUrl = ?", book.addresses[4]) == 1L)
     }
 
     // ---- The rule ----

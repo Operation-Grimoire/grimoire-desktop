@@ -7,14 +7,17 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
 
-// The chapters of an EPUB from a source have the addresses <novel>/0, <novel>/1 and so on, by their position in
-// the file, on every device and for every edition. When this computer takes another edition, what the reader has
-// moves once, here, to the positions of the same chapters. What is in doubt stays on this computer and is not listed.
+// Earlier versions gave the chapters of an EPUB from a source the addresses <novel>/0, <novel>/1 and so on, by their
+// position in the file. Now an address names the file and the document in it. What this computer has moves once to the
+// addresses of the same chapters, also when it takes another edition. What is in doubt stays here and is not listed.
 // This is Android's `SourceChapterMatch`, with the same rules.
 
 /** The position in an address `<novel>/<position>`, or null for any other address. */
 internal fun sourceChapterPlace(novelUrl: String, url: String): Int? =
     if (url.startsWith("$novelUrl/")) url.substring(novelUrl.length + 1).takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull() else null
+
+/** Whether [url] is the address of a chapter by its EPUB file and its place in it. It never names another chapter. */
+internal fun hasLastingAddress(url: String): Boolean = url.startsWith("epub:sha256:")
 
 private const val ABSENT = "absent:"
 
@@ -51,15 +54,21 @@ private fun textKey(texts: List<String>, titles: Collection<String>): String {
 }
 
 /** What the parsed chapter says: its text, the text an earlier parser made of it, and the hashes of its pictures. */
-internal class EditionChapter(val title: String, val text: List<String>, val earlier: List<String>?, val pictures: List<String>) {
-    constructor(chapter: ImportedChapter) : this(
+internal class EditionChapter(
+    val title: String, val text: List<String>, val earlier: List<String>?, val pictures: List<String>,
+    /** With what earlier versions called it. */
+    val titles: List<String> = listOf(title),
+) {
+    constructor(chapter: ImportedChapter, more: List<String> = emptyList()) : this(
         chapter.title,
         chapter.content.filterIsInstance<PageContent.Text>().map { it.text },
         chapter.oldContent?.filterIsInstance<PageContent.Text>()?.map { it.text },
         chapter.content.filterIsInstance<PageContent.Image>().map { sha256Hex(it.url) },
+        (listOf(chapter.title) + more).distinct(),
     )
 
-    val titles get() = listOf(title)
+    /** What its text is known by, now and as earlier versions made it. */
+    val textKeys get() = listOfNotNull(textKey, earlier?.let { textKey(it, titles) }).filter { it.isNotEmpty() }
     val textKey get() = textKey(text, titles)
     val pictureKey get() = pictureKey(pictures)
 }
@@ -151,14 +160,18 @@ internal class SourceIdentity(val text: String, val pictures: String, val titles
 }
 
 /** A chapter this computer has of the book: its address, its name, and what is known of it. */
-internal class EditionRow(val url: String, val name: String, val identity: SourceIdentity?)
+internal class EditionRow(
+    val url: String, val name: String, val identity: SourceIdentity?,
+    /** Its place in the list of the book, or null for one beside the list. */
+    val at: Int? = null,
+)
 
 /** What the file does to the chapter at [index]: it is [row], or new here when null, and has the address [url]. */
 internal class EditionChange(val index: Int, val url: String, val row: EditionRow?, val chapter: EditionChapter)
 
 private class Known(val row: EditionRow, novelUrl: String) {
     val identity = row.identity
-    val place = sourceChapterPlace(novelUrl, row.url)
+    val place = sourceChapterPlace(novelUrl, row.url) ?: row.at
     val listed = identity?.listed != false && place != null
     val text = identity?.text.orEmpty()
     val pictures = identity?.pictures.orEmpty()
@@ -179,10 +192,17 @@ private fun List<Known>.meant(): List<Known> = filter { it.listed }.ifEmpty { th
  * longer: then a chapter stays where it is, also when its title only counts.
  */
 internal fun matchEdition(novelUrl: String, rows: List<EditionRow>, parsed: List<ImportedChapter>): List<EditionChange> {
-    val chapters = parsed.map(::EditionChapter)
-    val known = rows.map { Known(it, novelUrl) }
-    val found = if (known.isEmpty()) emptyMap() else SameChapters(known, chapters).find()
-    return chapters.mapIndexed { index, chapter -> EditionChange(index, "$novelUrl/$index", found[index]?.row, chapter) }
+    val chapters = parsed.map { EditionChapter(it) }
+    val found = matchEdition(novelUrl, rows, chapters, emptyMap())
+    return chapters.mapIndexed { index, chapter -> EditionChange(index, "$novelUrl/$index", found[index], chapter) }
+}
+
+/** The same, by place in the file, for the [rows] of which nothing is known yet: those of the places [taken] are. */
+internal fun matchEdition(
+    novelUrl: String, rows: List<EditionRow>, chapters: List<EditionChapter>, taken: Map<Int, EditionRow>,
+): Map<Int, EditionRow> {
+    if (rows.isEmpty()) return emptyMap()
+    return SameChapters(rows.map { Known(it, novelUrl) }, chapters, taken.mapValues { Known(it.value, novelUrl) }).find().mapValues { it.value.row }
 }
 
 /** A backup has only some of the chapters and none of their text. Never infer a match from list order. */
@@ -191,7 +211,9 @@ internal fun matchBackupTitles(novelUrl: String, rows: List<EditionRow>, titles:
     return SameChapters(rows.map { Known(it, novelUrl) }, chapters).byTitleOnly()
 }
 
-private class SameChapters(private val known: List<Known>, private val chapters: List<EditionChapter>) {
+private class SameChapters(
+    private val known: List<Known>, private val chapters: List<EditionChapter>, private val taken: Map<Int, Known> = emptyMap(),
+) {
     private val titles = chapters.map { chapter -> chapter.titles.map(::titleKey).filter { it.isNotEmpty() }.toSet() }
     private val texts = chapters.map { it.textKey }
     private val earlier = chapters.map { chapter -> chapter.earlier?.let { textKey(it, chapter.titles) }.orEmpty() }
@@ -205,12 +227,13 @@ private class SameChapters(private val known: List<Known>, private val chapters:
     }
 
     fun find(): Map<Int, Known> {
+        for ((index, chapter) in taken) same(chapter, index)
         byText(texts)
         byText(earlier)
         byPictures()
         byTitle()
         whereTheyWere()
-        return found
+        return found - taken.keys
     }
 
     /** For titles that say nothing by themselves. */

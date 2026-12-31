@@ -1,0 +1,120 @@
+package io.grimoire.desktop
+
+import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.epub.EpubNumbers
+import io.grimoire.reading.epub.NumberingApp
+import io.grimoire.reading.sync.SyncDevice
+import io.grimoire.reading.sync.SyncSql
+import java.sql.Connection
+
+// SQL27: earlier versions gave the chapters of an EPUB from a source only their number in the file for an address. Now an
+// address names the file and the document in it (reading-core's `docs/epub-chapters.md`). Older versions, accounts and
+// backups go on using the numbers, so what each number means stays with the book.
+
+/** What the old chapter numbers of a source EPUB mean ([EpubNumbers.encode]). A book with a row here has moved. */
+internal const val CREATE_EPUB_NUMBERS = """CREATE TABLE IF NOT EXISTS epub_numbers(
+    source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, numbers TEXT NOT NULL,
+    PRIMARY KEY(source_id,novel_url),
+    FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON UPDATE CASCADE ON DELETE CASCADE)"""
+
+/** How often a kept file was tried whose chapters could not take their lasting addresses, by its name on this computer. */
+internal const val CREATE_EPUB_MOVES = "CREATE TABLE IF NOT EXISTS epub_moves(storedAs TEXT PRIMARY KEY NOT NULL, attempts INTEGER NOT NULL)"
+
+/**
+ * Chapters whose mark or place did not come from this computer's own numbers. Before the book moves: the app of the backup
+ * that brought it ([FROM_PHONE], [FROM_COMPUTER]). After that: [DOUBTED], when another chapter may have been meant, or
+ * [PASSED], for a page the old list did not have and the reader was past. It goes when the reader does something there.
+ */
+internal const val CREATE_NUMBERED_MARKS = """CREATE TABLE IF NOT EXISTS numbered_marks(
+    source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, chapter_url TEXT NOT NULL, app TEXT NOT NULL,
+    PRIMARY KEY(source_id,novel_url,chapter_url),
+    FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON UPDATE CASCADE ON DELETE CASCADE)"""
+
+/** Which app each device of the account has: the two numbered the chapters differently. */
+internal const val CREATE_SYNC_DEVICES = "CREATE TABLE IF NOT EXISTS sync_devices(device_id TEXT PRIMARY KEY NOT NULL, app TEXT)"
+
+internal const val FROM_PHONE = "phone"
+internal const val FROM_COMPUTER = "computer"
+internal const val DOUBTED = "doubted"
+internal const val PASSED = "passed"
+
+private const val END_MARK = "DELETE FROM numbered_marks WHERE source_id = NEW.source_id AND novel_url = NEW.novel_url AND chapter_url = NEW.chapter_url;"
+
+/** The reader's own word ends what [CREATE_NUMBERED_MARKS] says of a chapter. */
+internal val NUMBERED_MARK_TRIGGERS = listOf(
+    // A damaged state cannot be read, and must not keep a new one from being written.
+    "read AFTER UPDATE OF state ON reading_states WHEN CASE WHEN json_valid(OLD.state) AND json_valid(NEW.state) " +
+        "THEN json_extract(OLD.state, '$.value.status') IS NOT json_extract(NEW.state, '$.value.status') ELSE 1 END",
+    "place AFTER UPDATE OF fraction ON chapter_progress WHEN OLD.fraction != NEW.fraction",
+    "begun AFTER INSERT ON chapter_progress",
+    "asked AFTER INSERT ON sync_read_requests",
+).map { "CREATE TRIGGER IF NOT EXISTS numbered_mark_$it BEGIN $END_MARK END" }
+
+private fun SyncSql.has(table: String) =
+    query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", listOf(table)) { true }.isNotEmpty()
+
+/** What the old chapter numbers of the source EPUB at [key] mean, or null while its chapters still have them. */
+internal fun savedNumbers(sql: SyncSql, key: NovelKey): EpubNumbers? = if (!sql.has("epub_numbers")) null else
+    sql.query("SELECT numbers FROM epub_numbers WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url)) { it.text(0)!! }
+        .firstOrNull()?.let(EpubNumbers::decode)
+
+internal fun keepNumbers(sql: SyncSql, key: NovelKey, numbers: EpubNumbers) = sql.execute(
+    "INSERT OR REPLACE INTO epub_numbers (source_id, novel_url, numbers) VALUES (?, ?, ?)", listOf(key.sourceId, key.url, numbers.encode()),
+)
+
+/** What [CREATE_NUMBERED_MARKS] says of the chapters of the book, by address. */
+internal fun numberedMarks(sql: SyncSql, key: NovelKey): Map<String, String> = if (!sql.has("numbered_marks")) emptyMap() else
+    sql.query("SELECT chapter_url, app FROM numbered_marks WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url)) {
+        it.text(0)!! to it.text(1)!!
+    }.toMap()
+
+internal fun putNumberedMark(sql: SyncSql, key: ChapterKey, mark: String) = sql.execute(
+    "INSERT OR REPLACE INTO numbered_marks (source_id, novel_url, chapter_url, app) VALUES (?, ?, ?, ?)",
+    listOf(key.novel.sourceId, key.novel.url, key.url, mark),
+)
+
+/** What [write] changes in chapters is no news for sync. */
+internal fun Connection.unnoticed(write: () -> Unit) {
+    val last = query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.getLong(1) }.single()
+    write()
+    execute("DELETE FROM sync_changes WHERE kind = 'chapter' AND id > ?", last)
+}
+
+/** The app of each device whose stamps this library has. For one transaction. */
+internal class NumberWriters(private val sql: SyncSql) {
+    private val own by lazy {
+        if (!sql.has("sync_state")) null else sql.query("SELECT deviceId FROM sync_state") { it.text(0) }.firstOrNull()
+    }
+    private val others by lazy {
+        if (!sql.has("sync_devices")) HashMap() else sql.query("SELECT device_id, app FROM sync_devices") { it.text(0)!! to it.text(1) }.toMap(HashMap())
+    }
+
+    /** The app of the device, or null when nobody has said it here. */
+    fun of(deviceId: String): NumberingApp? = if (deviceId.isEmpty() || deviceId == own) NumberingApp.COMPUTER
+        else others[deviceId]?.let { name -> NumberingApp.entries.firstOrNull { it.name == name } }
+
+    /** Has the account asked for the app of the device after this sync, unless that was done before. */
+    fun ask(deviceId: String) {
+        if (deviceId.isEmpty() || deviceId == own || deviceId in others) return
+        sql.execute("INSERT OR IGNORE INTO sync_devices (device_id, app) VALUES (?, '$ASKED')", listOf(deviceId))
+        others[deviceId] = ASKED
+    }
+
+    companion object {
+        /** Instead of the name of an app. */
+        private const val ASKED = "?"
+
+        /** Devices whose app somebody has to know. See [ask]. */
+        fun asked(sql: SyncSql): Set<String> = sql.query("SELECT device_id FROM sync_devices WHERE app = '$ASKED'") { it.text(0)!! }.toHashSet()
+
+        /** As the account lists its devices. One it does not list any more is noted without an app, so that nobody asks again. */
+        fun remember(sql: SyncSql, devices: Map<String, SyncDevice.Platform?>) {
+            for ((id, platform) in devices) {
+                sql.execute("INSERT OR REPLACE INTO sync_devices (device_id, app) VALUES (?, ?)", listOf(id, NumberingApp.of(platform)?.name))
+            }
+        }
+
+        fun forget(sql: SyncSql) = sql.execute("DELETE FROM sync_devices")
+    }
+}

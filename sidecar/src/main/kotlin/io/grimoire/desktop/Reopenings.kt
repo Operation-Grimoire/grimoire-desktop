@@ -42,6 +42,14 @@ internal object Reopenings {
             .put("knownRead", reopening.knownRead).put("account", reopening.account ?: "").toString()),
     )
 
+    /** The chapter that waits may have another address since: [moved], old to new. */
+    fun follow(sql: SyncSql, novelId: String, moved: Map<String, String>) {
+        val stored = sql.query("SELECT value FROM settings WHERE name = ?", listOf(PREFIX + novelId)) { it.text(0) }.firstOrNull() ?: return
+        val value = runCatching { JSONObject(stored) }.getOrNull() ?: return
+        val url = moved[value.optString("url")] ?: return
+        sql.execute("UPDATE settings SET value = ? WHERE name = ?", listOf(value.put("url", url).toString(), PREFIX + novelId))
+    }
+
     fun settle(sql: SyncSql, novelId: String) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(PREFIX + novelId))
 }
 

@@ -100,6 +100,8 @@ class EpubSourceTest {
         return key
     }
 
+    private fun SavedBook.read() = chapters.filter { it.url in readChapters }.mapTo(HashSet()) { it.name }
+
     private fun stagedFiles(): Int = Paths.get(System.getProperty("java.io.tmpdir"))
         .listDirectoryEntries("grimoire-source-*.epub").size
 
@@ -129,12 +131,13 @@ class EpubSourceTest {
         val original = library.sourceOriginal(key)!!
         assertTrue(Files.readAllBytes(original).contentEquals(System.getProperties()[BYTES] as ByteArray))
         assertTrue(book.sourceOriginal)
-        // In reading order, numbered as Android numbers them, so read state syncs.
-        assertEquals(listOf("/book/0", "/book/1", "/book/2"), book.chapters.map { it.url })
+        // In reading order, each by the file and its document in it, as Android names them, so read state syncs.
+        val file = "epub:sha256:" + Files.newInputStream(original).use(io.grimoire.reading.sync.LocalBooks::sha256)
+        assertEquals((0..2).map { "$file/OPS/c$it.xhtml" }, book.chapters.map { it.url })
         assertEquals(listOf("Opening", "The Cat", "Closing"), book.chapters.map { it.name })
         assertEquals(listOf(1f, 2f, 3f), book.chapters.map { it.chapterNumber })
         // What was read on the other device is read here as soon as the chapters arrive.
-        assertEquals(setOf("/book/0", "/book/1"), book.readChapters)
+        assertEquals(setOf("Opening", "The Cat"), book.read())
         assertEquals(book.chapters.map { it.url }.toSet(), book.downloaded)
         // The EPUB's title, author and cover fill in the novel, which sync knew only by name.
         assertEquals("Downloaded Book", book.novel.title)
@@ -165,7 +168,7 @@ class EpubSourceTest {
         assertNull(refreshed.error)
         assertEquals(2, calls())
         assertEquals(listOf("Foreword", "Opening", "The Cat", "Closing"), refreshed.book!!.chapters.map { it.name })
-        assertEquals(setOf("/book/1", "/book/2"), refreshed.book!!.readChapters)
+        assertEquals(setOf("Opening", "The Cat"), refreshed.book!!.read())
         assertEquals(4, refreshed.book!!.downloaded.size)
     }
 
@@ -174,8 +177,9 @@ class EpubSourceTest {
         val key = pulled(model, library)
         model.listChapters(key, retry = true)
         val listed = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
-        model.deleteDownloads(listOf("/book/2"))
-        model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == false }
+        val last = listed.book!!.chapters[2].url
+        model.deleteDownloads(listOf(last))
+        model.await { !it.busy && it.book?.downloaded?.contains(last) == false }
         model.read(listed.book!!.chapters[2])
         val failed = model.await { !it.busy && it.error != null }
         assertEquals("Refresh this book to download it again from its source", failed.error)
@@ -190,7 +194,7 @@ class EpubSourceTest {
         // Refresh downloads the book again.
         model.clearError()
         model.refreshBook()
-        val back = model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == true }
+        val back = model.await { !it.busy && it.book?.downloaded?.contains(last) == true }
         assertNull(back.error)
         assertEquals(2, calls())
     }
@@ -231,7 +235,7 @@ class EpubSourceTest {
         val downloaded = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }.book!!
         // Keyed by the listing URL, as Android keys it; the book is asked for with the URL the details give.
         assertEquals(key, downloaded.key)
-        assertEquals("/book/0", downloaded.chapters.first().url)
+        assertTrue(downloaded.chapters.all { hasLastingAddress(it.url) })
         assertEquals("https://example.test/book", System.getProperties()[ASKED])
         // Opened again from Browse, the source's details do not undo what the EPUB gave the stored book.
         model.showBrowse()
@@ -253,20 +257,111 @@ class EpubSourceTest {
     fun aQueuedChapterOfAWholeBookFailsAndAsksForTheBookAgain() = opened { model, library ->
         val key = pulled(model, library)
         model.listChapters(key, retry = true)
-        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
-        model.deleteDownloads(listOf("/book/2"))
-        model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == false }
-        model.downloadChapters(listOf("/book/2"))
+        val last = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }.book!!.chapters[2].url
+        model.deleteDownloads(listOf(last))
+        model.await { !it.busy && it.book?.downloaded?.contains(last) == false }
+        model.downloadChapters(listOf(last))
         model.await { !it.busy }
         model.startDownloads()
         val entry = withTimeout(10_000) {
             while (library.downloadQueue(0, null, true).items.none { it.status == QueuedDownloadStatus.FAILED }) delay(50)
-            library.downloadQueue(0, null, true).items.single { it.key == ChapterKey(key, "/book/2") }
+            library.downloadQueue(0, null, true).items.single { it.key == ChapterKey(key, last) }
         }
         assertEquals("Refresh this book to download it again from its source", entry.error)
         // The book is not downloaded once per chapter.
         assertEquals(1, calls())
-        assertTrue(library.downloaded(ChapterKey(key, "/book/2")) == null)
+        assertTrue(library.downloaded(ChapterKey(key, last)) == null)
+    }
+
+    // ---- A book that an earlier version numbered ----
+
+    private suspend fun numbered(model: ReaderModel, library: LocalLibrary, titles: List<String> = listOf("One", "Two", "Three")): Pair<NovelKey, NumberedBook> {
+        val key = NovelKey(sourceId, "/book")
+        val pages = listOf(BookPage("Half title", text = false)) + titles.map { BookPage(it) }
+        val book = NumberedBook(pages, temp.newFile().toPath())
+        with(NumberedBook) { library.storeNumbered(key, book) }
+        model.publishSyncedLibrary()
+        model.await { state -> state.library.any { it.key == key } }
+        return key to book
+    }
+
+    @Test
+    fun openingABookFromAnEarlierVersionGivesItsChaptersTheirAddresses() = opened { model, library ->
+        val (key, book) = numbered(model, library)
+        library.markChapters(listOf(ChapterKey(key, "/book/0")), true, 5L)
+        model.openSaved(library.book(key)!!)
+        val opened = model.await { it.view == View.BOOK && !it.busy }
+        assertNull(opened.error)
+        assertEquals(book.addresses, opened.book!!.chapters.map { it.url })
+        assertEquals("What was read, and the heading before it", setOf("One", "Half title"), opened.book!!.read())
+        assertEquals(book.addresses, opened.library.single { it.key == key }.chapters.map { it.url })
+        assertEquals(0, calls())
+        model.read(opened.book!!.chapters[2])
+        assertEquals(book.addresses[2], model.await { it.view == View.READER && !it.busy }.chapter?.url)
+    }
+
+    @Test
+    fun whatTheWindowListsByAnOldNumberOpensItsChapter() = opened { model, library ->
+        val (key, book) = numbered(model, library)
+        library.recordOpenedChapter(DesktopOpenedChapter(ChapterKey(key, "/book/1"), "Book", "Two"), 5L)
+        model.showHistory()
+        val entry = model.await { it.view == View.HISTORY && !it.busy && it.history.isNotEmpty() }.history.single()
+        assertEquals("/book/1", entry.chapter.key.url)
+        model.readHistory(entry)
+        val reader = model.await { it.view == View.READER && !it.busy }
+        assertNull(reader.error)
+        assertEquals("Two", reader.chapter?.name)
+        assertEquals(book.addresses[2], reader.chapter?.url)
+    }
+
+    @Test
+    fun theBackgroundMovesABookOnItsPageButNotTheOneInTheReader() = opened { model, library ->
+        val (key, book) = numbered(model, library)
+        val other = NovelKey(sourceId, "/other")
+        with(NumberedBook) { library.storeNumbered(other, book) }
+        // As an earlier version left the window: the book's page, with the numbers.
+        fun number() = library.readSourceMove(key).let { move -> library.applySourceMove(checkNotNull(move)) { true } }
+        assertEquals(false, number())
+        library.extensionWrite { it.execute("UPDATE epub_moves SET attempts = 3") }
+        model.openSaved(library.book(key)!!)
+        val page = model.await { it.view == View.BOOK && !it.busy }
+        assertEquals("/book/1", page.book!!.chapters[1].url)
+        model.read(page.book!!.chapters[1])
+        val reader = model.await { it.view == View.READER && !it.busy }
+        assertEquals("/book/1", reader.chapter?.url)
+        library.extensionWrite { it.execute("DELETE FROM epub_moves") }
+        model.moveSourceBooks()
+        assertTrue(library.hasLastingChapters(other))
+        assertEquals("The open book waits", false, library.hasLastingChapters(key))
+        assertEquals("/book/1", model.state.value.chapter?.url)
+        model.back()
+        model.await { it.view == View.BOOK && !it.busy }
+        model.moveSourceBooks()
+        val moved = model.await { !it.busy }
+        assertEquals(View.BOOK, moved.view)
+        assertEquals(book.addresses, moved.book!!.chapters.map { it.url })
+        // A list that has other addresses takes no command from before.
+        assertTrue(moved.chapterRevision > page.chapterRevision)
+    }
+
+    @Test
+    fun theOpenChapterFollowsTheFileThatIsDownloadedAgain() = opened { model, library ->
+        val (key, book) = numbered(model, library)
+        library.extensionWrite { it.execute("INSERT INTO epub_moves SELECT storedAs, 3 FROM novel_files") }
+        model.openSaved(library.book(key)!!)
+        val page = model.await { it.view == View.BOOK && !it.busy }
+        model.read(page.book!!.chapters[1])
+        val before = model.await { it.view == View.READER && !it.busy }
+        assertEquals("/book/1", before.chapter?.url)
+        serve(Files.readAllBytes(book.path))
+        model.refreshBook()
+        val after = model.await { !it.busy && it.chapter?.url == book.addresses[2] }
+        assertNull(after.error)
+        assertEquals(View.READER, after.view)
+        assertEquals("Two", after.chapter?.name)
+        assertEquals(before.pages.map { it.content }.filterIsInstance<PageContent.Text>().map { it.text },
+            after.pages.map { it.content }.filterIsInstance<PageContent.Text>().map { it.text })
+        assertEquals(1, calls())
     }
 
     @Test
@@ -309,7 +404,7 @@ class EpubSourceTest {
             val imported = library.importLocalBook(parseLocalBook(path), 1L)
             val key = LibraryRows(library).save(Book(1))
             library.keepSourceEpub(key, path, "Book", 2L)
-            val first = ChapterKey(key, "/n/1/0")
+            val first = ChapterKey(key, library.book(key)!!.chapters.first().url)
             library.markChapters(listOf(first), true, 3L)
             assertTrue(library.importedOriginal(imported.key) != library.sourceOriginal(key))
             library.deleteSourceDownload(key)
@@ -450,7 +545,7 @@ class EpubSourceTest {
         fun epub(entries: ((String, ByteArray) -> Unit) -> Unit): ByteArray = ByteArrayOutputStream().also { out ->
             ZipOutputStream(out).use { zip ->
                 fun entry(name: String, bytes: ByteArray) {
-                    zip.putNextEntry(ZipEntry(name))
+                    zip.putNextEntry(ZipEntry(name).apply { time = 0L })
                     zip.write(bytes)
                     zip.closeEntry()
                 }

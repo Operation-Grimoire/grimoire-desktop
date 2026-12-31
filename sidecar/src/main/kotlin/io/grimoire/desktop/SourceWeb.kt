@@ -97,14 +97,14 @@ internal fun ReaderState.bookWebUrl(): String? = book?.let { sourcePageUrl(it.ke
 
 /**
  * The open chapter's page. A whole-book source's chapters have no page of their own, so theirs is the novel's. Without
- * the source installed, a chapter address made as [sourceEpubChapterUrl] makes them is taken for such a chapter.
+ * the source installed, the chapter's address tells ([isSourceEpubChapter]).
  */
 internal fun ReaderState.chapterWebUrl(): String? {
     val book = book ?: return null
     val url = chapter?.url ?: return null
     val source = sourceOf(book)
     val wholeBook = source?.epub
-        ?: url.substringAfterLast('/').toIntOrNull()?.let { url == sourceEpubChapterUrl(book.key.url, it) } ?: false
+        ?: isSourceEpubChapter(book.key.url, url)
     return if (wholeBook) bookWebUrl() else sourcePageUrl(book.key.sourceId, url, source?.web)
 }
 

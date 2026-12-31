@@ -2,6 +2,7 @@ package io.grimoire.desktop
 
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.state.ReadStatus
 import io.grimoire.reading.storage.decodeReadingCheckpoint
 import io.grimoire.reading.storage.decodeReadingStateRecord
 import io.grimoire.reading.storage.encodeReadingCheckpoint
@@ -25,7 +26,7 @@ private const val MOVING = "\u0000moving:"
 
 /** Tables with one row per chapter of a book, keyed (source_id, novel_url, chapter_url). */
 private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_states", "chapter_progress", "kept_places", "opened_history", "library_updates", "download_queue",
-    "source_chapter_identities")
+    "source_chapter_identities", "numbered_marks")
 
 /**
  * Moves a stored book, and every row keyed by it, from [from] to [to], and renames each chapter
@@ -51,6 +52,7 @@ internal fun Connection.rekeyBook(from: NovelKey, to: NovelKey, chapter: (String
     if (from != to) {
         execute("UPDATE update_issues SET source_id=?, novel_url=? WHERE source_id=? AND novel_url=?", to.sourceId, to.url, from.sourceId, from.url)
         moveSourceFile(from, to)
+        moveNumbers(from, to)
         execute("DELETE FROM books WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
         moveNuLink(from, to)
     }
@@ -94,25 +96,92 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
         }
         for ((_, target) in moving) {
             execute("UPDATE $table SET chapter_url=? $where", target, to.sourceId, to.url, MOVING + target)
-            val key = ChapterKey(to, target)
-            // These two carry their key inside the stored state as well.
-            when (table) {
-                "reading_states" -> query("SELECT state FROM reading_states $where", to.sourceId, to.url, target) { it.getString(1) }
-                    .single().let { decodeReadingStateRecord(it) }.let { record ->
-                        execute("UPDATE reading_states SET state=? $where",
-                            encodeReadingStateRecord(record.copy(value = record.value.copy(key = key))), to.sourceId, to.url, target)
-                    }
-                "reading_checkpoints" -> query("SELECT state FROM reading_checkpoints $where", to.sourceId, to.url, target) { it.getString(1) }
-                    .single().let { decodeReadingCheckpoint(it) }.let { state ->
-                        val binding = state.binding.copy(observation = state.binding.observation.copy(key = key))
-                        execute("UPDATE reading_checkpoints SET state=? $where",
-                            encodeReadingCheckpoint(state.copy(binding = binding, anchor = state.anchor?.copy(key = key))),
-                            to.sourceId, to.url, target)
-                    }
-            }
+            rewriteStoredKey(table, ChapterKey(to, target))
         }
     }
     for ((target, _) in marks) dropIncognitoReadMark(ChapterKey(to, MOVING + target))
+}
+
+/** A read state and a checkpoint carry their key inside the stored state as well: [key], where the row is now. */
+private fun Connection.rewriteStoredKey(table: String, key: ChapterKey) {
+    val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
+    val row = arrayOf<Any?>(key.novel.sourceId, key.novel.url, key.url)
+    when (table) {
+        "reading_states" -> query("SELECT state FROM reading_states $where", *row) { it.getString(1) }
+            .single().let { decodeReadingStateRecord(it) }.let { record ->
+                execute("UPDATE reading_states SET state=? $where", encodeReadingStateRecord(record.copy(value = record.value.copy(key = key))), *row)
+            }
+        "reading_checkpoints" -> query("SELECT state FROM reading_checkpoints $where", *row) { it.getString(1) }
+            .single().let { decodeReadingCheckpoint(it) }.let { state ->
+                val binding = state.binding.copy(observation = state.binding.observation.copy(key = key))
+                execute("UPDATE reading_checkpoints SET state=? $where",
+                    encodeReadingCheckpoint(state.copy(binding = binding, anchor = state.anchor?.copy(key = key))), *row)
+            }
+    }
+}
+
+/**
+ * Makes one row of the rows the book has of one chapter: an earlier version could list a document twice. That it was read
+ * counts more than a place in it, and that anyone may know it more than not. The rows are at [urls]; the answer is the one
+ * that is left, with the furthest place, the earliest first reading and the last opening of them all. Sync is to be told
+ * by the caller. Callers hold a transaction.
+ */
+internal fun Connection.joinChapterRows(key: NovelKey, urls: List<String>): String {
+    if (urls.size == 1) return urls.single()
+    // A checkpoint belongs to the row of its text; the keys only agree again at the end.
+    execute("PRAGMA defer_foreign_keys=ON")
+    val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
+    val book = storedBook(key) ?: error("No book is stored under this key")
+    val states = urls.mapNotNull { url ->
+        query("SELECT state FROM reading_states $where", key.sourceId, key.url, url) { decodeReadingStateRecord(it.getString(1)) }.singleOrNull()?.let { url to it }
+    }.toMap()
+    val marks = incognitoReadMarks(key)
+    val places = query("SELECT chapter_url, fraction FROM chapter_progress WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
+        it.getString(1) to it.getDouble(2)
+    }.toMap()
+    fun place(url: String) = maxOf(places[url] ?: 0.0, book.portableProgress[url]?.fraction ?: 0.0)
+    val left = urls.sortedWith(compareByDescending<String> { states[it]?.value?.status == ReadStatus.READ }.thenBy { it in marks }
+        .thenByDescending { place(it) }.thenByDescending { it in states }).first()
+    val others = urls - left
+
+    val furthest = book.portableProgress.filterKeys { it in urls }.values
+        .sortedWith(compareByDescending<PortableChapterProgress> { it.fraction }.thenBy { it.privatePlace }).firstOrNull()
+    putBook(book.copy(
+        position = book.position?.let { if (it.chapterUrl in others) it.copy(chapterUrl = left) else it },
+        resumeChapterUrl = book.resumeChapterUrl?.let { if (it in others) left else it },
+        portableProgress = book.portableProgress - urls.toSet() + listOfNotNull(furthest?.let { left to it }),
+    ))
+    for (table in chapterTables()) {
+        // The row that says most: the last opening, the furthest place. The rest keeps what the chapter itself has.
+        val worth = when (table) {
+            "opened_history" -> "opened_at"
+            "kept_places" -> "kept_at"
+            "chapter_progress" -> "fraction"
+            else -> "0"
+        }
+        val rows = query("SELECT chapter_url, $worth FROM $table WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
+            it.getString(1) to it.getDouble(2)
+        }.toMap().filterKeys { it in urls }
+        val kept = rows.keys.maxWithOrNull(compareBy<String> { rows.getValue(it) }.thenBy { it == left }.thenBy { -urls.indexOf(it) }) ?: continue
+        for (url in rows.keys - kept) execute("DELETE FROM $table $where", key.sourceId, key.url, url)
+        if (kept != left) {
+            execute("UPDATE $table SET chapter_url=? $where", left, key.sourceId, key.url, kept)
+            rewriteStoredKey(table, ChapterKey(key, left))
+            if (table == "reading_states") marks[kept]?.let {
+                dropIncognitoReadMark(ChapterKey(key, kept))
+                putIncognitoReadMark(ChapterKey(key, left), it)
+            }
+        }
+    }
+    // When it was first read as far as anyone may know: a mark of this computer alone keeps that apart.
+    val first = states.mapNotNull { (url, state) -> (marks[url]?.firstReadAt ?: state.value.firstReadAt.takeIf { url !in marks }) }.minOrNull()
+    val state = states[left]
+    if (first != null && state != null) {
+        if (left in marks) putIncognitoReadMark(ChapterKey(key, left), IncognitoReadMark(first))
+        else if (first != state.value.firstReadAt) execute("UPDATE reading_states SET state=? $where",
+            encodeReadingStateRecord(state.copy(value = state.value.copy(firstReadAt = first))), key.sourceId, key.url, left)
+    }
+    return left
 }
 
 /**
@@ -147,6 +216,13 @@ internal fun Connection.moveListedChapters(key: NovelKey, moved: Map<String, Str
     val before = query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.getLong(1) }.single()
     rekeyBook(key, key) { url -> moved[url] ?: url }
     DesktopLibraryMirror.chaptersMoved(JdbcSyncSql(this), key, moved, before, origin)
+}
+
+/** What the old chapter numbers mean goes with a book that takes another key, unless the book there has its own. */
+internal fun Connection.moveNumbers(from: NovelKey, to: NovelKey) {
+    // Folding also runs on old schemas.
+    if (query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='epub_numbers'") { true }.isEmpty()) return
+    execute("UPDATE OR IGNORE epub_numbers SET source_id=?, novel_url=? WHERE source_id=? AND novel_url=?", to.sourceId, to.url, from.sourceId, from.url)
 }
 
 /** A NovelUpdates link of [from] goes to [to], unless [to] has its own. */

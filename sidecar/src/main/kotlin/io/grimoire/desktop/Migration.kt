@@ -38,6 +38,7 @@ class SourceBookFile internal constructor(
     internal val chapters: List<ImportedChapter>,
     internal val path: java.nio.file.Path,
     internal val account: String?,
+    internal val addresses: SourceAddresses? = null,
 ) : AutoCloseable {
     internal val hash = java.nio.file.Files.newInputStream(path).use(io.grimoire.reading.sync.LocalBooks::sha256)
     override fun close() { java.nio.file.Files.deleteIfExists(path) }
@@ -77,10 +78,11 @@ internal fun canMigrateTo(source: Source?): Boolean = source is SearchSource && 
 internal fun optionalCandidates(candidates: List<BrowseSource>, wholeBook: Boolean): Set<Long> =
     if (wholeBook || candidates.all { it.epub }) emptySet() else candidates.filter { it.epub }.mapTo(HashSet()) { it.sourceId }
 
-/** Whether [book] came as one file. Without its [source] installed, its chapter addresses tell ([sourceEpubChapterUrl]). */
+/** Whether [book] came as one file. Without its [source] installed, its chapter addresses tell. */
 internal fun isWholeBook(book: SavedBook, source: Source?): Boolean =
     if (source != null) source is EpubSource
-    else book.chapters.isNotEmpty() && book.chapters.withIndex().all { (i, chapter) -> chapter.url == sourceEpubChapterUrl(book.key.url, i) }
+    else book.chapters.isNotEmpty() && (book.chapters.all { hasLastingAddress(it.url) } ||
+        book.chapters.withIndex().all { (i, chapter) -> chapter.url == sourceEpubChapterUrl(book.key.url, i) })
 
 /** Whether a search result is the book being moved itself, also when an older desktop stored its address in full. */
 internal fun isSameBook(book: NovelKey, sourceId: Long, url: String): Boolean = book.sourceId == sourceId &&
