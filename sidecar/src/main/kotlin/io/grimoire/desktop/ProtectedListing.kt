@@ -230,13 +230,11 @@ internal fun Connection.recoveryItems(key: NovelKey) =
             it.getObject(3) != null, it.getString(4), read, place)
     }
 
-internal fun Connection.removeRecovery(key: NovelKey, id: Long? = null) {
-    if (id != null) {
-        // Deleting a held remote offer is local. Its next replay must not restore it.
-        execute("""UPDATE chapter_holds SET kind='displaced',payload=NULL,provenance='dismissed:'||id
-            $BOOK AND id=? AND kind='incoming'""", key.sourceId, key.url, id)
-        execute("DELETE FROM chapter_holds $BOOK AND id=? AND kind NOT IN ('body','displaced','departed')", key.sourceId, key.url, id)
-    } else execute("UPDATE chapter_holds SET body_id=NULL $BOOK", key.sourceId, key.url)
+internal fun Connection.removeRecovery(key: NovelKey, id: Long) {
+    // Deleting a held remote offer is local. Its next replay must not restore it.
+    execute("""UPDATE chapter_holds SET kind='displaced',payload=NULL,provenance='dismissed:'||id
+        $BOOK AND id=? AND kind='incoming'""", key.sourceId, key.url, id)
+    execute("DELETE FROM chapter_holds $BOOK AND id=? AND kind NOT IN ('body','displaced','departed')", key.sourceId, key.url, id)
     execute("""DELETE FROM chapter_holds $BOOK AND kind='body' AND id NOT IN
         (SELECT body_id FROM chapter_holds WHERE body_id IS NOT NULL)""", key.sourceId, key.url)
 }

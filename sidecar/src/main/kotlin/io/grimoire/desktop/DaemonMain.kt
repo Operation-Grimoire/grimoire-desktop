@@ -826,7 +826,7 @@ private fun dispatchMethod(
         "deleteDownloads" -> {
             val arr = params.getJSONArray("chapterUrls")
             val urls = (0 until arr.length()).map(arr::getString)
-            model.deleteDownloads(urls, params.optBoolean("wholeBook"))
+            model.deleteDownloads(urls)
         }
 
         "removeFromLibrary" -> model.removeFromLibrary(params.novelKeys("books"))

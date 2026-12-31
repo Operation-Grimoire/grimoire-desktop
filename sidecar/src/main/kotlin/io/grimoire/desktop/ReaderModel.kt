@@ -1814,7 +1814,9 @@ class ReaderModel(
         if (delete) {
             val before = library.protectedIllustrationUrls()
             library.deleteRecovery(book.key, id)
-            removeImages(before - library.protectedIllustrationUrls() - pendingImages.values.flatten().toSet())
+            synchronized(pendingImages) {
+                removeImages(before - library.protectedIllustrationUrls() - pendingImages.values.flatten().toSet())
+            }
             mutable.update { it.copy(book = library.book(book.key), library = library.saved()) }
             return@operate
         }
@@ -2122,7 +2124,6 @@ class ReaderModel(
         mutable.update { it.copy(view = View.BOOK, book = migrated, library = library.saved(), migration = null) }
         novelUpdates.reload()
         if (deleteDownloads) {
-            clearRecoveryDownloads(from)
             val saved = library.book(from)?.downloaded.orEmpty() + library.bookDownloadStatuses(from).keys
             deleteSavedChapters(saved.map { ChapterKey(from, it) })
             downloadWorker.interruptWhere { it.key.novel == from }
@@ -2599,19 +2600,9 @@ class ReaderModel(
             library.book(target.novel)?.downloaded.orEmpty().map { ChapterKey(target.novel, it) }
                 .filter { it in target && it.url !in pending }
         }
-        targets.filter { it.chapterUrls == null }.forEach { clearRecoveryDownloads(it.novel) }
         deleteSavedChapters(keys.distinct())
         publishUpdateResults(null)
         publishDownloadQueue()
-    }
-
-    private fun clearRecoveryDownloads(key: NovelKey) {
-        if (library.book(key)?.recovery?.none { it.hasCopy } != false) return
-        val before = library.protectedIllustrationUrls()
-        library.deleteRecovery(key)
-        synchronized(pendingImages) {
-            removeImages(before - library.protectedIllustrationUrls() - pendingImages.values.flatten().toSet())
-        }
     }
 
     /** Deletes saved text and the illustrations only it used. */
@@ -3568,10 +3559,9 @@ class ReaderModel(
         }
     }
 
-    fun deleteDownloads(chapterUrls: List<String>, wholeBook: Boolean = false) = operate {
+    fun deleteDownloads(chapterUrls: List<String>) = operate {
         val book = state.value.book ?: error("Open a novel first")
         requireVisible(book.key)
-        if (wholeBook) clearRecoveryDownloads(book.key)
         deleteSavedChapters(chapterUrls.distinct().map { ChapterKey(book.key, it) })
         downloadWorker.interruptWhere { it.key.novel == book.key && it.key.url in chapterUrls }
         mutable.update { it.copy(book = library.book(book.key) ?: it.book, library = library.saved()) }

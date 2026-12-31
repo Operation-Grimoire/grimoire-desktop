@@ -52,7 +52,7 @@ class ProtectedListingTest {
             assertTrue(held.hasCopy)
             assertEquals(pages, library.savedCopy(key, held.id))
             assertEquals(body.content.toByteArray().size.toLong(), library.recoveryBytes(key))
-            library.deleteRecovery(key)
+            library.deleteRecovery(key, held.id)
             assertEquals(0L, library.recoveryBytes(key))
         }
     }

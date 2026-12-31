@@ -50,10 +50,10 @@ class ImportedBookIdentityTest {
     }
 
     /** EPUB 3: a nav document whose table of contents points into each chapter, once with a fragment. */
-    private fun navEpub() = epub("Nav.epub", mapOf(
+    private fun navEpub(title: String = "Nav Book") = epub("$title.epub", mapOf(
         "META-INF/container.xml" to """<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>""",
         "OEBPS/content.opf" to """
-            <package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Nav Book</dc:title></metadata>
+            <package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>$title</dc:title></metadata>
               <manifest><item id="nav" href="nav.xhtml" properties="nav"/><item id="a" href="text/one.xhtml"/>
               <item id="b" href="text/two%20words.xhtml"/><item id="c" href="text/untitled.xhtml"/></manifest>
               <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="a"/><itemref idref="c"/></spine>
@@ -476,6 +476,25 @@ class ImportedBookIdentityTest {
             val restored = library.book(saved.key)!!
             assertEquals(toc, restored.chapters.map { it.url })
             assertEquals(setOf(toc[0], toc[2]), restored.readChapters)
+        }
+    }
+
+    @Test
+    fun anUnreadableOriginalDoesNotBlockNumberedMarksForOtherBooks() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val damaged = library.importLocalBook(parseLocalBook(navEpub("Damaged")), 1L)
+            val healthy = library.importLocalBook(parseLocalBook(navEpub("Healthy")), 1L)
+            val backup = temp.root.toPath().resolve("both.json.gz")
+            val numbered = listOf(damaged, healthy).map { book ->
+                val url = "${book.key.url}/3"
+                book.copy(chapters = listOf(io.grimoire.api.model.novel.Chapter(url, "Third", 0L, 3f)),
+                    readChapters = setOf(url))
+            }
+            writeBackup(backup, numbered, emptyList(), emptyList(), "test", 1L)
+            Files.write(checkNotNull(library.importedOriginal(damaged.key)), byteArrayOf(1))
+            library.restoreBackup(readBackup(backup), 2L)
+            assertTrue(library.book(damaged.key)!!.readChapters.isEmpty())
+            assertEquals(setOf(healthy.chapters.first().url), library.book(healthy.key)!!.readChapters)
         }
     }
 

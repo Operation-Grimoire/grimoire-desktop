@@ -3260,7 +3260,7 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
                     })
                 }),
         );
-    if !f.single_file && (any_downloaded || book.recovery.iter().any(|item| item.has_copy)) {
+    if !f.single_file && any_downloaded {
         menu = menu.separator().item(
             menu_item(i.t("detail.deleteAllDownloads"), "bd-bulk-delete")
                 .danger(true)
@@ -3877,11 +3877,8 @@ fn accept_delete_cloud(s: &mut State) {
     }
 }
 fn accept_delete_chapters(s: &mut State) {
-    if let Some(BookDialog::DeleteChapters(urls, whole_book)) = s.book_detail.dialog.take() {
-        s.send(Command::DeleteDownloads {
-            chapter_urls: urls,
-            whole_book,
-        });
+    if let Some(BookDialog::DeleteChapters(urls, _)) = s.book_detail.dialog.take() {
+        s.send(Command::DeleteDownloads { chapter_urls: urls });
     }
 }
 fn accept_remove_imported(s: &mut State) {

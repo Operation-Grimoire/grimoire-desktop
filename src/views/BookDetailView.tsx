@@ -1127,7 +1127,7 @@ export function BookDetailView({
                             >
                               {t("detail.markAllUnread")}
                             </DropdownMenuItem>
-                            {!singleFile && (allDownloadedUrls.length > 0 || book.recovery?.some((item) => item.hasCopy)) && (
+                            {!singleFile && allDownloadedUrls.length > 0 && (
                               <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteUrls(allDownloadedUrls, true)}>
@@ -1550,7 +1550,7 @@ export function BookDetailView({
           onConfirm={() => {
             const urls = confirmDeleteUrls;
             setConfirmDeleteUrls(null);
-            void rpc("deleteDownloads", { chapterSession: state.chapterSession, chapterUrls: urls, wholeBook: deletion?.wholeBook }).catch(() => {});
+            void rpc("deleteDownloads", { chapterSession: state.chapterSession, chapterUrls: urls }).catch(() => {});
           }}
         />
       )}

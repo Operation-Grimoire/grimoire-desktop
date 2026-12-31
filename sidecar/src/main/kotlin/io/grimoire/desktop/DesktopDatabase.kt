@@ -206,6 +206,22 @@ internal class DesktopDatabase(
         }
     }
 
+    /** A second library may still reference originals missing from the active index. Fail closed on inspection errors. */
+    fun canSweepBookFiles(): Boolean = try {
+        verifyMarker()
+        val active = setOf("library.json", "library.json.before-sqlite", "library.sqlite",
+            "library.sqlite-wal", "library.sqlite-shm", "library.sqlite-journal")
+        Files.list(directory).use { entries ->
+            entries.noneMatch { path ->
+                val name = path.fileName.toString().lowercase()
+                name !in active && (name.startsWith("library.") || ".sqlite" in name ||
+                    name.endsWith(".db") || listOf("damaged", "corrupt", "broken", "quarantine").any { it in name })
+            }
+        }
+    } catch (_: Exception) {
+        false
+    }
+
     fun <T> transaction(beforeCommit: () -> Unit = {}, action: () -> T): T {
         verifyMarker()
         connection.autoCommit = false

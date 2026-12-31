@@ -780,7 +780,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * [LibraryAccount.replaceLibrary]). Returns how many files went.
      */
     @Synchronized internal fun sweepOriginals(): Int {
-        if (!Files.isDirectory(importedOriginals)) return 0
+        if (!Files.isDirectory(importedOriginals) || !database.canSweepBookFiles()) return 0
         var removed = 0
         for (folder in listOf(importedOriginals, sourceOriginals)) {
             if (!Files.isDirectory(folder)) continue
@@ -1228,10 +1228,16 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     }
 
     /** The chapter URL each number named before schema 10, read again from the kept file. */
-    private fun importedNumbering(key: NovelKey): List<String?>? = importedOriginal(key)
-        ?.let { runCatching { parseLocalBook(it) }.getOrNull() }
-        ?.takeIf { it.novel.url == key.url }
-        ?.let { book -> book.numbering.map { id -> id?.let { "${key.url}/$it" } } }
+    private fun importedNumbering(key: NovelKey): List<String?>? = try {
+        importedOriginal(key)?.let { parseLocalBook(it) }
+            ?.takeIf { it.novel.url == key.url }
+            ?.let { book -> book.numbering.map { id -> id?.let { "${key.url}/$it" } } }
+    } catch (failure: Exception) {
+        if (failure is java.util.concurrent.CancellationException || failure is InterruptedException) throw failure
+        // Without the original spine we cannot safely place this book's numbered marks.
+        System.err.println("Skipping unavailable chapter numbering (${failure.javaClass.simpleName})")
+        null
+    }
 
     @Synchronized internal fun importLocalBook(imported: ImportedBook, now: Long): SavedBook {
         // The chapters may be renamed: a reader's unsaved position names them as they are now.
@@ -1359,7 +1365,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * deleted when the rows could not be read: a file may be the only copy of an edition. Returns how many went.
      */
     @Synchronized internal fun sweepSourceOriginals(): Int {
-        if (closed || !Files.isDirectory(sourceOriginals)) return 0
+        if (closed || !Files.isDirectory(sourceOriginals) || !database.canSweepBookFiles()) return 0
         val referenced = try {
             db.query("SELECT storedAs FROM novel_files WHERE storedAs IS NOT NULL") { it.getString(1) }.toHashSet()
         } catch (_: Exception) {
@@ -2065,7 +2071,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             decodeChapterContent(StoredChapterContent(it.getString(1), it.getInt(2)))
         }.single()
 
-    @Synchronized internal fun deleteRecovery(key: NovelKey, id: Long? = null) = write { db.removeRecovery(key, id) }
+    @Synchronized internal fun deleteRecovery(key: NovelKey, id: Long) = write { db.removeRecovery(key, id) }
 
     @Synchronized internal fun recoveryBytes(key: NovelKey) = db.query("""SELECT coalesce(sum(length(cast(content AS BLOB))),0)
         FROM chapter_holds h WHERE source_id=? AND novel_url=? AND kind='body' AND NOT EXISTS
@@ -2605,7 +2611,6 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val hidden = if (includeHidden) emptySet() else hiddenBookKeys()
         return db.query("""SELECT b.source_id,b.novel_url FROM books b WHERE b.source_id<>? AND
             (EXISTS(SELECT 1 FROM contents c WHERE c.source_id=b.source_id AND c.novel_url=b.novel_url AND c.has_content=1) OR
-            EXISTS(SELECT 1 FROM chapter_holds h WHERE h.source_id=b.source_id AND h.novel_url=b.novel_url AND h.kind='body') OR
             EXISTS(SELECT 1 FROM download_queue q WHERE q.source_id=b.source_id AND q.novel_url=b.novel_url AND q.status<>'SAVED'))
             ORDER BY b.rowid""", ANDROID_LOCAL_SOURCE_ID) { NovelKey(it.getLong(1), it.getString(2)) }.filterNot { it in hidden }
     }
