@@ -55,20 +55,37 @@ class ContinueSyncVectorsTest {
         assertEquals(ContinueRule.REREAD_AFTER_MILLIS, vectors.getLong("rereadAfterMillis"))
     }
 
-    @Test fun everyVectorHoldsOnDesktop() {
+    @Test fun everyVectorHoldsOnDesktop() = everyVectorHolds(imported = false)
+
+    /** The same timelines with an imported TXT book: it syncs under the source of imported books, not the local one. */
+    @Test fun everyVectorHoldsForAnImportedBook() = everyVectorHolds(imported = true)
+
+    private fun everyVectorHolds(imported: Boolean) {
         val failures = ArrayList<String>()
         val all = vectors.getJSONArray("vectors")
         for (i in 0 until all.length()) {
             val vector = all.getJSONObject(i)
-            runCatching { Timeline(vector).run() }.onFailure { failures += "${vector.getString("name")}: ${it.message}" }
+            // An imported book's chapters are named by its file, so no link of one is ever shared with another chapter.
+            val steps = vector.getJSONArray("steps")
+            if (imported && (0 until steps.length()).any { steps.getJSONObject(it).getString("do") == "share" }) continue
+            runCatching { Timeline(vector, imported).run() }.onFailure { failures += "${vector.getString("name")}: ${it.message}" }
         }
         assertEquals("Vectors that do not hold:\n" + failures.joinToString("\n"), emptyList<String>(), failures)
     }
 
-    private inner class Timeline(private val vector: JSONObject) {
+    private inner class Timeline(private val vector: JSONObject, imported: Boolean) {
         private val book = vectors.getJSONObject("book")
-        private val key = NovelKey(LibraryRows.SOURCE, book.getString("url"))
-        private val novelId = SyncIds.novelId(key.sourceId, key.url)
+        private val key = if (imported) NovelKey(ANDROID_LOCAL_SOURCE_ID, IMPORTED) else NovelKey(LibraryRows.SOURCE, book.getString("url"))
+        private val novelId = checkNotNull(DesktopLibraryMirror.syncNovelId(key))
+        private val outside = vector.optJSONArray("outside")?.let { all -> (0 until all.length()).map(all::getString).toSet() }.orEmpty()
+
+        init {
+            // An imported book syncs under the source of imported books on every platform, never under the local one here.
+            if (imported) assertEquals(SyncIds.novelId(ImportedBookIdentity.SYNC_SOURCE_ID, IMPORTED), novelId)
+        }
+
+        /** The URL of chapter [n]: an imported TXT book's chapters are its numbers under its own URL. */
+        private fun url(n: Int) = if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) "${key.url}/$n" else "/c/$n"
         private val now = AtomicLong(BASE)
         private val service = FakeSyncService { now.get() }
         private val devices = LinkedHashMap<String, Device>()
@@ -115,22 +132,22 @@ class ContinueSyncVectorsTest {
                     device.exec(
                         "INSERT INTO chapter_holds (source_id, novel_url, chapter_url, kind, reason, provenance, field, account, stamp, payload) " +
                             "VALUES (?, ?, ?, 'edit', 'link', 'vector', 'resume', (SELECT account FROM sync_state WHERE id = 1), ?, ?)",
-                        key.sourceId, key.url, "/c/$n", encodeHlc(Hlc(BASE + step.getLong("since") * 1000, 0, "desktop-device")),
+                        key.sourceId, key.url, url(n), encodeHlc(Hlc(BASE + step.getLong("since") * 1000, 0, "desktop-device")),
                         JSONObject().put("title", "Chapter $n").put("number", n.toDouble()).put("known", false).toString(),
                     )
                 } else device.exec(
                     "INSERT INTO chapter_holds (source_id, novel_url, chapter_url, kind, reason, provenance, field) " +
                         "VALUES (?, ?, ?, 'edit', 'link', 'vector', 'resume')",
-                    key.sourceId, key.url, "/c/${step.getInt("chapter")}",
+                    key.sourceId, key.url, url(step.getInt("chapter")),
                 )
                 "verified" -> device.exec("UPDATE chapter_holds SET reason = 'VERIFY' WHERE kind = 'edit' AND field = 'resume'")
                 "share" -> device.exec(
                     "INSERT OR REPLACE INTO chapter_addresses (source_id, novel_url, chapter_url, permanent) VALUES (?, ?, ?, 'SHARED')",
-                    key.sourceId, key.url, "/c/${step.getInt("chapter")}",
+                    key.sourceId, key.url, url(step.getInt("chapter")),
                 )
                 "signOut" -> device.signOut()
                 "remove" -> device.library.favorite(key, false)
-                "undo" -> device.library.favorite(key, true)
+                "add", "undo" -> device.library.favorite(key, true)
                 "restart" -> devices[name] = device.restart()
                 "forgetRepair" -> device.exec("DELETE FROM settings WHERE name LIKE 'continue_follows_account:%'")
                 else -> error("Unknown step $what")
@@ -144,14 +161,14 @@ class ContinueSyncVectorsTest {
             }
             step.optJSONObject("continue")?.let { all ->
                 for (name in all.keys()) {
-                    assertEquals("Continue on $name", "/c/${all.getInt(name)}", devices.getValue(name).library.book(key)!!.continueChapter()?.url)
+                    assertEquals("Continue on $name", url(all.getInt(name)), devices.getValue(name).library.book(key)!!.continueChapter()?.url)
                 }
             }
             step.optJSONObject("history")?.let { all ->
                 for (name in all.keys()) {
                     assertEquals(
                         "History on $name",
-                        all.getJSONArray(name).ints().map { "/c/$it" },
+                        all.getJSONArray(name).ints().map(::url),
                         devices.getValue(name).library.openedHistory().map { it.chapter.key.url },
                     )
                 }
@@ -163,7 +180,7 @@ class ContinueSyncVectorsTest {
 
         private fun sentResumes() = service.pushed.count { it is SyncEdit.PutResume }
 
-        private fun chapterId(n: Int) = SyncIds.chapterId(novelId, "/c/$n")
+        private fun chapterId(n: Int) = SyncIds.chapterId(novelId, url(n))
 
         private fun chapters(name: String): Int = vector.optJSONObject("chapters")?.optInt(name, 0)?.takeIf { it > 0 } ?: book.getInt("chapters")
 
@@ -185,13 +202,14 @@ class ContinueSyncVectorsTest {
             fun setUp() {
                 library.setHistoryRecording(true)
                 list(chapters(name))
-                library.favorite(key, true)
+                // A device in `outside` has the book stored, but not in its library.
+                if (name !in outside) library.favorite(key, true)
                 sync()
             }
 
             /** Lists chapters 1 to [count] here, as a refresh of the book that finds new ones. */
             fun list(count: Int) {
-                val list = (1..count).map { Chapter("/c/$it", label(name, it), 0L, it.toFloat()) }
+                val list = (1..count).map { Chapter(url(it), label(name, it), 0L, it.toFloat()) }
                 library.remember(key, Novel(key.url, "Vectors", Language.EN, initialized = true), list)
                 for (chapter in list) {
                     val pages = (0 until 8).map { NovelPage(it, PageContent.Text("Paragraph $it of ${chapter.url} with enough words to fill lines.")) }
@@ -204,7 +222,7 @@ class ContinueSyncVectorsTest {
             private fun at() = now.get() + skew()
 
             fun open(n: Int, incognito: Boolean, unnoted: Boolean) {
-                val chapter = ChapterKey(key, "/c/$n")
+                val chapter = ChapterKey(key, url(n))
                 val at = at()
                 if (!incognito) {
                     library.recordOpenedChapter(DesktopOpenedChapter(chapter, "Vectors", label(name, n), knownRead = chapter.url in library.book(key)!!.readChapters), at)
@@ -217,11 +235,11 @@ class ContinueSyncVectorsTest {
 
             fun pinNotes() = exec("UPDATE sync_changes SET at = ? WHERE at > ?", at(), at())
 
-            fun read(chapters: List<Int>) = library.markChapters(chapters.map { ChapterKey(key, "/c/$it") }, read = true, now = at())
+            fun read(chapters: List<Int>) = library.markChapters(chapters.map { ChapterKey(key, url(it)) }, read = true, now = at())
 
             fun scroll(n: Int, fraction: Double) {
                 library.position(
-                    ChapterKey(key, "/c/$n"),
+                    ChapterKey(key, url(n)),
                     paragraph = (fraction * 7).toInt(),
                     offset = 0,
                     portable = PortableChapterProgress(fraction, (fraction * 7).toInt(), 0),
@@ -267,5 +285,8 @@ class ContinueSyncVectorsTest {
     private companion object {
         /** 2026-12-31 20:53:00 UTC: the times in the file are seconds after it. */
         const val BASE = 1_798_750_380_000L
+
+        /** The imported TXT book the timelines run with a second time. */
+        const val IMPORTED = "txt:sha256:7d3b1d5c8e2f40a6b9c1e4f7a0d3b6c9e2f5a8b1c4d7e0f3a6b9c2d5e8f1a4b7"
     }
 }

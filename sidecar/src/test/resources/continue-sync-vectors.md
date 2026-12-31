@@ -2,7 +2,10 @@
 
 `continue-sync-vectors.json` holds two-device timelines for Grimoire's shared Continue rule. Every client that syncs
 reading places can run them. On Desktop, `ContinueSyncVectorsTest` runs each one against the desktop mirror: two
-installs share one fake sync service.
+installs share one fake sync service. It runs each one twice: with a book of a source, and with an imported TXT book,
+which syncs under the source number of imported books (-1), not the local source it has on the device. Vectors with
+a `share` step run only with the book of a source: an imported book's chapters are named by its file, so their links
+are never shared.
 
 ## The rule
 
@@ -35,8 +38,20 @@ the finish.
   two as openings made without knowledge of each other. If the opening wins, it is sent with its own time before
   anything is adopted. A chapter that another device finished, and that this device learns of only at sign-in, was not
   known read when it was opened here, so opening it is no reread.
+- **Outside the library.** Sync carries no opening of a book that is not in the library. When the book comes in, put
+  back with Undo or added later, the openings made while it was out count like openings made while signed out:
+  - A book that was never in the library: all of its openings were made outside it. A book that was removed: those
+    made after it was removed.
+  - They are weighed once, at the first complete pull after the book comes in, against the account's place as that
+    pull leaves it. If the newest of them is newer than the account's place and in another chapter, `ResumeRule`
+    weighs the two as openings made without knowledge of each other. If the opening wins, it is sent with its own
+    time and both devices follow it. If it loses, or is older, nothing is sent and Continue follows the account.
+  - As at sign-in, a chapter that another device finished, and that this device learns of only when the book comes
+    in, was not known read when it was opened here, so opening it is no reread.
+  - An opening made in the library after the book came in replaces them.
 - **A waiting reopening** keeps waiting through a restart, a sign-out and sign-in, and a removal undone.
-- **Undo.** Putting a book back with Undo sends nothing as a Resume claim when the account already has a place.
+- **Undo.** Putting a book back with Undo, with nothing opened while it was out of the library, sends nothing as a
+  Resume claim when the account already has a place.
 - **One-time repair.** Each account gets one repair, after the first complete pull. It skips books with an unsent
   opening and books whose place points to a missing or shared chapter.
 
@@ -48,9 +63,11 @@ the finish.
 | `rereadAfterMillis` | `ContinueRule.REREAD_AFTER_MILLIS`. A reread is an opening at least this long after the first finish. |
 | `vectors[].chapters` | Optional. How many chapters a device lists, if not the book's number. |
 | `vectors[].clocks` | Optional. Seconds a device's clock is ahead of the service's (negative if behind). |
+| `vectors[].outside` | Optional. Devices that store the book but have never had it in their library. |
 | `vectors[].steps` | The timeline, in order. `at` is seconds after the start; it holds for later steps until changed. |
 
-Both devices add the book to their library and sync once before the first step.
+Both devices add the book to their library and sync once before the first step, except those in `outside`: they
+store the book's chapters and sync without adding it.
 
 | Step | What the device does |
 | --- | --- |
@@ -67,6 +84,7 @@ Both devices add the book to their library and sync once before the first step.
 | `share` | The link of `chapter` is shared with another chapter on this device. |
 | `signOut`, `signIn` | Leaves sync; signs in again and syncs (with `sendsResume`, as `sync`). |
 | `remove`, `undo` | Removes the book from the library; puts it back. |
+| `add` | Adds the book to the library: for a device in `outside`, for the first time. |
 | `restart` | Closes the app and opens it again. |
 | `forgetRepair` | As after an update from an earlier version: the one-time repair has not run. |
 | `expect` | `account`: the chapter of the account's place. `continue`: Continue on each device. `history`: History on a device, newest first. `held`: held Resume claims on a device. |
