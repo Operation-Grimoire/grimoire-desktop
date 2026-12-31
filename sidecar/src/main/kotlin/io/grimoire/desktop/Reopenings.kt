@@ -42,6 +42,14 @@ internal object Reopenings {
             .put("knownRead", reopening.knownRead).put("account", reopening.account ?: "").toString()),
     )
 
+    /** The chapter that waits may have another address since: [moved], old to new. */
+    fun follow(sql: SyncSql, novelId: String, moved: Map<String, String>) {
+        val stored = sql.query("SELECT value FROM settings WHERE name = ?", listOf(PREFIX + novelId)) { it.text(0) }.firstOrNull() ?: return
+        val value = runCatching { JSONObject(stored) }.getOrNull() ?: return
+        val url = moved[value.optString("url")] ?: return
+        sql.execute("UPDATE settings SET value = ? WHERE name = ?", listOf(value.put("url", url).toString(), PREFIX + novelId))
+    }
+
     fun settle(sql: SyncSql, novelId: String) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(PREFIX + novelId))
 }
 
@@ -134,6 +142,10 @@ internal object OutsideLibrary {
     fun entered(sql: SyncSql, key: NovelKey, firstTime: Boolean) {
         if (firstTime) sql.execute("INSERT OR IGNORE INTO settings (name, value) VALUES (?, '0')", listOf(name(key)))
     }
+
+    /** Whether openings of the book at [key] made outside the library still wait to be weighed. */
+    fun has(sql: SyncSql, key: NovelKey): Boolean =
+        sql.query("SELECT 1 FROM settings WHERE name = ?", listOf(name(key))) { true }.isNotEmpty()
 
     /** Each book with openings made outside the library, with the time after which they were. */
     fun all(sql: SyncSql): List<Pair<NovelKey, Long>> = sql.query(

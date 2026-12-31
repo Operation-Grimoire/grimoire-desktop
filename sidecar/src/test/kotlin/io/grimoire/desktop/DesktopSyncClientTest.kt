@@ -376,7 +376,7 @@ class DesktopSyncClientTest {
             fail("Synced another account's library")
         } catch (_: AccountChoiceRequiredException) {
         }
-        assertEquals(0L, bare.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"))
+        assertEquals(0L, bare.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%sync_changes%'"))
         assertEquals(emptyList<String>(), bare.notes())
     }
 

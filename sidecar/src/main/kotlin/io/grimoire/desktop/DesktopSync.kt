@@ -1,10 +1,13 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncSession
+import io.grimoire.reading.sync.SyncSql
+import io.grimoire.reading.sync.SyncDevice
 import io.grimoire.reading.sync.NudgeConnector
 import io.grimoire.reading.sync.NudgeTiming
 import kotlinx.coroutines.Dispatchers
@@ -185,6 +188,7 @@ internal class DesktopSync(
             }
         }
         launch { scheduler.synced.collect { reconcileHiddenLock() } }
+        launch { scheduler.synced.collect { learnWriters() } }
         nudges?.let {
             launch { it.run() }
             launch { presence.run() }
@@ -372,6 +376,40 @@ internal class DesktopSync(
     private suspend fun reconcileHiddenLock() {
         val relock = model.hiddenLock.reconcile()
         withContext(Dispatchers.IO) { model.hiddenPinSynced(relock) }
+    }
+
+    /**
+     * The two apps numbered the chapters of a source EPUB differently. Where a sync brought such a number and only the app
+     * that counted could say which chapter it is, the account is asked once which one each device has, and the next sync
+     * reads those records again.
+     */
+    private suspend fun learnWriters() {
+        val session = accounts.session.value ?: return
+        suspend fun <T> ofAccount(block: (SyncSql) -> T): T? = database.transaction { sql ->
+            if (LibraryAccount(sql).syncing() == session.accountId) block(sql) else null
+        }
+        val asked = ofAccount(NumberWriters::asked)?.ifEmpty { null } ?: return
+        val listed = try {
+            client(session) {
+                buildMap<String, SyncDevice.Platform?> {
+                    var next: String? = null
+                    val pages = HashSet<String>()
+                    do {
+                        val page = listDevices(next)
+                        page.devices.forEach { put(it.id, it.platform) }
+                        next = page.nextToken
+                    } while (next != null && pages.add(next))
+                }
+            }
+        } catch (_: SyncRemoteException) {
+            return // They stay in doubt until a later sync asks again.
+        }
+        ofAccount { sql ->
+            NumberWriters.remember(sql, asked.associateWith { null } + listed)
+            sql.query("SELECT source_id, novel_url FROM epub_numbers") { NovelKey(it.long(0)!!, it.text(1)!!) }
+                .forEach { DesktopLibraryMirror.numbersToRead(sql, it) }
+        } ?: return
+        scheduler.nudged()
     }
 
     /** Forgets the sync state and then the session, so that nothing syncs in between. Call it with sync stopped. */

@@ -471,9 +471,9 @@ class MigrationTest {
         assertEquals(1, calls.get())
         assertFalse(java.nio.file.Files.exists(preview.file!!.path))
         assertTrue(java.nio.file.Files.readAllBytes(library.sourceOriginal(other)!!).contentEquals(System.getProperties()[BYTES] as ByteArray))
-        assertEquals("the same chapter, one place later", setOf("/book/2/2"), moved.readChapters)
+        assertEquals("the same chapter, one place later", setOf(moved.chapters[2].url), moved.readChapters)
         assertEquals(4, moved.downloaded.size)
-        assertEquals("Words first.", (library.downloaded(ChapterKey(other, "/book/2/0"))!!.first().content as PageContent.Text).text)
+        assertEquals("Words first.", (library.downloaded(ChapterKey(other, moved.chapters[0].url))!!.first().content as PageContent.Text).text)
         assertEquals(listOf(other), library.saved().map { it.key })
     }
 

@@ -160,12 +160,17 @@ internal class DesktopDatabase(
                         connection.execute("DROP TABLE imported_locker_files")
                     }
                 }
+                // SQL27: what the old chapter numbers of source EPUBs mean, once their chapters have lasting addresses.
+                // An older version must not open such a library: it would take the addresses for another edition.
+                if (oldVersion < 27L) DesktopSyncSchema.create(connection)
                 // The lease and this write transaction cover both publication and migration.
                 val books = connection.prepareUpgrade(directory)
                 createChapterProtection(connection)
                 connection.seedChapterProtection(books)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
+            // Also for a new library, which has all other tables from the start.
+            NUMBERED_MARK_TRIGGERS.forEach(connection::execute)
             // Also support databases created by earlier local SQL24 builds.
             if (oldVersion == 24L) connection.execute(DesktopSyncSchema.ABSENT_MARKS)
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -229,6 +234,7 @@ internal class DesktopDatabase(
         var primary: Throwable? = null
         try {
             val result = action()
+            endPassed(JdbcSyncSql(connection))
             checkpoint(StorageCheckpoint.BEFORE_COMMIT)
             beforeCommit()
             connection.commit()
@@ -462,7 +468,7 @@ internal const val CREATE_KEPT_PLACES = """CREATE TABLE IF NOT EXISTS kept_place
     PRIMARY KEY(source_id,novel_url,chapter_url),
     FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)"""
 
-internal const val DESKTOP_SCHEMA_VERSION = 26L
+internal const val DESKTOP_SCHEMA_VERSION = 27L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

@@ -23,6 +23,7 @@ import org.jsoup.select.NodeVisitor
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.net.URLDecoder
@@ -50,6 +51,8 @@ internal data class ImportedChapter(
      * heading that said its own title, which the table of contents may word differently.
      */
     val oldContent: List<PageContent>? = null,
+    /** Its document in the archive of an EPUB, by the exact name there. */
+    val file: String? = null,
 )
 
 /**
@@ -143,9 +146,9 @@ internal object ImportedBookIdentity {
         }
     }
 
-    /** Whether the chapter at [chapterUrl] of [novel] syncs: any of a source, and an imported book's that has a sync id. */
-    fun syncsChapter(novel: NovelKey, chapterUrl: String): Boolean =
-        novel.sourceId != ANDROID_LOCAL_SOURCE_ID || syncChapterId(ChapterKey(novel, chapterUrl)) != null
+    /** Whether the chapter at [chapterUrl] of [novel] syncs: any of a source that others know too, and an imported book's that has a sync id. */
+    fun syncsChapter(novel: NovelKey, chapterUrl: String): Boolean = !isAbsentChapter(chapterUrl) && (
+        novel.sourceId != ANDROID_LOCAL_SOURCE_ID || syncChapterId(ChapterKey(novel, chapterUrl)) != null)
 
     /** The part of a chapter's URL that names it inside the book, or null when the chapter is not [novelUrl]'s. */
     private fun chapterId(novelUrl: String, chapterUrl: String): String? =
@@ -242,16 +245,43 @@ internal fun parseLocalBook(
     return ImportedBook(novel, chapters, extension, hash, path, numbering)
 }
 
+/** The file of a source EPUB as this version stores it. Without [addresses] its chapters only have numbers. */
+internal class SourceBook(val novel: Novel, val chapters: List<ImportedChapter>, val addresses: SourceAddresses?)
+
 /**
- * The EPUB an [io.grimoire.api.source.epub.EpubSource] delivered for a novel. Keeps the stored
- * `<novelUrl>/<index>` chapter-list rules unchanged (per the cross-app EPUB rule for source books),
- * while enforcing the same unpack safety caps.
+ * Reads the EPUB an [io.grimoire.api.source.epub.EpubSource] delivered, whose SHA-256 is [sha256], as an imported one: with
+ * the chapters both apps find in it, by their lasting addresses. A file that only the reader of earlier versions takes
+ * keeps its chapter numbers, unless [lasting]: a book that has lasting addresses never gets numbers again.
+ */
+internal fun readSourceBook(
+    path: Path, sha256: String, url: String, fallback: String, lasting: Boolean = false, limits: EpubUnpackLimits = EpubUnpackLimits(),
+): SourceBook {
+    var refusal: Exception? = null
+    val shared = try {
+        val (novel, chapters) = readEpub(path, url, fallback.ifBlank { "Untitled book" }, limits)
+        if (chapters.isEmpty()) null else SourceAddresses.of(path.toFile(), sha256, chapters)?.let { SourceBook(novel, chapters, it) }
+    } catch (limit: IllegalArgumentException) {
+        null.also { refusal = limit }
+    } catch (corrupt: ZipException) {
+        null.also { refusal = corrupt }
+    } catch (cut: EOFException) {
+        null.also { refusal = cut }
+    }
+    if (shared != null) return shared
+    if (lasting) throw IllegalArgumentException(refusal?.message ?: "The book contains no readable chapters", refusal)
+    val (novel, chapters) = parseSourceEpub(path, url, fallback, limits)
+    return SourceBook(novel, chapters, null)
+}
+
+/**
+ * The EPUB an [io.grimoire.api.source.epub.EpubSource] delivered for a novel, as versions before the shared chapter list
+ * read it: chapters `<novelUrl>/<index>`, with the same unpack safety caps. Only for a file [readSourceBook] cannot take.
  */
 internal fun parseSourceEpub(bytes: ByteArray, url: String, fallback: String): Pair<Novel, List<ImportedChapter>> {
     return withSourceFile(bytes) { parseSourceEpub(it, url, fallback) }
 }
 
-internal fun <T> withSourceFile(bytes: ByteArray, read: (Path) -> T): T {
+internal inline fun <T> withSourceFile(bytes: ByteArray, read: (Path) -> T): T {
     require(bytes.isNotEmpty()) { "The source returned an empty EPUB" }
     val staged = Files.createTempFile("grimoire-source-", ".epub")
     return try {
@@ -696,7 +726,7 @@ private fun readEpub(
         val chapter = if (epubText != null && content.any { it is PageContent.Text || it is PageContent.Image }) {
             epubDoc.continuationTitle(entriesForPath)?.let { previousContentsTitle = it }
             val chapterId = toc[entry]?.target ?: canonicalEpubTarget(rootFile, item.attr("href"), entry)
-            ImportedChapter(title, content, chapterId, legacyContent.takeIf { old -> old != content })
+            ImportedChapter(title, content, chapterId, legacyContent.takeIf { old -> old != content }, entry)
         } else null
         chapterOf[entry] = chapter?.id
         if (legacyReadable[entry] == true) numbering += chapter?.id

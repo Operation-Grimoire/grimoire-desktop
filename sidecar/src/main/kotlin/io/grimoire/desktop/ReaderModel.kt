@@ -17,6 +17,7 @@ import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.ChapterLoader
 import io.grimoire.reading.ChapterPageAccess
+import io.grimoire.reading.decodeChapterContent
 import io.grimoire.reading.ChapterLoadFailure
 import io.grimoire.reading.ChapterLoadException
 import io.grimoire.reading.storage.*
@@ -1493,7 +1494,7 @@ class ReaderModel(
     fun openBrowsedNovel(key: NovelKey, title: String) = navigate {
         requireVisible(key)
         val origin = if (state.value.view == View.BROWSE) View.BROWSE else View.HISTORY
-        val stored = library.book(key)
+        val stored = openedBook(key)
         if (stored != null) {
             publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = origin) }
         } else {
@@ -1601,7 +1602,8 @@ class ReaderModel(
             // A whole-book source lists its chapters once the book is downloaded, which the reader asks for
             // (Load chapters): a download may be large or count against the user's quota at the source.
             adoptListingKey(key, details.url)
-            val book = library.rememberSourceBook(key, mergeNovelMetadata(novel, details).copy(url = key.url))
+            library.rememberSourceBook(key, mergeNovelMetadata(novel, details).copy(url = key.url))
+            val book = checkNotNull(openedBook(key))
             publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
             return
         }
@@ -2065,11 +2067,13 @@ class ReaderModel(
                 try {
                     val file = withContext(Dispatchers.IO) {
                         java.nio.file.Files.write(path, bytes)
-                        val (epub, chapters) = parseSourceEpub(path, preview.targetNovel.url, preview.targetNovel.title)
-                        SourceBookFile(epub, chapters, path, account)
+                        val to = NovelKey(preview.targetSourceId, preview.targetNovel.url)
+                        val hash = java.nio.file.Files.newInputStream(path).use(io.grimoire.reading.sync.LocalBooks::sha256)
+                        val read = readSourceBook(path, hash, to.url, preview.targetNovel.title, lasting = library.hasLastingChapters(to))
+                        SourceBookFile(read.novel, read.chapters, path, account, read.addresses)
                     }
                     migrationPreview(book, target, withEpubDetails(preview.targetNovel, file.epub),
-                        sourceEpubChapters(preview.targetNovel.url, file.chapters),
+                        sourceEpubChapters(preview.targetNovel.url, file.chapters, file.addresses),
                         isWholeBook(book, extensionFor(book.key.sourceId)?.source)).copy(file = file)
                 } catch (failure: Throwable) {
                     java.nio.file.Files.deleteIfExists(path)
@@ -2447,7 +2451,7 @@ class ReaderModel(
         val source = loaded.source
         if (source is EpubSource) {
             // Refreshing a whole-book novel downloads the book again: chapters keep their read state.
-            downloadSourceEpub(current.key, source)
+            downloadSourceEpub(current.key, source, claimed = true)
             publishUpdateResults(current.key)
             return@operate
         }
@@ -2501,15 +2505,97 @@ class ReaderModel(
                 if (!claimed) releaseBusy()
             }
         }
-        if ((outcome as? RefreshOutcome.Updated)?.moved?.isNotEmpty() == true) {
-            if (state.value.history.isNotEmpty()) {
-                val entries = library.openedHistory()
-                mutable.update { it.copy(history = entries) }
-            }
-            publishDownloadQueue()
-            downloadWorker.wake()
-        }
+        if ((outcome as? RefreshOutcome.Updated)?.moved?.isNotEmpty() == true) publishMoved()
         return outcome
+    }
+
+    /** What this model lists by address, after chapters moved: the history on screen and the download queue. */
+    private fun publishMoved() {
+        if (state.value.history.isNotEmpty()) refreshHistory()
+        publishDownloadQueue()
+        downloadWorker.wake()
+    }
+
+    /**
+     * The stored novel at [key], for the operation that opens it. A source EPUB whose chapters still have the numbers of an
+     * earlier version gets their lasting addresses first.
+     */
+    private suspend fun openedBook(key: NovelKey): SavedBook? {
+        val moved = withContext(Dispatchers.IO) {
+            val move = library.readSourceMove(key) ?: return@withContext false
+            lastHistoryOpen?.join()
+            library.applySourceMove(move)
+        }
+        if (moved) {
+            publishMoved()
+            publishUpdateResults(key)
+        }
+        return library.book(key)
+    }
+
+    /** The chapter that was at [url], which the window can have from before this novel's chapters moved. */
+    private fun SavedBook.chapterNow(url: String): Chapter? {
+        val now = library.chapterNow(key, url) ?: return null
+        return chapters.find { it.url == now }
+    }
+
+    /**
+     * Gives the chapters of the library's source EPUBs their lasting addresses, one novel after the other. Only the move
+     * itself holds up the window, not the reading of the file. A novel open in the reader waits until it is opened again.
+     */
+    internal suspend fun moveSourceBooks() {
+        library.forgetSourceMoves()
+        for (key in library.numberedSourceBooks()) {
+            currentCoroutineContext().ensureActive()
+            fun reading() = state.value.let { it.view == View.READER && it.book?.key == key }
+            if (reading()) continue
+            val move = library.readSourceMove(key) ?: continue
+            claimDownloadCommit()
+            try {
+                lastHistoryOpen?.join()
+                if (library.applySourceMove(move, ::reading)) {
+                    publishMoved()
+                    publishUpdateResults(key)
+                }
+            } finally {
+                releaseBusy()
+            }
+        }
+    }
+
+    /** Replaces the file of the source EPUB at [key]; the chapter open in the reader follows. Callers hold the operation, or [claimed] is false. */
+    private suspend fun replaceSource(key: NovelKey, claimed: Boolean, replace: () -> SavedBook?): SavedBook? {
+        fun reading() = state.value.let { it.view == View.READER && !it.recoveryOpen && it.book?.key == key && it.chapter != null }
+        if (!reading()) return replace().also { publishMoved() }
+        if (!claimed) claimDownloadCommit()
+        val current = state.value
+        val previous = current.checkpointLoad.takeIf { reading() }
+        try {
+            if (previous != null) {
+                checkpoints.retire()
+                flushStoredPositions()
+                lastHistoryOpen?.join()
+            }
+            val book = replace()
+            val open = current.chapter?.url
+            if (previous != null && book != null && open != null) {
+                val now = library.chapterNow(key, open)
+                if (now != null) followOpenChapter(key, now, book, previous)
+                else publishView { if (it.checkpointLoad === previous) it.leaveBook(View.BOOK).copy(book = book) else it }
+            }
+            publishMoved()
+            return book
+        } finally {
+            resumeClaimedReader(previous)
+            if (!claimed) releaseBusy()
+        }
+    }
+
+    /** Shows the open chapter as the one it is now, at [url], with the text the new file has. */
+    private suspend fun followOpenChapter(key: NovelKey, url: String, book: SavedBook, previous: ReaderCheckpointLoad) {
+        val pages = library.readSavedContent(ChapterKey(key, url))?.let(::decodeChapterContent)
+        if (pages != null) followOpenChapter(key, url, pages, previous)
+        else publishView { if (it.checkpointLoad === previous) it.leaveBook(View.BOOK).copy(book = book) else it }
     }
 
     /** Shows the open chapter as the one it is now, at [url], with the [pages] it already has. */
@@ -2532,7 +2618,7 @@ class ReaderModel(
      * Downloads the book [source] delivers for [key] and stores its chapters, read with the importer's
      * parser and limits (Android's `downloadBook`). The bytes are held only while they are read.
      */
-    private suspend fun downloadSourceEpub(key: NovelKey, source: EpubSource): SavedBook {
+    private suspend fun downloadSourceEpub(key: NovelKey, source: EpubSource, claimed: Boolean = false): SavedBook {
         val stored = library.book(key) ?: error("This novel is no longer available")
         val account = if (library.autoUploadSourceBooks()) syncHook.account() else null
         // Some listings already identify the file. Other sources can resolve a different
@@ -2548,7 +2634,9 @@ class ReaderModel(
         }
         val bytes = source.getEpub(download)
         return withContext(Dispatchers.IO) {
-            withSourceFile(bytes) { library.keepSourceEpub(key, it, stored.effectiveNovel().title, System.currentTimeMillis(), account) }
+            withSourceFile(bytes) { file ->
+                replaceSource(key, claimed) { library.keepSourceEpub(key, file, stored.effectiveNovel().title, System.currentTimeMillis(), account) }
+            }
         }
             ?: error("This novel is no longer available")
     }
@@ -2586,13 +2674,13 @@ class ReaderModel(
     /** Opens a novel from the Downloads screen, which also lists novels that have left the library. */
     fun openDownloadedBook(key: NovelKey) = navigate {
         requireVisible(key)
-        val stored = library.book(key) ?: error("This novel is no longer available")
+        val stored = openedBook(key) ?: error("This novel is no longer available")
         publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.DOWNLOADS) }
     }
 
     fun readDownload(key: ChapterKey) = navigateChapter { privateOpen ->
-        val book = library.book(key.novel) ?: error("This novel is no longer available")
-        val chapter = book.chapters.find { it.url == key.url && !it.locked }
+        val book = openedBook(key.novel) ?: error("This novel is no longer available")
+        val chapter = book.chapterNow(key.url)?.takeIf { !it.locked }
             ?: error("This chapter is locked or unavailable")
         readChapter(book, chapter, View.DOWNLOADS, privateOpen = privateOpen)
     }
@@ -3291,8 +3379,8 @@ class ReaderModel(
 
     fun readUpdate(id: Long) = navigateChapter { privateOpen ->
         val entry = clientState().updates.firstOrNull { it.id == id } ?: error("This update is no longer listed")
-        val book = library.book(entry.key.novel) ?: error("This novel is no longer available")
-        val chapter = book.chapters.find { it.url == entry.key.url && !it.locked }
+        val book = openedBook(entry.key.novel) ?: error("This novel is no longer available")
+        val chapter = book.chapterNow(entry.key.url)?.takeIf { !it.locked }
             ?: error("This chapter is locked or unavailable")
         readChapter(book, chapter, View.UPDATES, privateOpen = privateOpen)
     }
@@ -3543,7 +3631,7 @@ class ReaderModel(
         if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
         mutable.update { it.copy(hiddenShelvesUnlocked = false) }
         interruptHiddenDownload()
-        val restored = library.restoreBackup(contents, System.currentTimeMillis())
+        val restored = library.restoreBackup(contents, System.currentTimeMillis()) { extensionFor(it)?.source?.let { source -> source is EpubSource } }
         // A download of a book the restore folded into another spelling ([foldRespelledBooks]) starts again under the new key.
         downloadWorker.interruptWhere { library.book(it.key.novel) == null }
         downloadWorker.wake()
@@ -3818,7 +3906,7 @@ class ReaderModel(
         }
         navigate {
             syncedSourceNamesCache = library.syncedSourceNames()
-            val stored = library.book(book.key)
+            val stored = openedBook(book.key)
             publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = origin) }
         }
     }
@@ -3827,7 +3915,7 @@ class ReaderModel(
         require(state.value.view == View.HISTORY && entry in state.value.history) { "This history entry is no longer current" }
         val key = entry.chapter.key.novel
         requireVisible(key)
-        val stored = library.book(key) ?: error("This novel is no longer available")
+        val stored = openedBook(key) ?: error("This novel is no longer available")
         publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.HISTORY) }
     }
 
@@ -3847,7 +3935,7 @@ class ReaderModel(
         if (!current()) return
         navigateChapter { privateOpen ->
             if (!current()) return@navigateChapter
-            val book = library.book(key) ?: return@navigateChapter
+            val book = openedBook(key) ?: return@navigateChapter
             val target = book.continueChapter()?.takeUnless { it.locked } ?: return@navigateChapter
             val origin = if (tap.origin == View.LIBRARY) View.LIBRARY else state.value.bookOrigin
             readChapter(book, target, origin, fromContinue = true, privateOpen = tap.privateOpen || privateOpen,
@@ -3857,7 +3945,7 @@ class ReaderModel(
 
     fun resumeSaved(key: NovelKey) = navigateChapter { privateOpen ->
         requireVisible(key)
-        val stored = library.book(key) ?: error("Book not found in library")
+        val stored = openedBook(key) ?: error("Book not found in library")
         val target = stored.continueChapter()
         if (target != null && !target.locked) {
             readChapter(stored, target, View.LIBRARY, fromContinue = true, privateOpen = privateOpen)
@@ -3881,8 +3969,8 @@ class ReaderModel(
     fun readHistory(entry: DesktopHistoryEntry) = navigateChapter { privateOpen ->
         require(state.value.view == View.HISTORY && entry in state.value.history) { "This history entry is no longer current" }
         val key = entry.chapter.key
-        val book = library.book(key.novel) ?: error("This novel is no longer available")
-        val chapter = book.chapters.find { it.url == key.url && !it.locked }
+        val book = openedBook(key.novel) ?: error("This novel is no longer available")
+        val chapter = book.chapterNow(key.url)?.takeIf { !it.locked }
             ?: error("This chapter is locked or unavailable")
         readChapter(book, chapter, View.HISTORY, privateOpen = privateOpen)
     }

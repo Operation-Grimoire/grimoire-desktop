@@ -85,7 +85,7 @@ internal fun Connection.selectBackup(books: List<SavedBook>): BackupSelection {
     var omitted = 0
     val safe = books.map { book ->
         val key = book.key
-        if (key.sourceId == 0L || editions.hasNovel(key)) return@map book
+        if (key.sourceId == 0L || editions.hasNovel(key)) return@map book.withoutNumberedMarks(numberedMarks(sql, key))
         val rows = book.chapters.rows()
         val owners = rows.groupBy { it.url }
         val prior = sql.ledger(key)
@@ -120,6 +120,15 @@ internal fun Connection.selectBackup(books: List<SavedBook>): BackupSelection {
             incognitoMarks = book.incognitoMarks - skipped, firstReadAt = book.firstReadAt - skipped)
     }
     return BackupSelection(safe, omitted, books.any { it.recovery.isNotEmpty() })
+}
+
+/** What may have been meant for another chapter, or nobody read ([CREATE_NUMBERED_MARKS]), is not handed on. */
+private fun SavedBook.withoutNumberedMarks(marks: Map<String, String>): SavedBook {
+    val doubted = marks.filterValues { it == DOUBTED }.keys
+    val unread = doubted + marks.filterValues { it == PASSED }.keys.filter { it in incognitoMarks }
+    if (unread.isEmpty()) return this
+    return withoutSlots(doubted).copy(readChapters = readChapters - unread, incognitoRead = incognitoRead - unread,
+        incognitoMarks = incognitoMarks - unread, firstReadAt = firstReadAt - unread)
 }
 
 /** What this computer knew of a chapter, to tell later whether it was read or marked since. Null for nothing. */
