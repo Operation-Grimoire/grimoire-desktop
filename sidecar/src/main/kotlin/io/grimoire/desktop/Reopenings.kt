@@ -76,11 +76,24 @@ internal object SignIns {
                AND k.source_id = b.source_id AND k.novel_url = b.novel_url
                AND k.chapter_url = (SELECT l.chapter_url FROM opened_history l WHERE l.source_id = b.source_id
                  AND l.novel_url = b.novel_url ORDER BY l.opened_at DESC, l.id DESC LIMIT 1))
-             OR EXISTS (SELECT 1 FROM sync_outbox o JOIN sync_novels n ON n.id = o.record
-               WHERE o.kind = 'RESUME' AND n.url = b.novel_url
-               AND n.sourceId = CASE WHEN b.source_id = 0 THEN -1 ELSE b.source_id END))
+             )
            GROUP BY b.source_id, b.novel_url""",
-    )
+    ).also {
+        // A claim in the outbox goes by the book's sync id: a book added offline has no novel record yet to join.
+        val queued = sql.query("SELECT DISTINCT record FROM sync_outbox WHERE kind = 'RESUME'") { it.text(0)!! }.toSet()
+        if (queued.isEmpty()) return@also
+        val books = sql.query(
+            """SELECT b.source_id, b.novel_url, MAX(h.opened_at) FROM books b
+               JOIN opened_history h ON h.source_id = b.source_id AND h.novel_url = b.novel_url
+               WHERE b.favorite = 1 GROUP BY b.source_id, b.novel_url""",
+        ) { io.grimoire.reading.NovelKey(it.long(0)!!, it.text(1)!!) to it.long(2)!! }
+        for ((key, at) in books) {
+            if (DesktopLibraryMirror.syncNovelId(key) !in queued) continue
+            sql.execute(
+                "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", listOf("$UNSENT${key.sourceId}:${key.url}", at.toString()),
+            )
+        }
+    }
 
     /** The time of the opening of the book at [key] that had not gone when this computer signed out. */
     fun unsentAt(sql: SyncSql, key: io.grimoire.reading.NovelKey): Long? = sql.query(

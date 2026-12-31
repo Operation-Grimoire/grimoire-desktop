@@ -12,6 +12,7 @@ import io.grimoire.reading.encodeChapterContent
 import io.grimoire.reading.place.ContinueRule
 import io.grimoire.reading.storage.PreparedDownload
 import io.grimoire.reading.storage.downloadDigest
+import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.RecordKind
 import io.grimoire.reading.sync.RecordRef
 import io.grimoire.reading.sync.SqlSyncStore
@@ -20,6 +21,7 @@ import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.SyncEngine
 import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncRecord
+import io.grimoire.reading.sync.encodeHlc
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -107,11 +109,21 @@ class ContinueSyncVectorsTest {
                 "fetch" -> device.fetch()
                 "collect" -> device.collect()
                 "reject" -> device.exec("UPDATE sync_outbox SET rejection = 'vector' WHERE kind = 'RESUME'")
-                "hold" -> device.exec(
+                "hold" -> if (step.optBoolean("releasable")) {
+                    // Held for the chapter's link, as a claim of the opening at [since]: released after a `verified` step.
+                    val n = step.getInt("chapter")
+                    device.exec(
+                        "INSERT INTO chapter_holds (source_id, novel_url, chapter_url, kind, reason, provenance, field, account, stamp, payload) " +
+                            "VALUES (?, ?, ?, 'edit', 'link', 'vector', 'resume', (SELECT account FROM sync_state WHERE id = 1), ?, ?)",
+                        key.sourceId, key.url, "/c/$n", encodeHlc(Hlc(BASE + step.getLong("since") * 1000, 0, "desktop-device")),
+                        JSONObject().put("title", "Chapter $n").put("number", n.toDouble()).put("known", false).toString(),
+                    )
+                } else device.exec(
                     "INSERT INTO chapter_holds (source_id, novel_url, chapter_url, kind, reason, provenance, field) " +
                         "VALUES (?, ?, ?, 'edit', 'link', 'vector', 'resume')",
                     key.sourceId, key.url, "/c/${step.getInt("chapter")}",
                 )
+                "verified" -> device.exec("UPDATE chapter_holds SET reason = 'VERIFY' WHERE kind = 'edit' AND field = 'resume'")
                 "share" -> device.exec(
                     "INSERT OR REPLACE INTO chapter_addresses (source_id, novel_url, chapter_url, permanent) VALUES (?, ?, ?, 'SHARED')",
                     key.sourceId, key.url, "/c/${step.getInt("chapter")}",
@@ -143,6 +155,9 @@ class ContinueSyncVectorsTest {
                         devices.getValue(name).library.openedHistory().map { it.chapter.key.url },
                     )
                 }
+            }
+            step.optJSONObject("held")?.let { all ->
+                for (name in all.keys()) assertEquals("Held claims on $name", all.getInt(name), devices.getValue(name).held())
             }
         }
 
@@ -237,6 +252,10 @@ class ContinueSyncVectorsTest {
             fun restart(): Device {
                 library.close()
                 return Device(name, dir, restarted = true)
+            }
+
+            fun held(): Int = library.extensionWrite {
+                it.query("SELECT COUNT(*) FROM chapter_holds WHERE kind = 'edit' AND field = 'resume'") { r -> r.getInt(1) }.single()
             }
 
             fun exec(sql: String, vararg args: Any?) = library.extensionWrite { it.execute(sql, *args) }

@@ -246,6 +246,12 @@ private data class HeldChapterEdit(
 }
 
 /** Only reconsider temporary holds with the same owner. Retired and repeated claims never re-enter. */
+/** Whether a later opening of another chapter replaced the held Resume claim [item], though it sent nothing itself. */
+private suspend fun reopened(sql: SyncSql, item: HeldChapterEdit): Boolean = sql.query(
+    "SELECT 1 FROM opened_history WHERE source_id = ? AND novel_url = ? AND chapter_url != ? AND opened_at > ? LIMIT 1",
+    listOf(item.key.sourceId, item.key.url, item.url, item.queued ?: item.hlc.wallMillis),
+) { true }.isNotEmpty()
+
 internal suspend fun releaseChapterEdits(sql: SyncSql, sync: SyncTransaction,
     guards: MutableMap<NovelKey, ChapterExchange> = hashMapOf()) {
     val state = sync.state() ?: return
@@ -290,7 +296,7 @@ internal suspend fun releaseChapterEdits(sql: SyncSql, sync: SyncTransaction,
         val laterPlace = "progress" in local || later.any { (it as? SyncEdit.PutChapterState)?.progress != null }
         val remaining = when (edit) {
             is SyncEdit.PutChapterMarks -> edit.takeUnless { laterRead }
-            is SyncEdit.PutResume -> edit.takeUnless { later.isNotEmpty() || "opened" in local }
+            is SyncEdit.PutResume -> edit.takeUnless { later.isNotEmpty() || "opened" in local || reopened(sql, item) }
             is SyncEdit.PutChapterState -> {
                 val filtered = edit.copy(read = edit.read.takeUnless { laterRead },
                     progress = edit.progress.takeUnless { laterPlace },

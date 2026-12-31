@@ -62,10 +62,11 @@ Both devices add the book to their library and sync once before the first step.
 | `fetch` | Pulls without sending. |
 | `collect` | Moves noted changes into the outbox without sending them. |
 | `reject` | The service refused the waiting Resume claim. |
-| `hold` | Holds a Resume claim of `chapter` for a chapter link. |
+| `hold` | Holds a Resume claim of `chapter` for a chapter link. `releasable`: as the claim of the opening at `since`, released at the next sync after `verified`. |
+| `verified` | The links of the device's held Resume claims check out. |
 | `share` | The link of `chapter` is shared with another chapter on this device. |
 | `signOut`, `signIn` | Leaves sync; signs in again and syncs (with `sendsResume`, as `sync`). |
 | `remove`, `undo` | Removes the book from the library; puts it back. |
 | `restart` | Closes the app and opens it again. |
 | `forgetRepair` | As after an update from an earlier version: the one-time repair has not run. |
-| `expect` | `account`: the chapter of the account's place. `continue`: Continue on each device. `history`: History on a device, newest first. |
+| `expect` | `account`: the chapter of the account's place. `continue`: Continue on each device. `history`: History on a device, newest first. `held`: held Resume claims on a device. |

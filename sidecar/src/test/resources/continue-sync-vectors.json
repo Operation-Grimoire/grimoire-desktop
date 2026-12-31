@@ -420,6 +420,25 @@
         { "at": 41, "device": "desktop", "do": "sync", "sendsResume": false },
         { "do": "expect", "account": 12, "continue": { "phone": 12, "desktop": 12 } }
       ]
+    },
+    {
+      "name": "reopening-the-account-chapter-replaces-a-held-claim",
+      "about": "The account is on chapter 8. The desktop opens chapter 9, and that claim is held to verify the chapter's link. The desktop then reopens chapter 8, which sends nothing, and syncs. When the link checks out later, the held claim of chapter 9 was replaced by the later opening: it is not sent.",
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 10, "device": "desktop", "do": "open", "chapter": 9, "unnoted": true },
+        { "at": 11, "device": "desktop", "do": "hold", "chapter": 9, "releasable": true, "since": 10 },
+        { "at": 20, "device": "desktop", "do": "open", "chapter": 8 },
+        { "at": 30, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "do": "expect", "held": { "desktop": 1 } },
+        { "at": 35, "device": "desktop", "do": "verified" },
+        { "at": 40, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "do": "expect", "held": { "desktop": 0 } },
+        { "at": 41, "device": "phone", "do": "sync" },
+        { "do": "expect", "account": 8, "continue": { "phone": 8, "desktop": 8 } }
+      ]
     }
   ]
 }
