@@ -85,4 +85,16 @@ class AutoBackupTest {
         }
         assertEquals(AutoBackupSettings(), AutoBackupSettings.decode("{broken"))
     }
+
+    @Test
+    fun incompleteFilesRotateWithoutTouchingCompleteOnes() {
+        val folder = temp.newFolder().toPath()
+        val complete = (0 until 8).map(::autoName)
+        val partial = (0 until 10).map { autoName(it).replace(".json.gz", ".incomplete.json.gz") }
+        (complete + partial).forEach { Files.writeString(folder.resolve(it), "x") }
+        val owned = (complete + partial).toSet()
+        fun deleted(current: String) = autoBackupsToDelete(folder, owned, folder.resolve(current)).map { it.fileName.toString() }.toSet()
+        assertEquals(partial.take(3).toSet(), deleted(partial.last()))
+        assertEquals(complete.take(1).toSet(), deleted(complete.last()))
+    }
 }

@@ -1215,7 +1215,7 @@ function AppShell() {
       <div className="relative flex min-h-0 flex-1">
         {state.view === "READER" ? (
           <main className="h-full w-full">
-            {state.recoveryOpen ? <SavedCopyReader state={state} /> : <ReaderView key={state.chapterSession}
+            {state.recoveryOpen ? <SavedCopyReader state={state} /> : <ReaderView key={state.openingSession}
               state={state}
               coverBaseUrl={coverBaseUrl}
               appDark={resolvedDark}

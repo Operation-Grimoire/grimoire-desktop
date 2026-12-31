@@ -628,7 +628,10 @@ export interface MigrationState {
 }
 
 export interface ReaderState {
+  /** Sent back with chapter commands. It also changes when a listed link gets another owner. */
   chapterSession?: string;
+  /** One opening of a view, whatever happens to the list meanwhile. */
+  openingSession?: string;
   recoveryOpen?: boolean;
   upgradeAvailable?: boolean;
   omissions?: number;

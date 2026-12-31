@@ -1671,11 +1671,15 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val pending = db.pendingImports(book)
         if (pending.isEmpty()) return
         val before = db.query("SELECT coalesce(max(id),0) FROM sync_changes") { it.getLong(1) }.single()
+        // An explicit action since import has precedence over a delayed offer. What was here before it merges as
+        // in any restore. Compared before the first offer is applied, which changes the values itself.
+        val stored = book(book.key) ?: return
+        val untouched = pending.filter { offer ->
+            db.localReading(stored, offer.entry.chapters.single().url).let { it == null || it == offer.local }
+        }.mapTo(hashSetOf()) { it.id }
         for ((id, entry, at) in pending) {
             val current = book(book.key) ?: return
-            val url = entry.chapters.single().url
-            // An explicit action since import has precedence over a delayed offer.
-            if (stateRecord(ChapterKey(book.key, url)) == null && url !in current.portableProgress && current.position?.chapterUrl != url) {
+            if (id in untouched) {
                 val merged = mergeBackupNovel(entry, null, at, current)
                 restoreChapterValues(entry, merged, at)
             }

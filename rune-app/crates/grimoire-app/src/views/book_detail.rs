@@ -2900,7 +2900,12 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
     let url = ch.url.clone();
     let mut name = chapter_title(&ch.name, number);
     if ch.withheld {
-        name.push_str(&format!(" · {}", i.t("review.device")));
+        let label = if ch.locked {
+            "settings.unavailable"
+        } else {
+            "review.device"
+        };
+        name.push_str(&format!(" · {}", i.t(label)));
     }
     let fg = if read { c.text_muted } else { c.text_primary };
     let percent = (!read && !ch.locked)

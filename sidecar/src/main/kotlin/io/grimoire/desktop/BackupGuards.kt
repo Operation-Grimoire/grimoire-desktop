@@ -1,6 +1,7 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.*
+import io.grimoire.reading.storage.decodeReadingStateRecord
 import org.json.JSONObject
 import org.json.JSONArray
 import java.sql.Connection
@@ -63,7 +64,7 @@ internal fun Connection.bindBackup(entry: BackupNovel, old: SavedBook?, now: Lon
         if (decision.outcome == Outcome.ALLOW || decision.outcome == Outcome.PRIVATE_BACKUP) continue
         skipped += url
         val snapshot = JSONObject().put("chapter", value).put("resume", entry.resumeChapterUrl == url).put("lastRead", entry.lastReadAt)
-            .put("repeated", occurrence.repeated)
+            .put("repeated", occurrence.repeated).put("local", localReading(old, url))
         execute("""INSERT OR IGNORE INTO chapter_holds(source_id,novel_url,chapter_url,kind,reason,provenance,private,snapshot,imported_at)
             VALUES(?,?,?,'file',?,?,?,?,?)""", key.sourceId, key.url, url, decision.reason.name,
             binding.review(key, value, entry.resumeChapterUrl == url), private, snapshot.toString(), now)
@@ -121,7 +122,21 @@ internal fun Connection.selectBackup(books: List<SavedBook>): BackupSelection {
     return BackupSelection(safe, omitted, books.any { it.recovery.isNotEmpty() })
 }
 
-internal data class PendingImport(val id: Long, val entry: BackupNovel, val at: Long)
+/** What this computer knew of a chapter, to tell later whether it was read or marked since. Null for nothing. */
+internal fun Connection.localReading(book: SavedBook?, url: String): String? {
+    if (book == null) return null
+    val status = query("SELECT state FROM reading_states WHERE source_id=? AND novel_url=? AND chapter_url=?",
+        book.key.sourceId, book.key.url, url) { row ->
+        runCatching { decodeReadingStateRecord(row.getString(1)).value.status.name }.getOrDefault("")
+    }.singleOrNull()
+    val place = book.portableProgress[url]
+    val position = book.position?.takeIf { it.chapterUrl == url }
+    if (status == null && place == null && position == null) return null
+    return JSONArray(listOf(status, place?.fraction, place?.privatePlace, position?.paragraph, position?.offset)).toString()
+}
+
+/** [local] is [localReading] when the backup was restored. */
+internal data class PendingImport(val id: Long, val entry: BackupNovel, val at: Long, val local: String?)
 
 internal fun Connection.pendingImports(book: SavedBook): List<PendingImport> {
     val key = book.key
@@ -144,6 +159,7 @@ internal fun Connection.pendingImports(book: SavedBook): List<PendingImport> {
         val decision = decideBackup(Direction.IN, Evidence(true, true, url, ledger.urls[url] ?: Fact(), 1, false,
             owner, entry.chapters.single().row().label, url in entry.privateMarks || entry.progress[url]?.privatePlace == true))
         if (decision.outcome !in setOf(Outcome.ALLOW, Outcome.PRIVATE_BACKUP)) return@mapNotNull null
-        PendingImport(id, entry.copy(novel = book.novel, chapterSortOrder = book.chapterSortOrder), at)
+        PendingImport(id, entry.copy(novel = book.novel, chapterSortOrder = book.chapterSortOrder), at,
+            snapshot.optString("local").ifEmpty { null })
     }
 }

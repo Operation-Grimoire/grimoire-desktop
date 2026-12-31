@@ -237,4 +237,46 @@ class ChapterExchangeTest {
             } }
         }
     }
+
+    @Test fun anOfferMergesWithOlderReadingButYieldsToALaterAction() {
+        val file = temp.newFile().toPath()
+        Files.writeString(file, """{"version":2,"novels":[{"sourceId":17,"url":"/book","title":"Book",
+            "favorite":true,"chapters":[{"url":"/b","name":"Chapter /b","read":true}]}]}""")
+        for (actsLater in listOf(false, true)) library().use { lib ->
+            val b = ChapterKey(key, "/b")
+            lib.position(b, 0, 0, portable = PortableChapterProgress(0.2, 1, 0))
+            lib.flush()
+            lib.extensionWrite { db -> JdbcSyncSql(db).verify(true) }
+            lib.restoreBackup(readBackup(file), 98)
+            val held = checkNotNull(lib.book(key))
+            assertEquals("VERIFY", held.recovery.single().reason)
+            if (actsLater) lib.markChapters(listOf(b), false, stamp.wallMillis)
+            val confirmed = lib.remember(key, held.novel, chapters)
+            assertTrue(confirmed.recovery.isEmpty())
+            assertEquals(!actsLater, "/b" in confirmed.readChapters)
+        }
+    }
+
+    @Test fun incompleteBackupsAreOwnedSoTheyRotate() = runBlocking {
+        val folder = temp.newFolder().toPath()
+        library().use { lib ->
+            lib.markChapters(listOf(ChapterKey(key, "/b")), true, stamp.wallMillis)
+            lib.extensionWrite { db -> JdbcSyncSql(db).verify(true) }
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                model.changeAutoBackupSettings { it.copy(folder = folder.toString()) }
+                var last: String? = null
+                repeat(AUTO_BACKUP_RETENTION + 2) {
+                    model.backUpNow()
+                    last = withTimeout(5000) { model.state.first {
+                        it.lastAutoBackup?.fileName.let { name -> name != null && name != last } && !it.autoBackupRunning
+                    } }.lastAutoBackup?.fileName
+                }
+                val names = folder.toFile().list()!!.toSet()
+                assertEquals(AUTO_BACKUP_RETENTION, names.size)
+                assertTrue(last in names)
+                assertEquals(names, lib.ownedAutoBackups())
+            } finally { model.close() }
+        }
+    }
 }

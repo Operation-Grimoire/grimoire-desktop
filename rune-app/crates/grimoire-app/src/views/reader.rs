@@ -14,7 +14,7 @@ use rune::{Cx, El, KeyEvent, Tx};
 pub(crate) struct Session {
     pub model: ReaderModel,
     identity: Option<(Route, Option<i64>)>,
-    chapter_session: String,
+    opening_session: String,
     pub(super) speech: super::speech::Speech,
     requested: std::collections::HashSet<String>,
     lightbox: Option<(String, String)>,
@@ -253,7 +253,7 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
     }
     configure(r, m, &s.settings.prefs);
     r.read_only = m.recovery_open;
-    if s.reader.identity == Some(identity) && s.reader.chapter_session == m.chapter_session {
+    if s.reader.identity == Some(identity) && s.reader.opening_session == m.opening_session {
         r.info.has_previous = adjacent(m, false).is_some();
         r.info.has_next = adjacent(m, true).is_some();
         if let Some(Command::MarkChaptersRead { read, .. }) = toggle_read(m) {
@@ -288,7 +288,7 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
         r.chrome_visible = !s.settings.prefs.hide_chrome;
     }
     s.reader.identity = Some(identity);
-    s.reader.chapter_session.clone_from(&m.chapter_session);
+    s.reader.opening_session.clone_from(&m.opening_session);
     s.reader.lightbox = None;
     s.reader.picking = false;
     s.reader.requested.clear();
@@ -442,7 +442,7 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if s.startup
         .state
         .as_ref()
-        .is_none_or(|m| m.chapter_session != s.reader.chapter_session)
+        .is_none_or(|m| m.opening_session != s.reader.opening_session)
     {
         s.reader.model.take_events();
         return false;

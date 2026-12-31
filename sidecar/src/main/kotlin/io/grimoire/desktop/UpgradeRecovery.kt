@@ -21,7 +21,10 @@ private fun Connection.legacyBooks() = query("SELECT $BOOK_COLUMNS FROM books OR
     val book = readBookRow(row, emptyList())
     val key = book.key
     val states = query("SELECT chapter_url,state FROM reading_states WHERE source_id=? AND novel_url=?",
-        key.sourceId, key.url) { it.getString(1) to decodeReadingStateRecord(it.getString(2)).value }.toMap()
+        key.sourceId, key.url) { row ->
+        // An unreadable row stays in its table, and reads as absent here as it does in an open library.
+        runCatching { row.getString(1) to decodeReadingStateRecord(row.getString(2)).value }.getOrNull()
+    }.filterNotNull().toMap()
     val marks = incognitoReadMarks(key)
     book.copy(readChapters = states.filterValues { it.status == ReadStatus.READ }.keys,
         firstReadAt = states.mapNotNull { (url, value) -> value.firstReadAt?.let { url to it } }.toMap(),
@@ -49,7 +52,8 @@ internal fun Connection.prepareUpgrade(directory: Path): List<SavedBook> {
             encodeAndroidNuLinks(decodeNuLinks(setting("nu_links"))), recovery = true) { key ->
             query("""SELECT content,content_version FROM contents WHERE source_id=? AND novel_url=?
                 AND chapter_url=? AND has_content=1""", key.novel.sourceId, key.novel.url, key.url) {
-                decodeChapterContent(StoredChapterContent(it.getString(1), it.getInt(2)))
+                // The text only converts the place to an item. A damaged copy must not block the upgrade.
+                runCatching { decodeChapterContent(StoredChapterContent(it.getString(1), it.getInt(2))) }.getOrNull()
             }.singleOrNull()
         }
         FileChannel.open(stage, WRITE).use { it.force(true) }

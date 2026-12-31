@@ -19,6 +19,7 @@ private val autoBackupName = Regex(
     "grimoire_auto_backup_\\d{4}-\\d{2}-\\d{2}_\\d{6}_\\d{3}_" +
         "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json\\.gz",
 )
+private const val INCOMPLETE = ".incomplete.json.gz"
 
 data class AutoBackupSettings(
     val enabled: Boolean = false,
@@ -95,13 +96,18 @@ internal fun hasCompleteBackup(folder: Path, owned: Set<String>): Boolean =
 /**
  * Automatic backups in [folder] to delete after [current] was written: only files this app
  * wrote ([owned]) with the automatic name, keeping the newest [AUTO_BACKUP_RETENTION] in all.
+ * Complete and incomplete files rotate separately, so neither kind pushes out the other.
  * Manual backups and other apps' files are never touched.
  */
 internal fun autoBackupsToDelete(folder: Path, owned: Set<String>, current: Path): List<Path> {
     if (!Files.isRegularFile(current)) return emptyList()
+    val incomplete = current.fileName.toString().endsWith(INCOMPLETE)
     val ours = Files.list(folder).use { files ->
         files.filter { Files.isRegularFile(it) }.toList()
-    }.filter { it.fileName.toString() in owned && autoBackupName.matches(it.fileName.toString()) }
+    }.filter {
+        val name = it.fileName.toString()
+        name in owned && name.endsWith(INCOMPLETE) == incomplete && autoBackupName.matches(name.replace(INCOMPLETE, ".json.gz"))
+    }
     return ours.filter { it.fileName != current.fileName }
         .sortedByDescending { it.fileName.toString() }
         .drop(AUTO_BACKUP_RETENTION - 1)

@@ -1031,6 +1031,9 @@ pub struct ChapterDownload {
 pub struct ReaderState {
     #[serde(default)]
     pub chapter_session: String,
+    /// One opening of a view. Unlike `chapter_session`, a changed chapter list keeps it.
+    #[serde(default)]
+    pub opening_session: String,
     #[serde(default)]
     pub recovery_open: bool,
     #[serde(default)]

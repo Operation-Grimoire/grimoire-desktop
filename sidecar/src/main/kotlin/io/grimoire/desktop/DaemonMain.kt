@@ -699,10 +699,10 @@ private fun dispatchMethod(
     library: LocalLibrary,
 ) {
     val state = model.state.value
-    if (method in setOf("read", "readNext", "readPrevious", "download", "markCurrentChapterRead", "position",
-            "markChaptersRead", "downloadChapters", "deleteDownloads", "dismissPlaceOffer", "acceptPlaceOffer",
-            "openSavedCopy", "deleteSavedCopy")) {
-        if (state.recoveryOpen || params.optString("chapterSession") != state.chapterToken()) return
+    if (!state.accepts(method, params.optString("chapterSession"))) {
+        // The page reports these two by itself as it closes. Anything else was asked for, so say that it was not done.
+        if (method == "position" || method == "markCurrentChapterRead") return
+        error("The chapter list changed. Try again.")
     }
     when (method) {
         "openSavedCopy", "deleteSavedCopy" -> model.reviewCopy(params.getLong("id"), state.chapterSession, method == "deleteSavedCopy")
@@ -1122,6 +1122,7 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
 
 internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
     .put("chapterSession", chapterToken())
+    .put("openingSession", chapterSession)
     .put("recoveryOpen", recoveryOpen)
     .put("upgradeAvailable", upgradeAvailable)
     .put("omissions", omissions)
@@ -1925,4 +1926,17 @@ private const val MAX_CACHED_IMAGE_BYTES = 16 * 1024 * 1024
 
 
 // A refreshed listing can replace a slot without navigating away from Book Detail.
-private fun ReaderState.chapterToken() = "$chapterSession:${book?.key.hashCode()}:${book?.chapters.hashCode()}:${book?.withheld.hashCode()}"
+private fun ReaderState.chapterToken() = "$chapterSession:$chapterRevision"
+
+/** Commands for the open chapter: they name no link, so only another opening retires them. */
+private val openChapterMethods = setOf("readNext", "readPrevious", "download", "markCurrentChapterRead", "position",
+    "dismissPlaceOffer", "acceptPlaceOffer")
+private val chapterLinkMethods = setOf("read", "markChaptersRead", "downloadChapters", "deleteDownloads",
+    "openSavedCopy", "deleteSavedCopy")
+
+/** Whether [method], sent from the view that [token] was published with, still means the same chapters. */
+internal fun ReaderState.accepts(method: String, token: String): Boolean = when (method) {
+    in openChapterMethods -> !recoveryOpen && token.substringBefore(':') == chapterSession
+    in chapterLinkMethods -> !recoveryOpen && token == chapterToken()
+    else -> true
+}
