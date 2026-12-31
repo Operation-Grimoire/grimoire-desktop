@@ -65,7 +65,9 @@ class NumberedBooksTest {
 
     private inner class Device(pages: List<BookPage>, val computer: Boolean, has: Boolean = true) :
         LibraryRows(LocalLibrary(temp.newFolder().toPath()).also { open += it }) {
-        val book = files.getOrPut(pages) { NumberedBook(pages, temp.newFile().toPath()) }
+        var book = bookOf(pages)
+            private set
+        private fun bookOf(pages: List<BookPage>) = files.getOrPut(pages) { NumberedBook(pages, temp.newFile().toPath()) }
         private val app = if (computer) NumberingApp.COMPUTER else NumberingApp.PHONE
         private val own = book.listOf(app)
         val key = key(1)
@@ -99,6 +101,11 @@ class NumberedBooksTest {
             if (computer && library.sourceOriginal(key) != null) assertTrue(library.moveSourceBook(key))
             else library.storeSourceEpub(key, book.now.novel, book.now.chapters, now, book.path, book.hash, null, if (computer) book.now.addresses else book.ofPhone)
             assertTrue(moved)
+        }
+        /** Stores the file of an edition as a download does, also when it is the one that is here. Pages are counted by it from then on. */
+        fun load(pages: List<BookPage>) {
+            book = bookOf(pages)
+            assertTrue(library.keepSourceEpub(key, book.path, "Book", advance()) != null)
         }
         /** Pulls, and sends nothing. */
         fun fetch() { advance(); runBlocking { checkNotNull(engine.fetch()) } }
@@ -147,7 +154,7 @@ class NumberedBooksTest {
         /** The pages that are read, without those the reader was only past. A page that has no chapter any more is -1. */
         fun read(): Set<Int> = library.book(key)!!.let { it.readChapters - marked(PASSED) }.map { pageOf(it) ?: -1 }.toSortedSet()
         fun passed(): Set<Int> = marked(PASSED).map { pageOf(it)!! }.toSortedSet()
-        fun doubted(): Set<Int> = marked(DOUBTED).map { pageOf(it)!! }.toSortedSet()
+        fun doubted(): Set<Int> = marked(DOUBTED).map { pageOf(it) ?: -1 }.toSortedSet()
         fun unread(): Int = library.book(key)!!.run { chapters.count { it.url !in readChapters } }
 
         /** The page the account resumes at, as this device reads it. */
@@ -346,6 +353,66 @@ class NumberedBooksTest {
             phone.mark(5); settle(phone, computer)
             assertEquals(known, 5 in computer.read())
         }
+    }
+
+    /**
+     * A mark in doubt is not sent, however often the book is stored again: from the same file, after its download was
+     * deleted, and from other editions, also from one that does not have the chapter. Signing out and in does not send it.
+     */
+    @Test fun aDoubtLastsWhenTheBookIsStoredAgain() {
+        val pages = alike.mapIndexed { at, page -> if (page.text) BookPage(page.title, words = "What page $at tells.") else page }
+        val preface = listOf(BookPage("Northanger Abbey", words = "A new preface.")) + pages
+        val without = pages.filterIndexed { at, _ -> at != 4 }
+        val mixed = listOf(preface[0], pages[0], pages[4], pages[6], pages[3])
+        /** By what is done, where the chapter in doubt is after each step. */
+        val again = mapOf<String, List<Pair<Int, Device.() -> Unit>>>(
+            "not again" to emptyList(),
+            "the same file twice" to listOf(4 to { load(pages) }, 4 to { load(pages) }),
+            "deleted" to listOf(4 to { library.deleteSourceDownload(key) }),
+            "deleted and loaded again" to listOf(4 to { library.deleteSourceDownload(key); load(pages) }),
+            "another edition" to listOf(5 to { load(preface) }),
+            "another edition and back" to listOf(5 to { load(preface) }, 4 to { load(pages) }),
+            "deleted, another edition, and back" to listOf(5 to { library.deleteSourceDownload(key); load(preface) }, 4 to { library.deleteSourceDownload(key); load(pages) }),
+            "an edition without the chapter" to listOf(-1 to { load(without) }),
+            "one without it and back" to listOf(-1 to { load(without) }, -1 to { load(without) }, 4 to { load(pages) }),
+            "one without it and another" to listOf(-1 to { load(without) }, 2 to { load(mixed) }, 5 to { load(preface) }),
+        )
+        val failures = ArrayList<String>()
+        for ((what, steps) in again) for (between in listOf(true, false)) for (known in listOf(true, false)) try {
+            restart()
+            val computer = Device(pages, computer = true)
+            val phone = Device(pages, computer = false)
+            settle(computer, phone)
+            if (known) computer.knows(phone)
+            phone.mark(3); settle(phone, computer)
+            computer.mark(6); settle(computer)
+            computer.move()
+            assertEquals(setOf(4), computer.doubted())
+            if (between) settle(computer)
+            val addresses = hashSetOf(computer.url(4))
+            var page = 4
+            for ((at, step) in steps) {
+                computer.step()
+                page = at
+                assertEquals(setOf(at), computer.doubted())
+                // Beside the list it does not count.
+                assertEquals("$at is read", at >= 0, at in computer.read())
+                if (at >= 0) addresses += computer.url(at)
+                if (between) settle(computer)
+            }
+            settle(computer)
+            computer.signOut(); computer.signIn(); settle(computer)
+            assertEquals("after signing in", setOf(page), computer.doubted())
+            assertEquals("not sent", emptyList<Any>(), records().filter { it.chapterUrl in addresses })
+            if (page < 0) continue
+            // The reader has the last word.
+            computer.mark(page); settle(computer)
+            assertEquals("marked", emptySet<Int>(), computer.doubted())
+            assertTrue(records().single { it.chapterUrl == computer.url(page) }.read)
+        } catch (failure: Throwable) {
+            failures += "$what, synced between $between, known $known: $failure ${failure.stackTrace.firstOrNull { it.fileName == "NumberedBooksTest.kt" }}"
+        }
+        assertEquals("${failures.size}\n" + failures.joinToString("\n"), 0, failures.size)
     }
 
     /** Which chapter a number without a title of its own means is not guessed, and nothing goes out for it. */

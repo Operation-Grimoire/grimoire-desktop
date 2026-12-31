@@ -13,13 +13,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** A document of a source EPUB: what it is called, and whether it has more than a heading. Only Android listed one without. */
-internal class BookPage(val title: String, val text: Boolean = true)
+internal class BookPage(val title: String, val text: Boolean = true, val words: String? = null)
 
 /** A source EPUB on disk, with what each version of the two apps makes of it. */
 internal class NumberedBook(val pages: List<BookPage>, val path: Path) {
     init {
         Files.write(path, EpubSourceTest.book(pages.mapIndexed { i, page ->
-            page.title to if (page.text) "<p>What page $i of ${page.title} tells, at some length.</p><p>And more of it.</p>" else ""
+            page.title to if (page.words != null) "<p>${page.words}</p><p>And more of it.</p>" else if (page.text) "<p>What page $i of ${page.title} tells, at some length.</p><p>And more of it.</p>" else ""
         }))
     }
 
