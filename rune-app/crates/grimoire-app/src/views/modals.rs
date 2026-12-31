@@ -1111,7 +1111,11 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
                         .key("delete-upgrade-confirm"),
                 ),
             ),
-        Dialog::Partial => ModalDialog::new("partial-export", i.t("review.incomplete"))
+        Dialog::Partial => ModalDialog::new("partial-export", i.t("backup.create"))
+            .child(paragraph(i.t_args(
+                "review.count",
+                &[("count", &m.partial_omissions.to_string())],
+            )))
             .child(paragraph(i.t("review.partial")))
             .footer(
                 actions().child(cancel()).child(

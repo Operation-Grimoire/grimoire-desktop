@@ -737,6 +737,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val nuBookmarks: List<JSONObject>,
         val nuLinks: List<NuLink>,
         val omissions: Int,
+        val review: Boolean,
     )
 
     @Synchronized internal fun backupSnapshot(): BackupSnapshot {
@@ -746,6 +747,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             BackupSnapshot(
                 books = selection.books,
                 omissions = selection.omitted,
+                review = selection.review,
                 categories = categories(),
                 readerSettings = readerSettings(),
                 nuBookmarks = nuBookmarks(),
@@ -1542,12 +1544,13 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val beforeRestore = db.query("SELECT coalesce(max(id),0) FROM sync_changes") { it.getLong(1) }.single()
             val publicMarks = hashSetOf<ChapterKey>()
             val publicPlaces = hashSetOf<ChapterKey>()
+            val binding = BackupBinding()
             for (backup in restored) {
                 val old = book(backup.key)
                 val entry = when {
                     backup.key.sourceId == ANDROID_LOCAL_SOURCE_ID -> backup.onImportedBook(checkNotNull(old), numberings[backup.key])
-                    old != null -> db.bindBackup(backup, old, now).onSourceBook(db, old)
-                    else -> db.bindBackup(backup, null, now)
+                    old != null -> db.bindBackup(backup, old, now, binding).onSourceBook(db, old)
+                    else -> db.bindBackup(backup, null, now, binding)
                 }
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
@@ -1577,7 +1580,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 } == true
                 row.getLong(1).takeUnless { keep }
             }.filterNotNull().forEach { db.execute("DELETE FROM sync_changes WHERE id=?", it) }
-            RestoredLibrary(restored.mapTo(HashSet()) { folded[it.key] ?: it.key }, added, marked, contents.novels.size - restored.size)
+            RestoredLibrary(restored.mapTo(HashSet()) { folded[it.key] ?: it.key }, added, marked, contents.novels.size - restored.size, binding.reviewed)
         }
     }
 

@@ -94,6 +94,7 @@ internal class ChapterExchange(private val sql: SyncSql, val key: NovelKey) {
         }
         if (!removed && decision.outcome == Outcome.HOLD && url in owners) {
             val payload = JSONObject().put("title", label.title).put("number", label.number)
+            if (record is SyncRecord.ChapterState) payload.put("read", record.read).put("fraction", record.progress?.fraction)
             sql.execute("""INSERT INTO chapter_holds(source_id,novel_url,provenance,kind,chapter_url,reason,field,account,stamp,payload)
                 VALUES(?,?,?,'incoming',?,?,?,?,?,?)""", args + listOf(url, decision.reason.name, field,
                 sql.syncState()?.account ?: return false, encodeHlc(record.hlc), payload.toString()))

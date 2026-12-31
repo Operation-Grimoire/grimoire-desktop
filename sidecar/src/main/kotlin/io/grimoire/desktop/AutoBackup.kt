@@ -56,11 +56,14 @@ data class AutoBackupStatus(
     val skipped: Boolean = false,
     val omissions: Int = 0,
     val warned: Boolean = false,
+    val review: Boolean = false,
+    val keptComplete: Boolean = false,
 ) {
     fun encode(): String = JSONObject()
         .put("at", at).put("success", success).put("message", message)
         .put("fileName", fileName ?: JSONObject.NULL).put("skipped", skipped)
-        .put("omissions", omissions).put("warned", warned).toString()
+        .put("omissions", omissions).put("warned", warned)
+        .put("review", review).put("keptComplete", keptComplete).toString()
 
     companion object {
         fun decode(text: String?): AutoBackupStatus? {
@@ -69,6 +72,7 @@ data class AutoBackupStatus(
                 root.optLong("at", 0L), root.optBoolean("success", false), root.optString("message", ""),
                 if (root.isNull("fileName")) null else root.optString("fileName"),
                 root.optBoolean("skipped", false), root.optInt("omissions", 0), root.optBoolean("warned"),
+                root.optBoolean("review"), root.optBoolean("keptComplete"),
             )
         }
     }
@@ -84,6 +88,9 @@ internal fun nextAutoBackupAt(settings: AutoBackupSettings, last: AutoBackupStat
 
 internal fun autoBackupFileName(now: LocalDateTime = LocalDateTime.now(), id: UUID = UUID.randomUUID()): String =
     "grimoire_auto_backup_${now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss_SSS"))}_$id.json.gz"
+
+internal fun hasCompleteBackup(folder: Path, owned: Set<String>): Boolean =
+    owned.any { autoBackupName.matches(it) && Files.isRegularFile(folder.resolve(it)) }
 
 /**
  * Automatic backups in [folder] to delete after [current] was written: only files this app

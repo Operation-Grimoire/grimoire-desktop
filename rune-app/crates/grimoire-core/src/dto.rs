@@ -528,6 +528,10 @@ pub struct RecoveryItem {
     pub title: String,
     pub url: String,
     pub has_copy: bool,
+    #[serde(default)]
+    pub read: Option<bool>,
+    #[serde(default)]
+    pub place: bool,
     pub reason: String,
 }
 
@@ -1033,6 +1037,14 @@ pub struct ReaderState {
     pub upgrade_available: bool,
     #[serde(default)]
     pub omissions: i64,
+    #[serde(default)]
+    pub reviewed: i64,
+    #[serde(default)]
+    pub backup_review: bool,
+    #[serde(default)]
+    pub kept_complete: bool,
+    #[serde(default)]
+    pub partial_omissions: i64,
     #[serde(default)]
     pub omission_warning: bool,
     #[serde(default)]

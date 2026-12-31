@@ -98,7 +98,7 @@ internal data class BackupRepository(val name: String, val indexUrl: String, val
 
 internal const val ANDROID_LOCAL_SOURCE_ID = 0L
 
-internal data class RestoredLibrary(val keys: Set<NovelKey>, val added: Int, val marked: Int, val localBooks: Int)
+internal data class RestoredLibrary(val keys: Set<NovelKey>, val added: Int, val marked: Int, val localBooks: Int, val reviewed: Int = 0)
 
 data class BackupPreview(
     val fileName: String,
@@ -156,17 +156,16 @@ internal fun readBackup(path: Path): BackupContents {
         BackupPreference(it.optString("key"), it.optString("type"), value)
     }
     val rawBooks = root.objects("novels")
-    val digest = sha256Hex(text)
     val counts = rawBooks.groupBy { it.getLong("sourceId") to it.getString("url") }.mapValues { (_, copies) ->
         copies.flatMap { it.objects("chapters") }.groupingBy { it.getString("url") }.eachCount()
     }
     return BackupContents(
         version = version,
         createdAt = root.optLong("createdAt", 0L),
-        novels = rawBooks.mapIndexed { i, raw ->
+        novels = rawBooks.map { raw ->
             val byUrl = counts.getValue(raw.getLong("sourceId") to raw.getString("url"))
-            val occurrences = raw.objects("chapters").mapIndexed { ordinal, item ->
-                FileChapter(ordinal, item.toString(), byUrl.getValue(item.getString("url")) > 1, "$digest:$i")
+            val occurrences = raw.objects("chapters").map { item ->
+                FileChapter(item.toString(), byUrl.getValue(item.getString("url")) > 1)
             }
             decodeBackupNovel(raw).copy(occurrences = occurrences)
         },

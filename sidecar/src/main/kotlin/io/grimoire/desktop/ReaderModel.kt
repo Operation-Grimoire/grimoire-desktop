@@ -138,9 +138,10 @@ data class ReaderState(
     val chapterSession: String = java.util.UUID.randomUUID().toString(),
     val recoveryOpen: Boolean = false,
     val upgradeAvailable: Boolean = false,
-    val omissions: Int = 0,
+    val manualBackupReview: Boolean? = null,
+    val reviewed: Int = 0,
+    val partialOmissions: Int = 0,
     val partialExport: Boolean = false,
-    val omissionWarning: Boolean = false,
     val view: View = View.LIBRARY,
     val library: List<SavedBook> = emptyList(),
     val novels: List<Novel> = emptyList(),
@@ -244,7 +245,12 @@ data class ReaderState(
     val knownSourceNames: Map<Long, String> = emptyMap(),
     /** Resolved source name for the currently open [book] when its extension is not installed, or null. */
     val bookSourceName: String? = null,
-)
+) {
+    val omissions: Int get() = lastAutoBackup?.omissions ?: 0
+    val keptComplete: Boolean get() = lastAutoBackup?.keptComplete == true
+    val omissionWarning: Boolean get() = lastAutoBackup?.let { it.omissions > 0 && !it.warned } == true
+    val backupReview: Boolean get() = manualBackupReview ?: (lastAutoBackup?.review == true)
+}
 
 /**
  * A novel opened with no chapters. Its first list is fetched once a session by itself, when the
@@ -440,8 +446,6 @@ class ReaderModel(
             lastLibraryUpdateRun = maxOf(library.lastFullLibraryUpdate() ?: 0L, library.lastScheduledLibraryUpdate() ?: 0L),
             autoBackup = library.autoBackupSettings(),
             lastAutoBackup = library.lastAutoBackup(),
-            omissions = library.lastAutoBackup()?.omissions ?: 0,
-            omissionWarning = library.lastAutoBackup()?.let { it.omissions > 0 && !it.warned } == true,
             upgradeAvailable = Files.isRegularFile(library.upgradeRecovery),
         ),
     )
@@ -3273,7 +3277,7 @@ class ReaderModel(
     fun answerPartial(confirmed: Boolean) {
         val path = pendingExport ?: return
         pendingExport = null
-        mutable.update { it.copy(partialExport = false) }
+        mutable.update { it.copy(partialExport = false, partialOmissions = 0) }
         if (confirmed) createBackup(path, true)
     }
 
@@ -3282,17 +3286,18 @@ class ReaderModel(
         if (status.omissions == 0 || status.warned) return
         val seen = status.copy(warned = true)
         library.setLastAutoBackup(seen)
-        mutable.update { it.copy(lastAutoBackup = seen, omissionWarning = false) }
+        mutable.update { it.copy(lastAutoBackup = seen) }
     }
 
     fun createBackup(path: Path, partial: Boolean = false) = operate {
-        mutable.update { it.copy(backupNotice = "Writing ${path.fileName}…") }
+        mutable.update { it.copy(reviewed = 0, backupNotice = "Writing ${path.fileName}…") }
         reportBackupFailure("Backup failed") {
             val count = backupLock.withLock {
                 val snapshot = library.backupSnapshot()
+                mutable.update { it.copy(manualBackupReview = snapshot.review) }
                 if (snapshot.omissions > 0 && !partial) {
                     pendingExport = path
-                    mutable.update { it.copy(partialExport = true, backupNotice = null) }
+                    mutable.update { it.copy(partialExport = true, partialOmissions = snapshot.omissions, backupNotice = null) }
                     return@reportBackupFailure
                 }
                 writeLibraryBackup(path, snapshot)
@@ -3355,7 +3360,7 @@ class ReaderModel(
             mutable.update { it.copy(autoBackupRunning = true) }
             val status = withContext(Dispatchers.IO) { writeAutoBackup(state.value.autoBackup) }
             if (!closing.get()) runCatching { library.setLastAutoBackup(status) }
-            mutable.update { it.copy(lastAutoBackup = status, omissions = status.omissions, omissionWarning = status.omissions > 0) }
+            mutable.update { it.copy(lastAutoBackup = status, manualBackupReview = null) }
         } finally {
             mutable.update { it.copy(autoBackupRunning = false) }
             backupLock.unlock()
@@ -3374,11 +3379,12 @@ class ReaderModel(
             if (snapshot.omissions > 0) {
                 val name = autoBackupFileName().replace(".json.gz", ".incomplete.json.gz")
                 val count = writeLibraryBackup(folder.resolve(name), snapshot)
-                return AutoBackupStatus(now, true, count.toString(), name, omissions = snapshot.omissions)
+                return AutoBackupStatus(now, true, count.toString(), name, omissions = snapshot.omissions,
+                    review = snapshot.review, keptComplete = hasCompleteBackup(folder, library.ownedAutoBackups()))
             }
             // An empty backup would only push older, useful ones out of the rotation.
             if (books.none { it.favorite || it.readChapters.isNotEmpty() } && library.nuBookmarks().isEmpty()) {
-                return AutoBackupStatus(now, true, "Nothing to back up yet", skipped = true)
+                return AutoBackupStatus(now, true, "Nothing to back up yet", skipped = true, review = snapshot.review)
             }
             val name = autoBackupFileName()
             val path = folder.resolve(name)
@@ -3390,7 +3396,7 @@ class ReaderModel(
                 .filter { runCatching { Files.deleteIfExists(it) }.getOrDefault(false) }
                 .mapTo(HashSet()) { it.fileName.toString() }
             if (removed.isNotEmpty()) library.setOwnedAutoBackups(owned - removed)
-            AutoBackupStatus(now, true, count.toString(), name)
+            AutoBackupStatus(now, true, count.toString(), name, review = snapshot.review)
         } catch (failure: java.nio.file.AccessDeniedException) {
             AutoBackupStatus(now, false, "Grimoire can't write to ${settings.folder}")
         } catch (failure: Exception) {
@@ -3401,7 +3407,7 @@ class ReaderModel(
     /** Parses a Desktop or Android backup and shows what will be restored for confirmation. */
     fun prepareRestore(path: Path) = operate {
         pendingRestore = null
-        mutable.update { it.copy(backupPreview = null, backupNotice = "Reading ${path.fileName}…") }
+        mutable.update { it.copy(reviewed = 0, backupPreview = null, backupNotice = "Reading ${path.fileName}…") }
         reportBackupFailure("Could not preview backup") {
             val contents = readBackup(path)
             val localKeys = library.allBooks().filter { it.key.sourceId == ANDROID_LOCAL_SOURCE_ID }.mapTo(HashSet()) { it.key }
@@ -3473,7 +3479,7 @@ class ReaderModel(
     }
 
     fun restoreBackup(path: Path) = navigate {
-        mutable.update { it.copy(backupNotice = "Reading ${path.fileName}…") }
+        mutable.update { it.copy(reviewed = 0, backupNotice = "Reading ${path.fileName}…") }
         reportBackupFailure("Restore failed") { backupLock.withLock { restoreLibraryBackup(readBackup(path)) } }
     }
 
@@ -3545,7 +3551,7 @@ class ReaderModel(
             fetching -> "Fetching full chapter lists for ${plural(incomplete.size, "novel")}…"
             else -> "Go online and update the library to fetch full chapter lists"
         }
-        mutable.update { it.copy(backupNotice = (notes + listOfNotNull(lists)).joinToString(".\n") + ".") }
+        mutable.update { it.copy(reviewed = restored.reviewed, backupNotice = (notes + listOfNotNull(lists)).joinToString(".\n") + ".") }
     }
 
     /** Short store writes that must not wait behind, or block, a running operation. */

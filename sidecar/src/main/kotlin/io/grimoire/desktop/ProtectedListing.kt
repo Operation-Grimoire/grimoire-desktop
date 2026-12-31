@@ -3,6 +3,8 @@ package io.grimoire.desktop
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.reading.*
 import io.grimoire.reading.sync.syncState
+import io.grimoire.reading.state.ReadStatus
+import io.grimoire.reading.storage.decodeReadingStateRecord
 import org.json.JSONArray
 import org.json.JSONObject
 import java.sql.Connection
@@ -137,7 +139,6 @@ internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<
             val snapshot = JSONObject().put("chapter", metadata.getJSONArray("chapters").getJSONObject(0))
                 .put("position", metadata.opt("position")).put("progress", metadata.opt("portableProgress"))
                 .put("resume", metadata.opt("resumeChapterUrl")).put("resumeAt", book.resumeOpenedAt).put("lastRead", book.lastReadAt)
-            if (url in departed) snapshot.put("departed", true)
             for (table in savedTables) {
                 val rows = query("SELECT * FROM $table $SLOT", *args) { row ->
                     JSONObject().apply {
@@ -185,12 +186,48 @@ internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<
     guardPending()
 }
 
-data class RecoveryItem(val id: Long, val title: String, val url: String, val hasCopy: Boolean, val reason: String)
+data class RecoveryItem(
+    val id: Long, val title: String, val url: String, val hasCopy: Boolean, val reason: String,
+    val read: Boolean? = null, val place: Boolean = false,
+)
+
+internal fun JSONObject.hasBackupPlace(): Boolean =
+    optBoolean("privatePlace") || optDouble("readProgress", 0.0) > 0 ||
+        optInt("readAnchorItemIndex") > 0 || optInt("readAnchorItemOffset") > 0
+
+private fun JSONObject.savedRead(): Boolean? {
+    val state = optJSONArray("reading_states")?.optJSONObject(0)?.optString("state") ?: return null
+    return when (decodeReadingStateRecord(state).value.status) {
+        ReadStatus.READ -> true
+        ReadStatus.UNREAD -> false
+        ReadStatus.UNKNOWN -> null
+    }
+}
 
 internal fun Connection.recoveryItems(key: NovelKey) =
-    query("""SELECT id,coalesce(json_extract(snapshot,'$.chapter.name'),json_extract(payload,'$.title'),chapter_url),chapter_url,body_id,reason
+    query("""SELECT id,chapter_url,body_id,reason,kind,field,snapshot,payload
         FROM chapter_holds $BOOK AND kind NOT IN ('body','displaced','departed') ORDER BY id""", key.sourceId, key.url) {
-        RecoveryItem(it.getLong(1), it.getString(2), it.getString(3), it.getObject(4) != null, it.getString(5))
+        val url = it.getString(2)
+        val saved = it.getString(7)?.let(::JSONObject)
+        val value = saved?.optJSONObject("chapter") ?: it.getString(8)?.let(::JSONObject) ?: JSONObject()
+        val kind = it.getString(5)
+        val place = when (kind) {
+            "file" -> saved?.optBoolean("resume") == true || value.hasBackupPlace()
+            "local" -> saved != null && listOf("position", "progress", "reading_checkpoints", "chapter_progress",
+                "kept_places", "resume").any(saved::has)
+            else -> it.getString(6) == "resume" || value.has("fraction")
+        }
+        val read = when (kind) {
+            "file" -> when {
+                value.optBoolean("read") || value.optBoolean("incognitoRead") -> true
+                value.has("read") || value.optInt("privateMark") > 0 || value.optLong("firstReadAt") > 0 || !place -> false
+                else -> null
+            }
+            "local" -> saved?.savedRead()
+            else -> if (value.has("read")) value.getBoolean("read") else null
+        }
+        RecoveryItem(it.getLong(1), value.optString("name", value.optString("title", url)), url,
+            it.getObject(3) != null, it.getString(4), read, place)
     }
 
 internal fun Connection.removeRecovery(key: NovelKey, id: Long? = null) {

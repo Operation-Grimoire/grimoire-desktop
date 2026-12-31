@@ -83,6 +83,89 @@ class ChapterExchangeTest {
         }
     }
 
+    @Test fun overlappingFilesKeepOneCopyOfEachOccurrenceRegardlessOfOrder() {
+        val read = """{"url":"/b","name":"Two","read":true}"""
+        val unread = """{"url":"/b","name":"Two","read":false,"readProgress":0.4}"""
+        val reordered = """{"read":true,"name":"Two","url":"/b"}"""
+        library().use { lib ->
+            fun restore(time: Long, vararg chapters: String): RestoredLibrary {
+                val file = temp.newFile().toPath()
+                Files.writeString(file, """{"version":2,"createdAt":$time,"novels":[{"sourceId":17,"url":"/book","title":"Book",
+                    "favorite":true,"lastReadAt":$time,"chapters":[${chapters.joinToString()}]}]}""")
+                return lib.restoreBackup(readBackup(file), time)
+            }
+            assertEquals(3, restore(10, read, read, unread).reviewed)
+            assertEquals(3, restore(20, unread, reordered, read).reviewed)
+            assertEquals(3, restore(30, read, unread, read).reviewed)
+            val held = lib.book(key)!!.recovery
+            assertEquals(listOf(true, true, false), held.map { it.read })
+            assertEquals(listOf(false, false, true), held.map { it.place })
+            assertEquals(3, lib.backupSnapshot().omissions)
+            lib.extensionRead { db ->
+                assertEquals(listOf(10L, 10L, 10L), db.query("SELECT imported_at FROM chapter_holds") { it.getLong(1) })
+            }
+            val moved = unread.replace("0.4", "0.5")
+            val other = read.replace("Two", "Another")
+            assertEquals(3, restore(40, moved, read, other).reviewed)
+            assertEquals(5, lib.book(key)!!.recovery.size)
+            assertEquals(0, restore(50, """{"url":"/a","name":"One","read":true}""").reviewed)
+        }
+    }
+
+    @Test fun restoreReportsReviewedEntriesAndClearsTheCountForAnOrdinaryFile() = runBlocking {
+        library().use { lib ->
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                suspend fun restore(rows: String, count: Int) {
+                    val file = temp.newFile().toPath()
+                    Files.writeString(file, """{"version":2,"novels":[{"sourceId":17,"url":"/book","title":"Book",
+                        "favorite":true,"chapters":[$rows]}]}""")
+                    model.restoreBackup(file)
+                    withTimeout(5000) {
+                        model.state.first { !it.busy && it.backupNotice?.startsWith("Restored") == true && it.reviewed == count }
+                    }
+                }
+                val row = """{"url":"/b","name":"Two","read":true}"""
+                restore("$row,$row", 2)
+                restore("""{"url":"/a","name":"One","read":true}""", 0)
+            } finally { model.close() }
+        }
+    }
+
+    @Test fun departedCopyIsListedWithoutMakingEitherExportIncomplete() = runBlocking {
+        library().use { lib ->
+            val old = lib.book(key)!!
+            val list = (1..10).map { Chapter("/n/$it", "Chapter $it", 0L, it.toFloat(), locked = it == 1) }
+            lib.remember(key, old.novel, list)
+            val last = ChapterKey(key, list.last().url)
+            lib.markChapters(listOf(last), true, stamp.wallMillis)
+            lib.position(last, 0, 0, portable = PortableChapterProgress(0.5, 1, 0))
+            lib.flush()
+            val book = lib.remember(key, old.novel, list.dropLast(1))
+            assertEquals(9, book.chapters.size)
+            assertEquals(true, book.recovery.single().read)
+            assertTrue(book.recovery.single().place)
+            assertEquals(0, lib.backupSnapshot().omissions)
+            val folder = temp.newFolder().toPath()
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                model.changeAutoBackupSettings { it.copy(folder = folder.toString()) }
+                model.backUpNow()
+                val status = withTimeout(5000) { model.state.first { it.lastAutoBackup != null && !it.autoBackupRunning } }
+                assertEquals(0, status.omissions)
+                assertTrue(status.backupReview)
+                assertFalse(status.omissionWarning)
+                assertTrue(lib.lastAutoBackup()!!.review)
+                assertFalse(folder.toFile().listFiles()!!.single().name.contains("incomplete"))
+                val manual = folder.resolve("manual.json.gz")
+                model.createBackup(manual)
+                withTimeout(5000) { model.state.first { !it.busy && Files.exists(manual) } }
+                assertFalse(model.state.value.partialExport)
+                assertTrue(readBackup(manual).novels.single().readChapters.isEmpty())
+            } finally { model.close() }
+        }
+    }
+
     @Test fun incompleteBackupKeepsPreviousFileAndRequiresConsent() = runBlocking {
         val folder = temp.newFolder().toPath()
         library().use { lib ->
@@ -98,6 +181,7 @@ class ChapterExchangeTest {
                 model.backUpNow()
                 val result = withTimeout(5000) { model.state.first { it.omissions > 0 && !it.autoBackupRunning } }
                 assertTrue(result.omissionWarning)
+                assertTrue(result.keptComplete)
                 assertEquals(1, result.omissions)
                 model.acknowledgeOmissions()
                 assertTrue(checkNotNull(lib.lastAutoBackup()).warned)
@@ -107,6 +191,7 @@ class ChapterExchangeTest {
                 val manual = folder.resolve("manual.json.gz")
                 model.createBackup(manual)
                 withTimeout(5000) { model.state.first { it.partialExport && !it.busy } }
+                assertEquals(1, model.state.value.partialOmissions)
                 assertFalse(Files.exists(manual))
                 model.answerPartial(true)
                 withTimeout(5000) { model.state.first { !it.partialExport && !it.busy } }

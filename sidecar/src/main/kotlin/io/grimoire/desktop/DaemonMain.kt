@@ -1125,6 +1125,10 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     .put("recoveryOpen", recoveryOpen)
     .put("upgradeAvailable", upgradeAvailable)
     .put("omissions", omissions)
+    .put("reviewed", reviewed)
+    .put("backupReview", backupReview)
+    .put("keptComplete", keptComplete)
+    .put("partialOmissions", partialOmissions)
     .put("omissionWarning", omissionWarning)
     .put("partialExport", partialExport)
     .put("view", view.name)
@@ -1633,6 +1637,7 @@ private fun SavedBook.toJson(
         obj.put("recovery", JSONArray(recovery.map { item ->
             JSONObject().put("id", item.id).put("title", item.title).put("url", item.url)
                 .put("hasCopy", item.hasCopy).put("reason", item.reason)
+                .put("read", item.read ?: JSONObject.NULL).put("place", item.place)
         }))
         obj.put("continueChapterUrl", continueChapter()?.url ?: JSONObject.NULL)
         val ordered = readingOrder(chapters)

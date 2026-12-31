@@ -42,6 +42,19 @@ test("ships Android's AppLocale list: English plus 18 translations", () => {
   assert.equal(htmlLangOf("zh-TW"), "zh-TW");
 });
 
+test("review notices name the localized book section and distinguish the three saved states", () => {
+  for (const { code } of LOCALES) {
+    const messages = code === "en" ? en : readJson(join(i18nDir, "locales", `${code}.json`));
+    const states = ["review.read", "review.unread", "review.place"].map((key) => messages[key]);
+    assert.equal(new Set(states).size, 3, code);
+    const title = messages["review.title"];
+    assert.ok(formatMessage(messages["review.hint"], { title }, code).includes(title), code);
+    for (const key of ["review.restored", "review.count"]) {
+      assert.match(formatMessage(messages[key], { count: 37 }, code), /37/, code);
+    }
+  }
+});
+
 test("a stored preference is a shipped code or system", () => {
   assert.equal(normalizeAppLocale("de"), "de");
   assert.equal(normalizeAppLocale("pt-BR"), "pt-BR");

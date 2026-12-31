@@ -754,12 +754,21 @@ export function BookDetailView({
                 <h2 className="text-lg font-semibold">{t("review.title")}</h2>
                 {book.recovery.map((item) => (
                   <div key={item.id} className="flex flex-wrap items-center gap-3">
-                    <span className="flex-1 break-words">{item.title}</span>
-                    {item.hasCopy ? (
+                    <div className="min-w-36 flex-1 break-words">
+                      <span>{item.title}</span>
+                      <p className="text-muted-foreground">
+                        {[
+                          item.read == null ? null : t(item.read ? "review.read" : "review.unread"),
+                          item.place && t("review.place"),
+                          t(item.hasCopy ? "review.device" : "review.noCopy"),
+                        ].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                    {item.hasCopy && (
                       <Button onClick={() => rpc("openSavedCopy", { id: item.id, chapterSession: state.chapterSession })}>
                         {t("review.open")}
                       </Button>
-                    ) : <span>{t("review.noCopy")}</span>}
+                    )}
                     <Button onClick={() => setDeleteCopy({ id: item.id, chapterSession: state.chapterSession })}>
                       {t("common.delete")}
                     </Button>

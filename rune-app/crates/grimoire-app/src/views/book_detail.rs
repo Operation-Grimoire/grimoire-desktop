@@ -1506,6 +1506,18 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
             .child(text(i.t("review.title")).font(TITLE).color(c.text_primary));
         for item in &book.recovery {
             let id = item.id;
+            let mut details = Vec::new();
+            if let Some(read) = item.read {
+                details.push(i.t(if read { "review.read" } else { "review.unread" }));
+            }
+            if item.place {
+                details.push(i.t("review.place"));
+            }
+            details.push(i.t(if item.has_copy {
+                "review.device"
+            } else {
+                "review.noCopy"
+            }));
             let session = model.chapter_session.clone();
             let mut line = row().w_full().center_y().gap(8.).flex_wrap().child(
                 col()
@@ -1518,17 +1530,7 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
                             .color(c.text_primary)
                             .wrap(),
                     )
-                    .child(
-                        muted(
-                            c,
-                            if item.has_copy {
-                                i.t("review.device")
-                            } else {
-                                i.t("review.noCopy")
-                            },
-                        )
-                        .wrap(),
-                    ),
+                    .child(muted(c, details.join(" · ")).wrap()),
             );
             if item.has_copy {
                 line = line.child(

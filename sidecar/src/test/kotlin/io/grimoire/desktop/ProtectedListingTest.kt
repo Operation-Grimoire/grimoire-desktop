@@ -27,6 +27,9 @@ class ProtectedListingTest {
             assertEquals(listOf(noon), book.chapters)
             assertEquals(setOf("/p"), book.restricted)
             assertEquals("Dawn", book.recovery.single().title)
+            assertEquals(true, book.recovery.single().read)
+            assertTrue(library.backupSnapshot().review)
+            assertEquals(0, library.backupSnapshot().omissions)
             assertTrue(book.readChapters.isEmpty())
             assertNull(book.continueChapter())
         }

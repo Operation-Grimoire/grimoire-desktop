@@ -6,9 +6,31 @@ import org.json.JSONArray
 import java.sql.Connection
 
 /** A file occurrence stays distinct through both public and private restore passes. */
-internal data class FileChapter(val ordinal: Int, val raw: String, val repeated: Boolean, val digest: String)
+internal data class FileChapter(val raw: String, val repeated: Boolean)
 
-internal fun Connection.bindBackup(entry: BackupNovel, old: SavedBook?, now: Long): BackupNovel {
+/** Count equal occurrences in one restore, independently of file metadata and list order. */
+internal class BackupBinding {
+    private val occurrences = hashMapOf<Pair<NovelKey, String>, Int>()
+    var reviewed = 0
+        private set
+
+    fun review(key: NovelKey, chapter: JSONObject, resume: Boolean): String {
+        reviewed++
+        val identity = sha256Hex("${canonical(chapter)}:$resume")
+        val index = occurrences.merge(key to identity, 1, Int::plus)
+        return "$identity:$index"
+    }
+
+    private fun canonical(value: Any): String = when (value) {
+        is JSONObject -> value.keySet().sorted().joinToString(",", "{", "}") {
+            "${JSONObject.quote(it)}:${canonical(value.get(it))}"
+        }
+        is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonical(value.get(it)) }
+        else -> JSONObject.valueToString(value)
+    }
+}
+
+internal fun Connection.bindBackup(entry: BackupNovel, old: SavedBook?, now: Long, binding: BackupBinding = BackupBinding()): BackupNovel {
     val key = entry.key
     val sql = JdbcSyncSql(this)
     if (key.sourceId == 0L || SourceChapters(sql).hasNovel(key)) return entry
@@ -19,16 +41,16 @@ internal fun Connection.bindBackup(entry: BackupNovel, old: SavedBook?, now: Lon
     val skipped = hashSetOf<String>()
     val offers = entry.chapters.associateBy { it.url }
     val rawRows = entry.occurrences.ifEmpty {
-        entry.chapters.mapIndexed { i, c ->
+        entry.chapters.map { c ->
             val raw = JSONObject().put("name", c.name).put("url", c.url).put("read", c.url in entry.readChapters)
-            FileChapter(i, raw.toString(), false, sha256Hex(raw.toString()))
+            FileChapter(raw.toString(), false)
         }
     }
     val rows = rawRows.toMutableList()
     // A v1 file may name a Resume without including a chapter row.
     entry.resumeChapterUrl?.takeUnless { it in offers }?.let { url ->
         val raw = JSONObject().put("url", url).toString()
-        rows += FileChapter(rows.size, raw, false, rawRows.firstOrNull()?.digest ?: sha256Hex(raw))
+        rows += FileChapter(raw, false)
     }
     for (occurrence in rows) {
         val value = JSONObject(occurrence.raw)
@@ -44,7 +66,7 @@ internal fun Connection.bindBackup(entry: BackupNovel, old: SavedBook?, now: Lon
             .put("repeated", occurrence.repeated)
         execute("""INSERT OR IGNORE INTO chapter_holds(source_id,novel_url,chapter_url,kind,reason,provenance,private,snapshot,imported_at)
             VALUES(?,?,?,'file',?,?,?,?,?)""", key.sourceId, key.url, url, decision.reason.name,
-            "${occurrence.digest}:${occurrence.ordinal}", private, snapshot.toString(), now)
+            binding.review(key, value, entry.resumeChapterUrl == url), private, snapshot.toString(), now)
     }
     val accepted = entry.mapChapters { it.takeUnless(skipped::contains) }.copy(
         resumeAbsent = entry.resumeAbsent || entry.resumeChapterUrl in skipped)
@@ -54,7 +76,7 @@ internal fun Connection.bindBackup(entry: BackupNovel, old: SavedBook?, now: Lon
     return accepted
 }
 
-internal data class BackupSelection(val books: List<SavedBook>, val omitted: Int)
+internal data class BackupSelection(val books: List<SavedBook>, val omitted: Int, val review: Boolean)
 
 internal fun Connection.selectBackup(books: List<SavedBook>): BackupSelection {
     val sql = JdbcSyncSql(this)
@@ -69,7 +91,9 @@ internal fun Connection.selectBackup(books: List<SavedBook>): BackupSelection {
         val ledger = checkLinks(rows, emptyList(), prior).onRefusal
         sql.saveLedger(key, ledger, prior)
         val skipped = mutableSetOf<String>()
-        val urls = book.readChapters + book.portableProgress.keys + listOfNotNull(book.position?.chapterUrl, book.resumeChapterUrl)
+        val urls = book.backupChapters(recovery = false).mapTo(hashSetOf()) { it.url }
+        // The book also carries Resume independently of its exported chapter list.
+        (book.resumeChapterUrl ?: book.position?.chapterUrl)?.let(urls::add)
         for (url in urls) {
             if (isAbsentChapter(url)) continue
             val matches = owners[url].orEmpty()
@@ -81,27 +105,20 @@ internal fun Connection.selectBackup(books: List<SavedBook>): BackupSelection {
             if (url in book.portableProgress || book.position?.chapterUrl == url) omitted++
             if (url == book.resumeChapterUrl) omitted++
         }
-        // Detached downloads alone were never in a v2 backup.
-        omitted += query("""SELECT kind,snapshot FROM chapter_holds WHERE source_id=? AND novel_url=?
-            AND kind IN ('file','local')""", key.sourceId, key.url) { row ->
-            val saved = JSONObject(row.getString(2))
-            if (row.getString(1) == "file") {
-                val chapter = saved.getJSONObject("chapter")
-                listOf(chapter.optBoolean("read") || chapter.optBoolean("incognitoRead"),
-                    chapter.optDouble("readProgress", 0.0) > 0 || chapter.optInt("readAnchorItemIndex") > 0 ||
-                        chapter.optInt("readAnchorItemOffset") > 0, saved.optBoolean("resume")).count { it }
-            } else {
-                val state = saved.optJSONArray("reading_states")?.optJSONObject(0)?.optString("state")
-                val read = state?.let { io.grimoire.reading.storage.decodeReadingStateRecord(it).value.status } ==
-                    io.grimoire.reading.state.ReadStatus.READ
-                listOf(read, saved.has("position") || saved.has("progress"), saved.has("resume")).count { it }
-            }
+        // Local snapshots and detached downloads are outside v2, even if the address is reused.
+        // A held import, on the other hand, represents reading data that came from a backup.
+        omitted += query("""SELECT snapshot FROM chapter_holds WHERE source_id=? AND novel_url=?
+            AND kind='file'""", key.sourceId, key.url) { row ->
+            val saved = JSONObject(row.getString(1))
+            val chapter = saved.getJSONObject("chapter")
+            listOf(chapter.optBoolean("read") || chapter.optBoolean("incognitoRead"),
+                chapter.hasBackupPlace(), saved.optBoolean("resume")).count { it }
         }.sum()
         if (skipped.isEmpty()) book else book.withoutSlots(skipped).copy(
             readChapters = book.readChapters - skipped, incognitoRead = book.incognitoRead - skipped,
             incognitoMarks = book.incognitoMarks - skipped, firstReadAt = book.firstReadAt - skipped)
     }
-    return BackupSelection(safe, omitted)
+    return BackupSelection(safe, omitted, books.any { it.recovery.isNotEmpty() })
 }
 
 internal data class PendingImport(val id: Long, val entry: BackupNovel, val at: Long)

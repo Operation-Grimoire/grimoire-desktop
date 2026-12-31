@@ -44,6 +44,20 @@ class AutoBackupTest {
     }
 
     @Test
+    fun onlyACompleteOwnedFileInTheChosenFolderCanBeReportedAsKept() {
+        val folder = temp.newFolder().toPath()
+        val owned = autoName(1)
+        val partial = owned.replace(".json.gz", ".incomplete.json.gz")
+        Files.writeString(folder.resolve(partial), "partial")
+        Files.writeString(folder.resolve(autoName(2)), "foreign")
+        val registered = setOf(owned, partial)
+        assertFalse(hasCompleteBackup(folder, registered))
+        Files.writeString(folder.resolve(owned), "complete")
+        assertTrue(hasCompleteBackup(folder, registered))
+        assertFalse(hasCompleteBackup(temp.newFolder().toPath(), registered))
+    }
+
+    @Test
     fun schedule() {
         val settings = AutoBackupSettings(enabled = true, folder = "/b", intervalHours = 24)
         assertNull(nextAutoBackupAt(settings.copy(enabled = false), null))

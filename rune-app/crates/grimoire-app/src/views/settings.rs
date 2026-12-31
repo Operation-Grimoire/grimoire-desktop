@@ -1870,8 +1870,16 @@ fn backup(r: &mut Rows, m: &ReaderState) {
             )
             .child(buttons),
     );
+    let review_hint = || i.t_args("review.hint", &[("title", &i.t("review.title"))]);
     if m.omissions > 0 {
-        let detail = i.t_args("review.omitted", &[("count", &m.omissions.to_string())]);
+        let detail = i.t_args(
+            if m.kept_complete {
+                "review.omitted"
+            } else {
+                "review.count"
+            },
+            &[("count", &m.omissions.to_string())],
+        );
         r.add(
             "omissions",
             &i.t("review.incomplete"),
@@ -1881,18 +1889,45 @@ fn backup(r: &mut Rows, m: &ReaderState) {
                 .py(12.)
                 .child(
                     text(i.t("review.incomplete"))
-                        .font(BODY)
+                        .font(TITLE)
                         .color(c.text_primary)
                         .wrap(),
                 )
                 .child(text(detail).font(BODY).color(c.text_secondary).wrap())
+                .children(m.backup_review.then(|| {
+                    text(review_hint())
+                        .font(BODY)
+                        .color(c.text_secondary)
+                        .wrap()
+                }))
                 .children(m.omission_warning.then(|| {
-                    ActionButton::Secondary
-                        .build(c, i.t("common.done"), |s: &mut State| {
-                            s.send(Command::AcknowledgeOmissions)
-                        })
-                        .key("acknowledge-omissions")
+                    row().child(
+                        ActionButton::Secondary
+                            .build(c, i.t("common.done"), |s: &mut State| {
+                                s.send(Command::AcknowledgeOmissions)
+                            })
+                            .key("acknowledge-omissions"),
+                    )
                 })),
+        );
+    }
+    if m.reviewed > 0 {
+        let summary = i.t_args("review.restored", &[("count", &m.reviewed.to_string())]);
+        r.add(
+            "restore-review",
+            &summary,
+            text(summary.clone())
+                .font(BODY)
+                .color(c.text_primary)
+                .wrap(),
+        );
+    }
+    if m.backup_review && m.omissions == 0 {
+        let hint = review_hint();
+        r.add(
+            "backup-review",
+            &hint,
+            text(hint.clone()).font(BODY).color(c.text_secondary).wrap(),
         );
     }
     if m.upgrade_available {
@@ -1936,7 +1971,9 @@ fn backup(r: &mut Rows, m: &ReaderState) {
                 ),
         );
     }
-    if let Some(notice) = &m.backup_notice {
+    if let Some(notice) = &m.backup_notice
+        && !(m.reviewed > 0 && notice.starts_with("Restored "))
+    {
         let n = if notice.starts_with("Backed up ")
             && let (Some(books), Some(imports)) = (m.backup_mergeable, m.backup_imports)
         {

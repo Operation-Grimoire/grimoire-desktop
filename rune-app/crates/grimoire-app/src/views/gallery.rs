@@ -111,6 +111,8 @@ fn review(s: &mut State, locale: &str) {
         .into(),
         url: "/map".into(),
         has_copy: true,
+        read: Some(true),
+        place: true,
         reason: "SAVED".into(),
     }];
     book.chapters.as_mut().unwrap()[0].withheld = true;
@@ -129,6 +131,9 @@ fn incomplete(s: &mut State) {
     let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
     m.upgrade_available = true;
     m.omissions = 3;
+    m.omission_warning = true;
+    m.backup_review = true;
+    m.kept_complete = true;
     m.auto_backup.enabled = true;
     m.auto_backup.folder = "Documents/Backups".into();
 }
@@ -144,6 +149,55 @@ fn integrated_gallery() {
         }),
         ("book-recovery-review-dark", true, 1280, |s| review(s, "en")),
         ("recovery-ar-rtl-960", false, 960, |s| review(s, "ar")),
+        ("book-review-status-light", false, 1280, |s| {
+            review(s, "en");
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            let items = &mut m.book.as_mut().unwrap().recovery;
+            items.push(grimoire_core::RecoveryItem {
+                id: 2,
+                title: "The Black Spot".into(),
+                read: Some(false),
+                ..Default::default()
+            });
+            items.push(grimoire_core::RecoveryItem {
+                id: 3,
+                title: "The Letter".into(),
+                place: true,
+                ..Default::default()
+            });
+        }),
+        ("settings-restore-review-light", false, 1280, |s| {
+            settings::hardening_scene(s, SettingsTab::Backup, "en");
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.backup_notice = Some("Restored 1 novel".into());
+            m.reviewed = 3;
+        }),
+        ("settings-restore-clean-light", false, 1280, |s| {
+            settings::hardening_scene(s, SettingsTab::Backup, "en");
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.backup_notice = Some("Restored 1 novel".into());
+        }),
+        ("settings-incomplete-first-light", false, 1280, |s| {
+            incomplete(s);
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.kept_complete = false;
+            m.upgrade_available = false;
+        }),
+        ("settings-backup-review-light", false, 1280, |s| {
+            settings::hardening_scene(s, SettingsTab::Backup, "en");
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.backup_notice = Some("Backed up 1 novel".into());
+            m.backup_mergeable = Some(1);
+            m.backup_imports = Some(0);
+            m.backup_review = true;
+        }),
+        ("settings-partial-export-dark", true, 1280, |s| {
+            settings::hardening_scene(s, SettingsTab::Backup, "en");
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.partial_export = true;
+            m.partial_omissions = 3;
+            s.modals.dialog = Some(modals::Dialog::Partial);
+        }),
         ("settings-incomplete-backup-light", false, 1280, incomplete),
         ("settings-incomplete-backup-dark", true, 1280, incomplete),
         ("reader-recovery-readonly-dark", true, 1280, |s| {
@@ -428,6 +482,10 @@ fn integrated_gallery() {
         scene(&mut state);
         let height = if name.starts_with("polish-settings") {
             1080
+        } else if name.starts_with("book-recovery-review") || name == "book-review-status-light" {
+            820
+        } else if name == "reader-recovery-readonly-dark" {
+            888
         } else if w == 960 {
             720
         } else {
@@ -467,6 +525,49 @@ fn integrated_gallery() {
         let nodes = tree["elements"].as_array().unwrap();
         assert!(nodes.len() > 10, "{name}");
         match name {
+            "book-review-status-light" => {
+                for key in ["review.read", "review.unread", "review.place"] {
+                    let label = I18n::new("en").t(key);
+                    assert!(
+                        nodes
+                            .iter()
+                            .any(|n| n["text"].as_str().is_some_and(|t| t.contains(&label))),
+                        "{key}"
+                    );
+                }
+            }
+            "settings-restore-review-light" => {
+                let label = I18n::new("en").t_args("review.restored", &[("count", "3")]);
+                assert!(nodes.iter().any(|n| n["text"] == label));
+            }
+            "settings-restore-clean-light" => {
+                assert!(!nodes.iter().any(|n| {
+                    n["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("Entries sent to review"))
+                }));
+            }
+            "settings-incomplete-first-light" => {
+                let label = I18n::new("en").t_args("review.count", &[("count", "3")]);
+                assert!(nodes.iter().any(|n| n["text"] == label));
+                assert!(!nodes.iter().any(|n| {
+                    n["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("last complete backup"))
+                }));
+            }
+            "settings-backup-review-light" => {
+                assert!(nodes.iter().any(|n| {
+                    n["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("Saved chapters to review"))
+                }));
+                assert!(
+                    !nodes
+                        .iter()
+                        .any(|n| n["text"] == "Incomplete automatic backup")
+                );
+            }
             "polish-find-en-light" | "polish-find-ar-dark" => {
                 let count = if dark { "1 من 4" } else { "1 of 4" };
                 assert!(
