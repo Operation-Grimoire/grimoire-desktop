@@ -7,6 +7,8 @@ import io.grimoire.reading.epub.NumberingApp
 import io.grimoire.reading.sync.LocalBooks
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -69,3 +71,6 @@ internal class NumberedBook(val pages: List<BookPage>, val path: Path) {
         }
     }
 }
+
+/** In memory where there is such a place: a test with hundreds of short-lived databases would mostly wait for the disk. */
+internal fun memoryFolder() = TemporaryFolder(File("/dev/shm").takeIf { it.isDirectory && it.canWrite() })

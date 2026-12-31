@@ -157,7 +157,7 @@ internal class SourceEdition private constructor(
             val others = if (novelId == null || vacated.isEmpty()) emptyMap()
             else records.chapterStamps(novelId, vacated) { url, title -> !ofAnother(url, title, null) }
 
-            val decisions = if (novelId == null) emptyMap() else decisions(sql, key, novelId, moving, sources, ::ofAnother)
+            val decisions = if (novelId == null) emptyMap() else decisions(sql, key, novelId, moving, sources, ofAnother = ::ofAnother)
             if (novelId != null && moving.isNotEmpty()) {
                 records.withdraw(novelId, moving.toSet()) { url, title ->
                     chapterOf[url]?.let { at ->
@@ -304,11 +304,11 @@ internal class SourceEdition private constructor(
          * When the reader last did something to the chapters at [urls], before they get other addresses: as sync holds
          * it, as it waits to be sent, and as it is noted here. One nobody touched is left out. By old address.
          * What sync holds counts only where the book here says it too: it can be later than what waits here, or of a book
-         * that was not in the library, and is weighed after the move then.
+         * that was not in the library, and is weighed after the move then. Notes after [through] are of sync: no reader did it.
          */
         internal fun decisions(
             sql: SyncSql, key: NovelKey, novelId: String, urls: List<String>,
-            sources: SourceChapters, ofAnother: (String, String?, Hlc?) -> Boolean,
+            sources: SourceChapters, through: Long = Long.MAX_VALUE, ofAnother: (String, String?, Hlc?) -> Boolean,
         ): Map<String, SourceChapters.Decision> {
             if (urls.isEmpty()) return emptyMap()
             val state = sql.syncState()
@@ -318,8 +318,8 @@ internal class SourceEdition private constructor(
             val here = HashMap<String, SourceChapters.Decision>()
             sql.query(
                 "SELECT chapter_url, field = '${DesktopLibraryMirror.PROGRESS}', MAX(at) FROM sync_changes WHERE kind = 'chapter' " +
-                    "AND field IN ('read', '${DesktopLibraryMirror.PROGRESS}') AND source_id = ? AND novel_url = ? AND chapter_url IS NOT NULL GROUP BY 1, 2",
-                listOf(key.sourceId, key.url),
+                    "AND field IN ('read', '${DesktopLibraryMirror.PROGRESS}') AND source_id = ? AND novel_url = ? AND chapter_url IS NOT NULL AND id <= ? GROUP BY 1, 2",
+                listOf(key.sourceId, key.url, through),
             ) { Triple(it.text(0)!!, it.long(1) == 1L, Hlc(state?.time(it.long(2)!!) ?: it.long(2)!!, 0, state?.deviceId.orEmpty())) }
                 .forEach { (url, place, at) ->
                     val noted = SourceChapters.Decision(at.takeUnless { place }, at.takeIf { place }, "")

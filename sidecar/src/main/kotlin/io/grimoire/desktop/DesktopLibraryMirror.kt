@@ -478,6 +478,7 @@ class DesktopLibraryMirror(
     /** Reconciles waiting local resumes against pulled read marks and remote resumes before pushing. */
     override suspend fun pulled(sql: SyncSql, sync: SyncTransaction) {
         val pass = Pass(sql, sync, emptySet())
+        endPassed(sql)
         projectResumes(sql)
         // Before anything is weighed: what came under an old number is about a chapter here too.
         val numbered = if (settled(sync)) pass.readNumbers() else emptySet()
@@ -514,6 +515,7 @@ class DesktopLibraryMirror(
         projectResumes(sql)
         if (reconciling) reconciled = true
         forget()
+        endPassed(sql)
         sql.execute("DELETE FROM sync_changes WHERE id > ? AND field NOT IN ('$ENTERED', '$BACKFILL', '$ASKED', '$NUMBERS')", listOf(before))
     }
 
@@ -750,7 +752,8 @@ class DesktopLibraryMirror(
         /** Of the [latest] records of each chapter, the last mark and the last place, where they are later than what is known here. */
         private suspend fun takeLater(key: NovelKey, novelId: String, device: String, latest: Map<String, List<SyncRecord.ChapterState>>) {
             if (latest.isEmpty()) return
-            val known = SourceEdition.decisions(sql, key, novelId, latest.keys.toList(), sources) { _, _, _ -> false }
+            // The later notes are of what this pull itself wrote here.
+            val known = SourceEdition.decisions(sql, key, novelId, latest.keys.toList(), sources, through = this@DesktopLibraryMirror.before) { _, _, _ -> false }
             for ((url, all) in latest) {
                 val chapter = ChapterKey(key, url)
                 val row = chapterRow(chapter)

@@ -2519,6 +2519,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.putBook(stored.copy(portableProgress = updatedProgress))
                 }
             }
+            // Whether the book is begun is asked next.
+            if (!read) endPassed(JdbcSyncSql(db))
             if (!read) asked.groupBy { it.novel }.forEach { (key, targets) ->
                 val book = book(key) ?: return@forEach
                 val urls = targets.mapTo(HashSet()) { it.url }

@@ -234,6 +234,7 @@ internal class DesktopDatabase(
         var primary: Throwable? = null
         try {
             val result = action()
+            endPassed(JdbcSyncSql(connection))
             checkpoint(StorageCheckpoint.BEFORE_COMMIT)
             beforeCommit()
             connection.commit()

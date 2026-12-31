@@ -53,17 +53,42 @@ internal val NUMBERED_MARK_TRIGGERS = listOf(
     "place AFTER UPDATE OF fraction ON chapter_progress WHEN OLD.fraction != NEW.fraction",
     "begun AFTER INSERT ON chapter_progress",
 ).map { "CREATE TRIGGER IF NOT EXISTS numbered_mark_$it BEGIN $END_MARK$KEEP_PASSED; END" } +
-    // Pages that count as read only because the reader was past them: not once nothing else of the book is read. Nobody hears of it.
+    // Only noted here: a whole book can become unread in one transaction. See [endPassed].
     ("CREATE TRIGGER IF NOT EXISTS numbered_mark_passed AFTER UPDATE OF state ON reading_states WHEN ${isRead("OLD")} AND NOT ${isRead("NEW")} " +
-        "AND EXISTS (SELECT 1 FROM numbered_marks WHERE $OF_NOVEL AND app = '$PASSED') AND NOT EXISTS (SELECT 1 FROM reading_states r WHERE $OF_NOVEL " +
-        "AND ${isRead("r")} AND chapter_url NOT LIKE 'absent:%' AND chapter_url NOT IN (SELECT chapter_url FROM numbered_marks WHERE $OF_NOVEL AND app = '$PASSED')) " +
-        "BEGIN DELETE FROM reading_states WHERE $OF_NOVEL AND chapter_url IN (SELECT m.chapter_url FROM numbered_marks n JOIN incognito_read_marks m " +
-        "USING (source_id, novel_url, chapter_url) WHERE n.source_id = NEW.source_id AND n.novel_url = NEW.novel_url AND n.app = '$PASSED'); " +
-        "DELETE FROM numbered_marks WHERE $OF_NOVEL AND app = '$PASSED'; END")
+        "AND EXISTS (SELECT 1 FROM numbered_marks WHERE source_id = NEW.source_id AND novel_url = NEW.novel_url) " +
+        // Not OR IGNORE: what the writing statement does on a conflict would stand instead.
+        "BEGIN INSERT INTO settings (name, value) SELECT '$UNREAD' || NEW.source_id || ':' || NEW.novel_url, '1' " +
+        "WHERE NOT EXISTS (SELECT 1 FROM settings WHERE name = '$UNREAD' || NEW.source_id || ':' || NEW.novel_url); END")
 
-private const val OF_NOVEL = "source_id = NEW.source_id AND novel_url = NEW.novel_url"
+/** Of `settings`: a book in which a chapter became unread in this transaction. */
+private const val UNREAD = "passed_unread:"
 
 private fun isRead(row: String) = "(CASE WHEN json_valid($row.state) THEN json_extract($row.state, '$.value.status') END IS 'READ')"
+
+/**
+ * Pages that count as read only because the reader was past them ([PASSED]) do so no more once nothing else of the book is
+ * read. Looks once at each book in which a chapter became unread, however many did. Nobody else hears of it.
+ */
+internal fun endPassed(sql: SyncSql) {
+    // By the range of names, which the key of `settings` finds at once.
+    val books = sql.query("SELECT name FROM settings WHERE name >= '$UNREAD' AND name < '${UNREAD.dropLast(1)};'") { it.text(0)!! }
+    for (name in books) {
+        sql.execute("DELETE FROM settings WHERE name = ?", listOf(name))
+        val book = name.removePrefix(UNREAD).let { listOf(it.substringBefore(':').toLong(), it.substringAfter(':')) }
+        val ofBook = "source_id = ? AND novel_url = ?"
+        val passed = "SELECT chapter_url FROM numbered_marks WHERE $ofBook AND app = '$PASSED'"
+        if (sql.query("$passed LIMIT 1", book) { true }.isEmpty()) continue
+        if (sql.query(
+                "SELECT 1 FROM reading_states r WHERE $ofBook AND ${isRead("r")} AND chapter_url NOT LIKE 'absent:%' AND chapter_url NOT IN ($passed) LIMIT 1",
+                book + book,
+            ) { true }.isNotEmpty()) continue
+        sql.execute(
+            "DELETE FROM reading_states WHERE $ofBook AND chapter_url IN ($passed) " +
+                "AND chapter_url IN (SELECT chapter_url FROM incognito_read_marks WHERE $ofBook)", book + book + book,
+        )
+        sql.execute("DELETE FROM numbered_marks WHERE $ofBook AND app = '$PASSED'", book)
+    }
+}
 
 private fun SyncSql.has(table: String) =
     query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", listOf(table)) { true }.isNotEmpty()

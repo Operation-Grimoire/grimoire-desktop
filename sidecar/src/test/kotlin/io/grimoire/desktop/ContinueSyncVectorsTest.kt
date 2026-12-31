@@ -29,8 +29,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import java.io.File
 import java.nio.file.Path
 import java.util.Random
 import java.util.concurrent.Callable
@@ -43,8 +41,7 @@ import java.util.concurrent.atomic.AtomicLong
  * fake sync service, each with its own clock. The same file is meant for every client of the shared Continue rule.
  */
 class ContinueSyncVectorsTest {
-    /** In memory where there is such a place: thousands of short-lived databases would mostly wait for the disk. */
-    @get:Rule val temp = TemporaryFolder(File("/dev/shm").takeIf { it.isDirectory && it.canWrite() })
+    @get:Rule val temp = memoryFolder()
 
     private val opened = ConcurrentLinkedDeque<AutoCloseable>()
 

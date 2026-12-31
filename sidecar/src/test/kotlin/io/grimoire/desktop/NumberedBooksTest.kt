@@ -26,7 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
+import org.sqlite.ProgressHandler
 import java.util.Random
 
 /**
@@ -34,7 +34,7 @@ import java.util.Random
  * lasting addresses at different times, or never. As Android's `NumberedBooksTest`.
  */
 class NumberedBooksTest {
-    @get:Rule val temp = TemporaryFolder()
+    @get:Rule val temp = memoryFolder()
 
     private val counted = listOf(BookPage("Cover"), BookPage("Volume 1", text = false)) + (1..3).map { BookPage("Chapter $it") } +
         BookPage("Volume 2", text = false) + (1..3).map { BookPage("Chapter $it") }
@@ -121,6 +121,8 @@ class NumberedBooksTest {
         fun pageOf(url: String): Int? = if (isAbsentChapter(url)) null else sourceChapterPlace(key.url, url)?.let(own::get) ?: book.addresses.indexOf(url)
         private fun chapter(page: Int) = ChapterKey(key, url(page))
         fun mark(page: Int, read: Boolean = true) = library.markChapters(listOf(chapter(page)), read, advance())
+        fun markAll(pages: List<Int>, read: Boolean) = chapters(pages).let { library.markChapters(it, read, advance()) }
+        fun chapters(pages: List<Int>) = (if (moved) book.addresses else null).let { all -> pages.map { ChapterKey(key, all?.get(it) ?: url(it)) } }
         fun place(page: Int, at: Double) {
             advance()
             library.position(chapter(page), 0, 0, portable = PortableChapterProgress(at, 1, 0))
@@ -585,7 +587,7 @@ class NumberedBooksTest {
      */
     @Test fun aLaterUnreadOfAnotherDeviceStandsOverWhatWaitsThroughTheMove() {
         val failures = ArrayList<String>()
-        for (otherIsComputer in listOf(true, false)) for (what in listOf("mark", "place", "both")) for (heard in listOf(false, true)) for (known in listOf(false, true)) for (otherMoved in listOf(false, true)) {
+        for (otherIsComputer in listOf(true, false)) for (what in listOf("mark", "place", "both")) for (heard in listOf(false, true)) for (known in listOf(false, true)) for (otherMoved in listOf(false, true)) for (syncs in 0..3) {
             fun run(moves: Boolean): String {
                 restart()
                 val computer = Device(PERSUASION, computer = true)
@@ -593,10 +595,11 @@ class NumberedBooksTest {
                 settle(computer, other); computer.knows(other); other.knows(computer)
                 if (known) { other.mark(6); other.place(6, .3); settle(other, computer); computer.mark(6, read = false) }
                 if (otherMoved && moves) other.move()
-                if (what != "mark") computer.place(6, .5)
-                if (what != "place") computer.mark(6)
-                if (!known) other.mark(6)
-                other.mark(6, read = false)
+                fun between() { if (syncs > 0) other.sync(); if (syncs == 2) computer.fetch(); if (syncs == 3) computer.sync() }
+                if (what != "mark") { computer.place(6, .5); between() }
+                if (what != "place") { computer.mark(6); between() }
+                if (!known) { other.mark(6); between() }
+                other.mark(6, read = false); between()
                 if (known) other.place(6, 0.0)
                 other.sync(); other.sync()
                 if (heard) computer.fetch()
@@ -606,12 +609,75 @@ class NumberedBooksTest {
                 if (moves) { if (!other.moved) other.move(); settle(other, computer) }
                 val again = moves && service.pushed.drop(sent).any { edit -> edit is SyncEdit.PutChapterState && edit.read?.read == true }
                 return "read ${computer.read()} ${other.read()} places ${computer.placeOf(6)} ${other.placeOf(6)} again $again"
-                    .also { listOf(computer, other).forEach { it.library.close(); open -= it.library } }
+                    .also {
+                        listOf(computer, other).forEach { it.library.close(); open -= it.library }
+                        temp.root.listFiles()!!.filter { it.isDirectory }.forEach { it.deleteRecursively() }
+                    }
             }
             val expected = run(moves = false)
-            val case = "computer $otherIsComputer, $what, heard $heard, known $known, other moved $otherMoved"
+            val case = "computer $otherIsComputer, $what, heard $heard, known $known, other moved $otherMoved, syncs $syncs"
             assertTrue("$case: $expected", expected.startsWith("read [] []") && (!known && what != "mark" || "places 0.0 0.0" in expected))
             run(moves = true).let { if (it != expected) failures += "$case: $it, not moved: $expected" }
+        }
+        assertEquals("${failures.size}\n" + failures.joinToString("\n"), 0, failures.size)
+    }
+
+    /** Two records about one chapter come in one sync, or in two: the mark that arrived is nothing this device said itself. */
+    @Test fun aMarkThatArrivesInTheSameSyncIsNotOfThisDevice() {
+        val failures = ArrayList<String>()
+        for (oldIsComputer in listOf(true, false)) for (unsent in listOf(false, true)) for (placed in listOf(false, true)) for (between in listOf(false, true)) for (moved in listOf(false, true)) for (known in listOf(false, true)) {
+            restart()
+            val old = Device(PERSUASION, computer = oldIsComputer)
+            val laptop = Device(PERSUASION, computer = true)
+            val computer = Device(PERSUASION, computer = true)
+            val all = arrayOf(old, laptop, computer)
+            settle(*all)
+            for (device in all) device.knows(*(all.toList() - device).toTypedArray())
+            // A chapter that has a mark already is changed by the one that arrives, not begun.
+            if (known) { computer.mark(6); computer.mark(6, read = false); settle(*all) }
+            if (moved) old.move()
+            laptop.move(); computer.move()
+            // What is known of it goes to its new address first: while that waits here, nothing that arrives is shown.
+            if (known) { computer.sync(); laptop.sync(); computer.sync() }
+            if (unsent) computer.place(6, .1)
+            laptop.mark(6); laptop.sync()
+            if (between) computer.sync()
+            if (placed) old.place(6, .5)
+            old.mark(6)
+            // What is taken back before anybody heard of it is not sent.
+            if (known) old.sync()
+            old.mark(6, read = false); old.sync()
+            computer.sync()
+            val first = computer.read()
+            settle(*all); if (!old.moved) old.move(); settle(*all)
+            if (first.isNotEmpty() || all.any { it.read().isNotEmpty() }) {
+                failures += "computer $oldIsComputer, unsent $unsent, placed $placed, between $between, moved $moved, known $known: first $first, then ${all.map { it.read() }}"
+            }
+        }
+        assertEquals("${failures.size}\n" + failures.joinToString("\n"), 0, failures.size)
+    }
+
+    /** The same with a place: the later of the two that arrive counts, whichever address it is at. */
+    @Test fun aPlaceThatArrivesInTheSameSyncIsNotOfThisDevice() {
+        val failures = ArrayList<String>()
+        for (oldIsComputer in listOf(true, false)) for (unsent in listOf(false, true)) for (marked in listOf(false, true)) for (fetched in listOf(false, true)) for (numberIsLater in listOf(false, true)) for (known in listOf(false, true)) {
+            restart()
+            val old = Device(PERSUASION, computer = oldIsComputer)
+            val laptop = Device(PERSUASION, computer = true)
+            val computer = Device(PERSUASION, computer = true)
+            val all = arrayOf(old, laptop, computer)
+            settle(*all)
+            for (device in all) device.knows(*(all.toList() - device).toTypedArray())
+            if (known) { computer.place(6, .05); settle(*all) }
+            laptop.move(); computer.move()
+            if (unsent) computer.place(6, .1)
+            fun byNumber(at: Double) { old.place(6, at); if (marked) old.mark(6); old.sync() }
+            if (numberIsLater) { laptop.place(6, .7); laptop.sync(); byNumber(.4) } else { byNumber(.4); laptop.place(6, .7); laptop.sync() }
+            if (fetched) computer.fetch()
+            computer.sync(); settle(*all); old.move(); settle(*all)
+            val expected = (if (numberIsLater) .4 else .7) to (if (marked) setOf(6) else emptySet<Int>())
+            val now = all.map { it.placeOf(6) to it.read() }
+            if (now.any { it != expected }) failures += "computer $oldIsComputer, unsent $unsent, marked $marked, fetched $fetched, number later $numberIsLater, known $known: $now"
         }
         assertEquals("${failures.size}\n" + failures.joinToString("\n"), 0, failures.size)
     }
@@ -687,6 +753,36 @@ class NumberedBooksTest {
             computer.mark(2); settle(computer, other)
             assertEquals(what, setOf(2), computer.read())
             assertEquals(what, emptySet<Int>(), computer.passed())
+        }
+    }
+
+    /** Pages that were only passed are looked at once for the book, not for each chapter that becomes unread. */
+    @Test fun aLongBookWithPassedPagesBecomesUnreadAtOnce() {
+        /** Work of the database, in twenties of its steps. A statement that takes fewer is not counted. */
+        fun work(passed: Boolean, byHand: Boolean): Long {
+            restart()
+            val pages = List(600) { BookPage("Tale ${it + 1}", text = !passed || it % 10 != 5) }
+            val real = pages.indices.filter { it % 10 != 5 }
+            val computer = Device(pages, computer = true)
+            val other = Device(pages, computer = true)
+            computer.markAll(real, true); settle(computer, other)
+            computer.move(); other.move(); settle(computer, other)
+            assertEquals(if (passed) 60 else 0, computer.passed().size)
+            if (!byHand) { other.markAll(real, false); other.sync() }
+            var steps = 0L
+            computer.library.extensionRead { db ->
+                ProgressHandler.setHandler(db, 20, object : ProgressHandler() { override fun progress(): Int { steps++; return 0 } })
+            }
+            if (byHand) computer.markAll(real, false) else computer.sync()
+            computer.library.extensionRead { ProgressHandler.clearHandler(it) }
+            assertEquals(emptySet<String>(), computer.library.book(computer.key)!!.readChapters)
+            assertEquals(emptySet<Int>(), computer.passed())
+            return steps
+        }
+        for (byHand in listOf(true, false)) {
+            val without = work(passed = false, byHand)
+            val with = work(passed = true, byHand)
+            assertTrue("by hand $byHand: $with, and $without without such pages", with < without * 3 / 2)
         }
     }
 
