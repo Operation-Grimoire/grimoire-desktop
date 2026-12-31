@@ -1423,8 +1423,9 @@ class DesktopLibraryMirror(
             novelId: String, key: NovelKey, url: String?, at: Long, openedId: Long = 0L, openedElsewhere: Boolean = false,
             signIn: Boolean = false, outside: Long? = null,
         ) {
-            // A later opening in the library replaces those made while the book was out of it.
-            if (url != null) OutsideLibrary.settle(sql, key)
+            // A later opening in the library replaces those made while the book was out of it. One noted before the book
+            // left, and collected only now, does not.
+            if (url != null) OutsideLibrary.replacedBy(sql, key, at)
             val current = records.resume(novelId)
             val confirmed = current?.takeIf(exchange(sql, key)::accepts)
             if (current != null && confirmed == null && url == null) return
@@ -1581,8 +1582,11 @@ class DesktopLibraryMirror(
         suspend fun weighOutsideOpenings() {
             for ((key, since) in OutsideLibrary.all(sql)) {
                 if (!synced(key) || novelRow(key)?.inLibrary != true) continue
+                val novelId = syncNovelId(key)!!
+                // A claim of an opening made before the book left still waits: weighed against what it leaves, at a later pull.
+                if (queued(RecordRef(RecordKind.RESUME, novelId)).first.any { it is SyncEdit.PutResume }) continue
                 OutsideLibrary.settle(sql, key)
-                resume(syncNovelId(key)!!, key, null, clock.wallMillis(), signIn = SignIns.has(sql, key.sourceId, key.url), outside = since)
+                resume(novelId, key, null, clock.wallMillis(), signIn = SignIns.has(sql, key.sourceId, key.url), outside = since)
             }
         }
 

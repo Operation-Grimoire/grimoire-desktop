@@ -145,6 +145,10 @@ internal object OutsideLibrary {
         NovelKey(source, rest.substringAfter(':')) to since
     }.filterNotNull()
 
+    /** An opening in the library at [at] replaces the openings made outside it, if it is later than the book's leaving. */
+    fun replacedBy(sql: SyncSql, key: NovelKey, at: Long) =
+        sql.execute("DELETE FROM settings WHERE name = ? AND CAST(value AS INTEGER) < ?", listOf(name(key), at))
+
     fun settle(sql: SyncSql, key: NovelKey) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(name(key)))
 }
 

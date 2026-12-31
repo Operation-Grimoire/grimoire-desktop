@@ -48,7 +48,9 @@ the finish.
     time and both devices follow it. If it loses, or is older, nothing is sent and Continue follows the account.
   - As at sign-in, a chapter that another device finished, and that this device learns of only when the book comes
     in, was not known read when it was opened here, so opening it is no reread.
-  - An opening made in the library after the book came in replaces them.
+  - An opening made in the library after the book came in replaces them. One made before the book left, and sent
+    only after it came back, does not: once its claim has gone, they are weighed against the place it leaves.
+  - The book may leave or come in on another device, by sync, as well as on this one.
 - **A waiting reopening** keeps waiting through a restart, a sign-out and sign-in, and a removal undone.
 - **Undo.** Putting a book back with Undo, with nothing opened while it was out of the library, sends nothing as a
   Resume claim when the account already has a place.

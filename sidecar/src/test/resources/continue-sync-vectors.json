@@ -382,6 +382,60 @@
       ]
     },
     {
+      "name": "unsent-opening-before-removal-does-not-hide-an-opening-while-removed",
+      "about": "The desktop opens chapter 5 and, before it syncs, removes the book. It opens chapter 11 while the book is out of the library, then puts it back with Undo. The opening of chapter 5, collected only then, was made before the book left: it goes, but it does not replace the newer opening of chapter 11. Once the claim of chapter 5 has gone, chapter 11 is weighed against the account's place and sent. Both devices follow chapter 11.",
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 10, "device": "desktop", "do": "open", "chapter": 5 },
+        { "at": 15, "device": "desktop", "do": "remove" },
+        { "at": 20, "device": "desktop", "do": "open", "chapter": 11 },
+        { "at": 30, "device": "desktop", "do": "undo" },
+        { "do": "expect", "continue": { "desktop": 11 } },
+        { "at": 31, "device": "desktop", "do": "sync", "sendsResume": true },
+        { "do": "expect", "account": 11, "continue": { "desktop": 11 } },
+        { "at": 33, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "at": 34, "device": "phone", "do": "sync" },
+        { "at": 35, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "do": "expect", "account": 11, "continue": { "phone": 11, "desktop": 11 } }
+      ]
+    },
+    {
+      "name": "opening-after-a-removal-by-sync-counts-when-put-back",
+      "about": "The phone removes the book, and the desktop learns of it by sync. The desktop then opens chapter 11 while the book is out of its library, and adds it back. Chapter 11 is newer than the account's chapter 8: it is sent, and both devices follow it.",
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 10, "device": "phone", "do": "remove" },
+        { "at": 11, "device": "phone", "do": "sync" },
+        { "at": 12, "device": "desktop", "do": "sync" },
+        { "at": 20, "device": "desktop", "do": "open", "chapter": 11 },
+        { "at": 30, "device": "desktop", "do": "add" },
+        { "at": 31, "device": "desktop", "do": "sync", "sendsResume": true },
+        { "at": 32, "device": "phone", "do": "sync" },
+        { "at": 33, "device": "desktop", "do": "sync" },
+        { "do": "expect", "account": 11, "continue": { "phone": 11, "desktop": 11 } }
+      ]
+    },
+    {
+      "name": "read-first-added-by-another-device",
+      "about": "The desktop never had the book in its library, and opens chapter 11. The book is in the phone's library, on chapter 8. When the desktop syncs, the book comes into its library from the account: chapter 11, opened outside the library, is newer and is sent. Both devices follow it.",
+      "outside": ["desktop"],
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 20, "device": "desktop", "do": "open", "chapter": 11 },
+        { "at": 30, "device": "desktop", "do": "sync" },
+        { "at": 31, "device": "desktop", "do": "sync" },
+        { "do": "expect", "account": 11 },
+        { "at": 32, "device": "phone", "do": "sync" },
+        { "at": 33, "device": "desktop", "do": "sync" },
+        { "do": "expect", "account": 11, "continue": { "phone": 11, "desktop": 11 } }
+      ]
+    },
+    {
       "name": "read-first-add-later-newer-than-the-account",
       "about": "The desktop never had the book in its library. The phone read it to chapter 8, then removed it; the account keeps that place. The desktop opens the book and reads chapter 11, then adds it to the library. That opening was made outside the library: it counts as one made signed out. It is newer and in another chapter, so it is sent, and Continue does not jump back to chapter 8. Both devices follow chapter 11.",
       "outside": ["desktop"],
