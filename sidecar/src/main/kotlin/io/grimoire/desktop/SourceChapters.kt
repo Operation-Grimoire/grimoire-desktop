@@ -127,6 +127,9 @@ internal class SourceChapters(private val sql: SyncSql) {
     private fun earlierUrl(key: NovelKey, resume: SyncRecord.Resume): String? =
         numbersOf(key)?.numberOf(resume.chapterId, resume.novelId, key.url)?.let { "${key.url}/$it" }
 
+    /** Whether the account resumes the book by an address that earlier versions gave a chapter, and none has now. */
+    fun isEarlier(key: NovelKey, resume: SyncRecord.Resume): Boolean = earlierUrl(key, resume) != null
+
     /** The chapter here that [resume] names by an old number, without any doubt. Otherwise the account is asked as for [chapterOf]. */
     fun certain(key: NovelKey, resume: SyncRecord.Resume): String? = earlierUrl(key, resume)?.let { url ->
         chapterAt(key, url, resume.chapterTitle, resume.hlc) ?: null.also { writers.ask(resume.hlc.deviceId) }

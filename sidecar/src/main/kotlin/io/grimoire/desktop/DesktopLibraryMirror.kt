@@ -400,6 +400,7 @@ class DesktopLibraryMirror(
                 forgetRetraction(sql, record.novelId, "")
                 resumes[record.novelId] = sync to record
                 pulledResumes += record.novelId
+                pass.arrived(record)
             }
             is SyncRecord.Deleted, is SyncRecord.Other, is SyncRecord.Repo, is SyncRecord.Source -> Unit
         }
@@ -703,6 +704,12 @@ class DesktopLibraryMirror(
             val key = libraryRow(record.novelId) ?: return
             if (sources.isEarlier(key, record.chapterUrl)) numbersToRead(sql, key)
             else if (sources.hasNovel(key) && !sources.hasMoved(key)) pulledEditions += record.novelId
+        }
+
+        /** A place under an old number asks for the same: it can be all that another device said of the book. */
+        fun arrived(record: SyncRecord.Resume) {
+            val key = libraryRow(record.novelId) ?: return
+            if (sources.isEarlier(key, record)) numbersToRead(sql, key)
         }
 
         /** The account no longer has [record]. What it still has of the chapter under an old number counts again. */

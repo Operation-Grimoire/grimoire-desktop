@@ -648,6 +648,40 @@ class DesktopSyncTest {
         assertTrue(install.rows.long("SELECT COUNT(*) FROM sync_chapter_states WHERE chapterUrl = ?", book.addresses[4]) == 1L)
     }
 
+    /** Another device only opened a chapter: its place in the book asks the account too, and Continue goes there. */
+    @Test fun aPlaceToContinueAsksWhichAppCountedTheChapters() {
+        val install = Install()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/1")
+        val book = NumberedBook(List(6) { BookPage("Tales", text = it != 1) }, temp.newFile().toPath())
+        with(NumberedBook) { install.rows.library.storeNumbered(key, book) }
+        assertTrue(install.rows.library.moveSourceBook(key))
+        val novelId = SyncIds.novelId(LibraryRows.SOURCE, "/n/1")
+        val changes = CopyOnWriteArrayList<String>()
+        val place = """{"resume":{"novelId":"$novelId","chapterId":"${SyncIds.chapterId(novelId, "/n/1/4")}",
+            "chapterTitle":"Tales","seq":90,"hlc":{"wallMillis":1700000000000,"counter":0,"deviceId":"dev_phone"}}}"""
+        instead = { request ->
+            when {
+                request.path!!.startsWith("/v1/devices?") -> MockResponse().setBody(
+                    """{"devices":[{"id":"dev_phone","platform":"android","appVersion":"1.0","createdAt":"2026-12-01T00:00:00Z"}]}""")
+                request.path!!.startsWith("/v1/sync/changes") && changes.isNotEmpty() -> MockResponse().setBody(
+                    """{"changes":[${changes.joinToString(",")}],"cursor":"c2","upToDate":true,"serverTime":"2026-12-15T00:00:00Z"}""").also { changes.clear() }
+                else -> null
+            }
+        }
+        install.running {
+            install.synced("acct_a")
+            withTimeout(10_000) { while (pushed.none { it.endsWith("/n/1") }) delay(10) }
+            delay(300)
+            // The book is in the library already: only the place comes now.
+            assertEquals("Nothing to ask yet", 0, requests.count { it.endsWith("GET /v1/devices") })
+            changes += place
+            install.rows.save(Book(2))
+            withTimeout(10_000) { while (install.rows.library.book(key)!!.resumeChapterUrl == null) delay(10) }
+            assertEquals("Its fifth page", book.addresses[4], install.rows.library.book(key)!!.continueChapter()?.url)
+            assertEquals(1, requests.count { it.endsWith("GET /v1/devices") })
+        }
+    }
+
     // ---- The rule ----
 
     @Test fun onlyALibraryThatHoldsAnotherAccountsThingsAsks() {

@@ -116,6 +116,13 @@ class NumberedBooksTest {
             })
         }
 
+        /** After a sync, as `DesktopSync`: asks the account which app a device has, where that is in doubt. */
+        fun asks(vararg others: Device) {
+            if (sql(NumberWriters::asked).isEmpty()) return
+            knows(*others)
+            library.extensionWrite { DesktopLibraryMirror.numbersToRead(JdbcSyncSql(it), key) }
+        }
+
         fun has(page: Int) = moved || page in own
         fun url(page: Int) = if (moved) book.addresses[page] else "${key.url}/${own.indexOf(page).also { check(it >= 0) }}"
         fun pageOf(url: String): Int? = if (isAbsentChapter(url)) null else sourceChapterPlace(key.url, url)?.let(own::get) ?: book.addresses.indexOf(url)
@@ -353,6 +360,45 @@ class NumberedBooksTest {
         computer.library.extensionWrite { DesktopLibraryMirror.numbersToRead(JdbcSyncSql(it), computer.key) }
         settle(computer)
         assertEquals(3, computer.resume())
+    }
+
+    /**
+     * Another device only opens a chapter, and leaves before a place in it is saved. With equal titles nobody can say which
+     * chapter its old number means until the account has said which app the device has. Continue is there after that.
+     */
+    @Test fun aContinueInDoubtIsFollowedOnceTheAppIsKnown() {
+        val failures = ArrayList<String>()
+        for (otherIsComputer in listOf(false, true)) for (page in listOf(3, 4, 5)) for (movesFirst in listOf(true, false)) for (otherMoves in listOf(false, true)) for (offline in listOf(false, true)) for (opened in listOf("not", "before", "after", "removed")) {
+            /** Known from the start, or only once the account was asked. */
+            fun run(late: Boolean): String {
+                restart()
+                val computer = Device(alike, computer = true)
+                val other = Device(alike, computer = otherIsComputer)
+                computer.begin(0); settle(computer, other)
+                if (!late) computer.knows(other)
+                if (movesFirst) { computer.move(); settle(computer) }
+                if (opened == "before") computer.begin(2)
+                if (opened == "removed") { computer.library.favorite(computer.key, false); settle(computer); other.sync(); other.library.favorite(other.key, true) }
+                other.begin(page); other.sync()
+                if (opened == "after") computer.begin(2)
+                computer.sync()
+                if (!movesFirst) { computer.move(); computer.sync() }
+                // The device list can be out of reach for a while: the question stays.
+                val sent = service.pushed.size
+                if (offline) settle(computer)
+                computer.asks(other); settle(computer)
+                val claims = service.pushed.drop(sent).count { it is SyncEdit.PutResume }
+                if (otherMoves) { other.move(); settle(other, computer) }
+                return "continues ${computer.continues()}, account ${computer.resume()}, asks ${computer.sql(NumberWriters::asked).size}, claims $claims, " +
+                    "history ${computer.library.openedHistory().map { computer.pageOf(it.chapter.key.url) }}"
+                        .also { listOf(computer, other).forEach { it.library.close(); open -= it.library } }
+            }
+            val case = "other is computer $otherIsComputer, page $page, moves first $movesFirst, other moves $otherMoves, offline $offline, opened $opened"
+            val (early, late) = run(late = false) to run(late = true)
+            if (early != late) failures += "$case: $late, known from the start: $early"
+            if ((opened == "not" || opened == "removed") && !late.startsWith("continues $page, account $page, asks 0, claims 0")) failures += "$case: $late"
+        }
+        assertEquals("${failures.size}\n" + failures.joinToString("\n"), 0, failures.size)
     }
 
     @Test fun anotherDeviceOfTheSameAppIsNoDoubt() {
