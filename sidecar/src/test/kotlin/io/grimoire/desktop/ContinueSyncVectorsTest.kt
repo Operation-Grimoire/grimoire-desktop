@@ -112,7 +112,7 @@ class ContinueSyncVectorsTest {
             val name = step.getString("device")
             val device = devices.getValue(name)
             when (what) {
-                "open" -> device.open(step.getInt("chapter"), step.optBoolean("incognito"), step.optBoolean("unnoted"))
+                "open" -> device.open(step.getInt("chapter"), step.optBoolean("incognito"), step.optBoolean("unnoted"), step.optLong("chosenBefore"))
                 "read" -> device.read(step.getJSONArray("chapters").ints())
                 "scroll" -> device.scroll(step.getInt("chapter"), step.getDouble("fraction"))
                 "list" -> device.list(step.getInt("chapters"))
@@ -221,14 +221,16 @@ class ContinueSyncVectorsTest {
 
             private fun at() = now.get() + skew()
 
-            fun open(n: Int, incognito: Boolean, unnoted: Boolean) {
+            /** With [chosenBefore], the chapter was chosen that many milliseconds before History was written and noted. */
+            fun open(n: Int, incognito: Boolean, unnoted: Boolean, chosenBefore: Long) {
                 val chapter = ChapterKey(key, url(n))
                 val at = at()
+                val chosen = at - chosenBefore
                 if (!incognito) {
-                    library.recordOpenedChapter(DesktopOpenedChapter(chapter, "Vectors", label(name, n), knownRead = chapter.url in library.book(key)!!.readChapters), at)
+                    library.recordOpenedChapter(DesktopOpenedChapter(chapter, "Vectors", label(name, n), knownRead = chapter.url in library.book(key)!!.readChapters), chosen)
                 }
                 library.selectResumeChapter(chapter)
-                library.updateBookMetadata(key) { it.copy(lastReadAt = at, resumeOpenedAt = at) }
+                library.updateBookMetadata(key) { it.copy(lastReadAt = chosen, resumeOpenedAt = chosen) }
                 if (unnoted) exec("DELETE FROM sync_changes WHERE kind = 'resume'")
                 else exec("UPDATE sync_changes SET at = ? WHERE kind = 'resume' AND chapter_url = ?", at, chapter.url)
             }

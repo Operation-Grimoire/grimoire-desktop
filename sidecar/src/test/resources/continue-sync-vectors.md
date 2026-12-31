@@ -41,7 +41,7 @@ the finish.
 - **Outside the library.** Sync carries no opening of a book that is not in the library. When the book comes in, put
   back with Undo or added later, the openings made while it was out count like openings made while signed out:
   - A book that was never in the library: all of its openings were made outside it. A book that was removed: those
-    made after it was removed.
+    made after it was removed. A second removal before they are weighed does not move that time.
   - They are weighed once, at the first complete pull after the book comes in, against the account's place as that
     pull leaves it. If the newest of them is newer than the account's place and in another chapter, `ResumeRule`
     weighs the two as openings made without knowledge of each other. If the opening wins, it is sent with its own
@@ -49,7 +49,8 @@ the finish.
   - As at sign-in, a chapter that another device finished, and that this device learns of only when the book comes
     in, was not known read when it was opened here, so opening it is no reread.
   - An opening made in the library after the book came in replaces them. One made before the book left, and sent
-    only after it came back, does not: once its claim has gone, they are weighed against the place it leaves.
+    only after it came back, does not: once its claim has gone, they are weighed against the place it leaves. History's
+    time of an opening says which it is; a note for sync may be dated a little later.
   - The book may leave or come in on another device, by sync, as well as on this one.
 - **A waiting reopening** keeps waiting through a restart, a sign-out and sign-in, and a removal undone.
 - **Undo.** Putting a book back with Undo, with nothing opened while it was out of the library, sends nothing as a
@@ -73,7 +74,7 @@ store the book's chapters and sync without adding it.
 
 | Step | What the device does |
 | --- | --- |
-| `open` | Opens `chapter`. `incognito`: in Incognito. `unnoted`: as an earlier version did, with no note for sync. |
+| `open` | Opens `chapter`. `incognito`: in Incognito. `unnoted`: as an earlier version did, with no note for sync. `chosenBefore`: the chapter was chosen this many milliseconds before History was written and noted. |
 | `read` | Marks `chapters` read. |
 | `scroll` | Reads `chapter` to `fraction`. |
 | `list` | Lists chapters 1 to `chapters` on the device, as a refresh of the book that finds new ones. |

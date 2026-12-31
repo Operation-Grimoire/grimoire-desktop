@@ -1423,9 +1423,9 @@ class DesktopLibraryMirror(
             novelId: String, key: NovelKey, url: String?, at: Long, openedId: Long = 0L, openedElsewhere: Boolean = false,
             signIn: Boolean = false, outside: Long? = null,
         ) {
-            // A later opening in the library replaces those made while the book was out of it. One noted before the book
-            // left, and collected only now, does not.
-            if (url != null) OutsideLibrary.replacedBy(sql, key, at)
+            // A later opening in the library replaces those made while the book was out of it. One made before the book
+            // left, and collected only now, does not: History's time of the opening says which, not the note's.
+            if (url != null) OutsideLibrary.replacedBy(sql, key, url)
             val current = records.resume(novelId)
             val confirmed = current?.takeIf(exchange(sql, key)::accepts)
             if (current != null && confirmed == null && url == null) return

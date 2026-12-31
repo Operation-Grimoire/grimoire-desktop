@@ -123,9 +123,9 @@ internal object OutsideLibrary {
 
     private fun name(key: NovelKey) = "$PREFIX${key.sourceId}:${key.url}"
 
-    /** The book at [key] leaves the library. */
+    /** The book at [key] leaves the library. Openings made outside it before, and not weighed yet, keep their earlier time. */
     fun left(sql: SyncSql, key: NovelKey) = sql.execute(
-        "INSERT OR REPLACE INTO settings (name, value) SELECT ?, CAST(COALESCE(MAX(opened_at), 0) AS TEXT) FROM opened_history " +
+        "INSERT OR IGNORE INTO settings (name, value) SELECT ?, CAST(COALESCE(MAX(opened_at), 0) AS TEXT) FROM opened_history " +
             "WHERE source_id = ? AND novel_url = ?",
         listOf(name(key), key.sourceId, key.url),
     )
@@ -145,9 +145,15 @@ internal object OutsideLibrary {
         NovelKey(source, rest.substringAfter(':')) to since
     }.filterNotNull()
 
-    /** An opening in the library at [at] replaces the openings made outside it, if it is later than the book's leaving. */
-    fun replacedBy(sql: SyncSql, key: NovelKey, at: Long) =
-        sql.execute("DELETE FROM settings WHERE name = ? AND CAST(value AS INTEGER) < ?", listOf(name(key), at))
+    /**
+     * An opening in the library of the chapter at [url] replaces the openings made outside it, if History dates it after
+     * the book left. A note is dated when History is written, a little after the opening: its own time cannot tell.
+     */
+    fun replacedBy(sql: SyncSql, key: NovelKey, url: String) = sql.execute(
+        "DELETE FROM settings WHERE name = ? AND CAST(value AS INTEGER) < (SELECT MAX(opened_at) FROM opened_history " +
+            "WHERE source_id = ? AND novel_url = ? AND chapter_url = ?)",
+        listOf(name(key), key.sourceId, key.url, url),
+    )
 
     fun settle(sql: SyncSql, key: NovelKey) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(name(key)))
 }

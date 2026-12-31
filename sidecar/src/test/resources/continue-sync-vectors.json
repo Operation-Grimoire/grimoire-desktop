@@ -388,7 +388,7 @@
         { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
         { "at": 1, "device": "phone", "do": "sync" },
         { "at": 2, "device": "desktop", "do": "sync" },
-        { "at": 10, "device": "desktop", "do": "open", "chapter": 5 },
+        { "at": 10, "device": "desktop", "do": "open", "chapter": 5, "chosenBefore": 300 },
         { "at": 15, "device": "desktop", "do": "remove" },
         { "at": 20, "device": "desktop", "do": "open", "chapter": 11 },
         { "at": 30, "device": "desktop", "do": "undo" },
@@ -398,6 +398,24 @@
         { "at": 33, "device": "desktop", "do": "sync", "sendsResume": false },
         { "at": 34, "device": "phone", "do": "sync" },
         { "at": 35, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "do": "expect", "account": 11, "continue": { "phone": 11, "desktop": 11 } }
+      ]
+    },
+    {
+      "name": "opening-while-removed-survives-a-second-removal",
+      "about": "Before the desktop syncs again, it removes the book, opens chapter 11, puts the book back, then removes it and puts it back once more. Chapter 11 was opened while the book was out, and the second removal does not hide it: it is sent, and both devices follow it.",
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 10, "device": "desktop", "do": "remove" },
+        { "at": 20, "device": "desktop", "do": "open", "chapter": 11 },
+        { "at": 25, "device": "desktop", "do": "undo" },
+        { "at": 26, "device": "desktop", "do": "remove" },
+        { "at": 27, "device": "desktop", "do": "undo" },
+        { "at": 31, "device": "desktop", "do": "sync", "sendsResume": true },
+        { "at": 32, "device": "phone", "do": "sync" },
+        { "at": 33, "device": "desktop", "do": "sync", "sendsResume": false },
         { "do": "expect", "account": 11, "continue": { "phone": 11, "desktop": 11 } }
       ]
     },
