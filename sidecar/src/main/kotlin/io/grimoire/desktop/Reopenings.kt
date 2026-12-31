@@ -63,7 +63,8 @@ internal object SignIns {
 
     /**
      * At sign-out, before the queue goes: each book whose last opening had not gone, waiting or refused in the outbox, held
-     * for a chapter link, or still in a note, keeps the time of that opening.
+     * for a chapter link (only while no later opening of another chapter replaced it), or still in a note, keeps the time
+     * of that opening.
      */
     fun rememberUnsent(sql: SyncSql) = sql.execute(
         """INSERT OR REPLACE INTO settings (name, value)
@@ -72,7 +73,9 @@ internal object SignIns {
            WHERE b.favorite = 1 AND (
              EXISTS (SELECT 1 FROM sync_changes c WHERE c.kind = 'resume' AND c.source_id = b.source_id AND c.novel_url = b.novel_url)
              OR EXISTS (SELECT 1 FROM chapter_holds k WHERE k.kind = 'edit' AND k.field = 'resume'
-               AND k.source_id = b.source_id AND k.novel_url = b.novel_url)
+               AND k.source_id = b.source_id AND k.novel_url = b.novel_url
+               AND k.chapter_url = (SELECT l.chapter_url FROM opened_history l WHERE l.source_id = b.source_id
+                 AND l.novel_url = b.novel_url ORDER BY l.opened_at DESC, l.id DESC LIMIT 1))
              OR EXISTS (SELECT 1 FROM sync_outbox o JOIN sync_novels n ON n.id = o.record
                WHERE o.kind = 'RESUME' AND n.url = b.novel_url
                AND n.sourceId = CASE WHEN b.source_id = 0 THEN -1 ELSE b.source_id END))

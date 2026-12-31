@@ -2123,7 +2123,7 @@ class DesktopLibraryMirror(
         /**
          * Whether this computer has an opening of the book at [key] that the account has not taken: Continue follows the
          * account's place only without one. A claim that waits in the queue, was refused, is in a push not answered yet or
-         * is held back for its chapter's link; an opening, or the book's entry into sync at sign-in, not collected yet; or
+         * is held back for its chapter's link while that chapter is still the newest opening; an opening, or the book's entry into sync at sign-in, not collected yet; or
          * a newest opening of a chapter sync cannot carry. Incognito records no opening, so it counts neither way.
          */
         internal fun hasUnsentOpening(sql: SyncSql, key: NovelKey, novelId: String, guard: ChapterExchange): Boolean {
@@ -2131,15 +2131,17 @@ class DesktopLibraryMirror(
             if (sql.query("SELECT 1 FROM sync_outbox WHERE kind = ? AND record = ? LIMIT 1", listOf(RecordKind.RESUME.name, novelId)) { true }
                     .isNotEmpty()) return true
             if (sql.query(
-                    "SELECT 1 FROM chapter_holds WHERE source_id = ? AND novel_url = ? AND kind = 'edit' AND field = 'resume' LIMIT 1", book,
-                ) { true }.isNotEmpty()) return true
-            if (sql.query(
                     "SELECT 1 FROM sync_changes WHERE source_id = ? AND novel_url = ? " +
                         "AND (kind = '$RESUME' OR (kind = '$NOVEL' AND field = '$ENTERED')) LIMIT 1", book,
                 ) { true }.isNotEmpty()) return true
             val newest = sql.query(
                 "SELECT chapter_url FROM opened_history WHERE source_id = ? AND novel_url = ? ORDER BY opened_at DESC, id DESC LIMIT 1", book,
             ) { it.text(0)!! }.firstOrNull() ?: return false
+            // A held claim is unsent only until a later opening of another chapter replaces it: a hold may never be released.
+            if (sql.query(
+                    "SELECT 1 FROM chapter_holds WHERE source_id = ? AND novel_url = ? AND kind = 'edit' AND field = 'resume' " +
+                        "AND chapter_url = ? LIMIT 1", book + newest,
+                ) { true }.isNotEmpty()) return true
             val listed = sql.query(
                 "SELECT 1 FROM books b, json_each(b.metadata, '$.chapters') c WHERE b.source_id = ? AND b.novel_url = ? " +
                     "AND json_extract(c.value, '$.url') = ? LIMIT 1", book + newest,

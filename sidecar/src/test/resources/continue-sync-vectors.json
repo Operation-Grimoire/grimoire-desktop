@@ -400,6 +400,26 @@
         { "at": 31, "device": "desktop", "do": "sync", "sendsResume": false },
         { "do": "expect", "account": 13, "continue": { "phone": 13, "desktop": 13 } }
       ]
+    },
+    {
+      "name": "held-claim-replaced-by-a-later-opening",
+      "about": "The desktop's claim of chapter 9 is held for a chapter link and never released. The desktop then opens chapter 10, which is sent. While the book is out of the desktop's library the phone moves on to chapter 12; Undo puts it back. The held claim was replaced by the later opening, so it does not count as unsent: the desktop follows the account.",
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 10, "device": "desktop", "do": "open", "chapter": 9, "unnoted": true },
+        { "at": 11, "device": "desktop", "do": "hold", "chapter": 9 },
+        { "at": 20, "device": "desktop", "do": "open", "chapter": 10 },
+        { "at": 21, "device": "desktop", "do": "sync", "sendsResume": true },
+        { "at": 25, "device": "desktop", "do": "remove" },
+        { "at": 30, "device": "phone", "do": "open", "chapter": 12 },
+        { "at": 31, "device": "phone", "do": "sync" },
+        { "at": 35, "device": "desktop", "do": "sync" },
+        { "at": 40, "device": "desktop", "do": "undo" },
+        { "at": 41, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "do": "expect", "account": 12, "continue": { "phone": 12, "desktop": 12 } }
+      ]
     }
   ]
 }
