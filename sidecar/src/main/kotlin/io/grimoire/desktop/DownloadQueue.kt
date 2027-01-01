@@ -71,6 +71,7 @@ internal class DesktopDownloadWorker(
     private val epub: suspend (QueuedDownload) -> Unit = { error("No EPUB source") },
     private val paceMillis: Long = 1500,
     private val retryMillis: Long = 2000,
+    private val verificationWindowMillis: Long = 60_000,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
@@ -131,10 +132,12 @@ internal class DesktopDownloadWorker(
         val checks = challenges ?: return false
         val previous = gates[source]
         if (previous?.verifying == true) return true
-        val repeated = previous?.verifiedAt?.let { now() - it < 60_000 } == true
+        val repeated = previous?.verifiedAt?.let { now() - it < verificationWindowMillis } == true
         gates[source] = Gate(verifying = true, limited = repeated)
         return checks.hold(source, failure) {
             defer(source, Gate(verifiedAt = now(), limited = repeated), if (repeated) paceMillis * 20 else paceMillis)
+            // Recheck even if the last chapter finished before the repeat-check window closed.
+            scope.launch { delay(verificationWindowMillis); wake() }
         }.also { if (!it) gates.remove(source) }
     }
 
@@ -178,6 +181,15 @@ internal class DesktopDownloadWorker(
         }
     }
 
+    /** Keep a verified batch paced through its last chapter, then restore normal concurrency. */
+    private fun expireIdlePacing() {
+        for ((source, gate) in gates) {
+            val verifiedAt = gate.verifiedAt ?: continue
+            if (gate.failures != 0 || gate.until > now() || now() - verifiedAt < verificationWindowMillis) continue
+            if (!library.hasQueuedDownloads(source)) gates.remove(source, gate)
+        }
+    }
+
     /** A cancelled batch cannot strand the next one behind a stale verification. */
     @Synchronized fun pruneHolds() {
         attempts.keys.removeIf { !library.isQueued(it) }
@@ -210,6 +222,7 @@ internal class DesktopDownloadWorker(
     /** Starts queued entries until every slot is busy, and ends the run once nothing is left to start or finish. */
     private fun fill(downloads: CoroutineScope) {
         try {
+            expireIdlePacing()
             while (online()) {
                 val limit = concurrency().coerceIn(DOWNLOAD_CONCURRENCY_RANGE)
                 if (active.size >= limit) return

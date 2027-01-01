@@ -202,6 +202,41 @@ class DownloadQueueTest {
     }
 
     @Test
+    fun anIdleVerifiedSourceReturnsToParallelDownloadsAfterTheRepeatWindow() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1")))
+            val checks = BrowserChallenges()
+            val first = AtomicBoolean(true)
+            val release = CompletableDeferred<Unit>()
+            val next = DesktopDownloadWorker(library, Dispatchers.IO, { true }, { false }, { sources },
+                fetch = { entry ->
+                    if (first.getAndSet(false)) throw BrowserCheckRequired("https://example.org/check")
+                    if (entry.key.url != "/c/1") release.await()
+                    pages
+                },
+                save = { repo, attempt, body -> check(repo.commit(attempt, body) is DownloadCommit.Committed) },
+                changed = {}, reportError = { error(it) }, challenges = checks, concurrency = { 2 },
+                paceMillis = 5, verificationWindowMillis = 150)
+            next.start()
+            try {
+                awaitUntil { checks.state.value?.retryable == true }
+                assertTrue(checks.retry())
+                awaitUntil { library.downloaded(chapter("/c/1")) == pages && next.activeId == null }
+                delay(350)
+                library.enqueueDownloads(mapOf(key to listOf("/c/2", "/c/3")))
+                next.wake()
+                awaitUntil { next.activeIds.size == 2 }
+                release.complete(Unit)
+                awaitUntil { library.book(key)!!.downloaded.size == 3 }
+            } finally {
+                next.stop()?.join()
+                next.dispose()
+            }
+        }
+    }
+
+    @Test
     fun immediateSecondCheckSlowsTheSourceAndReportsRateLimiting() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             remember(library)

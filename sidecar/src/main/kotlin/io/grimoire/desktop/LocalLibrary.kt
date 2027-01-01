@@ -2799,6 +2799,9 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         }
     }
 
+    @Synchronized internal fun hasQueuedDownloads(sourceId: Long): Boolean =
+        !closed && db.query("SELECT 1 FROM download_queue WHERE source_id=? AND status='QUEUED' LIMIT 1", sourceId) { true }.isNotEmpty()
+
     @Synchronized internal fun isQueued(id: Long): Boolean =
         !closed && db.query("SELECT 1 FROM download_queue WHERE id=? AND status='QUEUED'", id) { true }.isNotEmpty()
 

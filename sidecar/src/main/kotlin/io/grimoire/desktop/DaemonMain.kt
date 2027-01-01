@@ -336,22 +336,13 @@ internal fun runDaemon(
         }
         stopSyncFn = ::stopSync
 
-        // Imports and subsequent model commands stay FIFO without delaying independent RPCs.
-        var sourceTail: Job? = null
-        fun ordered(importing: Boolean, action: () -> Unit) {
-            val previous = sourceTail
-            if (!importing && previous?.isCompleted != false) {
-                action()
-                return
-            }
-            sourceTail = daemonScope.launch {
-                previous?.join()
-                action()
-            }
-        }
-
+        val sourceCommands = SourceCommands(daemonScope)
         while (true) {
-            val line = readLine() ?: break
+            val line = readLine()
+            if (line == null) {
+                runBlocking { sourceCommands.shutdown {} }
+                break
+            }
             if (line.isBlank()) continue
             val req = runCatching { JSONObject(line) }.getOrNull() ?: continue
             val id = if (req.has("id") && !req.isNull("id")) req.get("id") else null
@@ -453,7 +444,7 @@ internal fun runDaemon(
             }
 
             if (method == "shutdown") {
-                runBlocking { sourceTail?.join(); sendLast() }
+                runBlocking { sourceCommands.shutdown { sendLast() } }
                 stopSync()
                 runBlocking {
                     runCatching { activeModel.close() }
@@ -540,7 +531,7 @@ internal fun runDaemon(
             }
             if (method == "importBrowserCookies") {
                 // The window tells the user what was saved, so it needs the count of what the store took.
-                ordered(importing = true) {
+                sourceCommands.ordered(importing = true) {
                     answer {
                         try {
                             importBrowserCookies(params, activeCookieStore, activeModel)
@@ -552,7 +543,7 @@ internal fun runDaemon(
                 }
                 continue
             }
-            ordered(importing = false) {
+            sourceCommands.ordered(importing = false) {
                 respond {
                     if (method == "setNetworkSettings") {
                         configureNetwork(params)
@@ -567,6 +558,33 @@ internal fun runDaemon(
         throw failure
     } finally {
         cleanup()
+    }
+}
+
+/** Imports and subsequent model commands stay FIFO without delaying independent RPCs. */
+internal class SourceCommands(parent: CoroutineScope) {
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
+    private var tail: Job? = null
+
+    fun ordered(importing: Boolean, action: () -> Unit) {
+        val previous = tail
+        if (!importing && previous?.isCompleted != false) {
+            action()
+            return
+        }
+        tail = scope.launch {
+            previous?.join()
+            ensureActive()
+            action()
+        }
+    }
+
+    suspend fun shutdown(sendLast: suspend () -> Unit) {
+        // Leave time for position persistence, the final sync and model close within the shell deadline.
+        withTimeoutOrNull(250L) { tail?.join() }
+        // A blocking import may still be finishing. Do not let its followers touch the closing model.
+        scope.cancel()
+        sendLast()
     }
 }
 

@@ -8,6 +8,8 @@ import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -638,6 +640,41 @@ class SourceCookiesTest {
             proxy.stop()
             store.close()
         }
+    }
+
+    @Test
+    fun shutdownFlushesPositionWhileImportIsBlockedAndCancelsItsFollowers() = kotlinx.coroutines.runBlocking {
+        val commands = SourceCommands(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + coroutineContext.job))
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val followed = AtomicBoolean()
+        var flushed = false
+        try {
+            commands.ordered(importing = true) {
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            commands.ordered(importing = false) { followed.set(true) }
+            kotlinx.coroutines.withTimeout(2_000) {
+                commands.shutdown { flushed = true }
+            }
+            assertTrue(flushed)
+        } finally {
+            release.countDown()
+        }
+        coroutineContext.job.children.toList().joinAll()
+        assertFalse(followed.get())
+    }
+
+    @Test
+    fun quickImportDrainsBeforeTheLastPositionFlush() = kotlinx.coroutines.runBlocking {
+        val commands = SourceCommands(this)
+        val order = mutableListOf<String>()
+        commands.ordered(importing = true) { order += "import" }
+        commands.ordered(importing = false) { order += "command" }
+        commands.shutdown { order += "flush" }
+        assertEquals(listOf("import", "command", "flush"), order)
     }
 
     /** The window calls a save failed when the engine's reply does not carry this count. */
