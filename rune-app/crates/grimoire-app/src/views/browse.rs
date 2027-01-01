@@ -34,6 +34,67 @@ fn multi(code: &str) -> bool {
     )
 }
 
+/// Sidecar failures occasionally carry JVM exception text. Keep human explanations, localize internals.
+fn has_internal_error_text(raw: &str) -> bool {
+    let lower = raw.to_lowercase();
+    if [
+        "lock poisoned",
+        "failed to write to sidecar",
+        "unknown sidecar error",
+        "unknown method:",
+        "jsonobject[",
+        "jsonarray[",
+    ]
+    .iter()
+    .any(|pattern| lower.contains(pattern))
+    {
+        return true;
+    }
+    if lower.contains("\tat ") || lower.contains(" at java.") {
+        return true;
+    }
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' || ch == '.' {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    for word in cleaned.split_whitespace() {
+        let last = word.rsplit('.').next().unwrap_or(word);
+        let starts_upper = last.chars().next().is_some_and(|ch| ch.is_ascii_uppercase());
+        if starts_upper
+            && last.len() > 5
+            && (last.ends_with("Exception") || last.ends_with("Error"))
+        {
+            return true;
+        }
+        // Qualified JVM class names (`java.io.IOException`) never name a user-facing problem.
+        if word.contains('.')
+            && word.chars().next().is_some_and(|ch| ch.is_ascii_lowercase())
+            && last.chars().next().is_some_and(|ch| ch.is_ascii_uppercase())
+            && last.len() > 3
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn user_message(s: &State, raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        s.i18n.t("errors.generic")
+    } else if has_internal_error_text(raw) {
+        s.i18n.t("errors.actionFailed")
+    } else {
+        raw.to_owned()
+    }
+}
+
 type SourceBrowser = Box<dyn Fn(&BrowseSource, &mut Tx) + Send + Sync>;
 
 #[derive(Default)]
@@ -2381,7 +2442,10 @@ fn filter_drawer(s: &State, m: &ReaderState, t: &Theme, layer: &mut Vec<El>) {
                 StatusBanner::danger()
                     .card()
                     .key("filters-load-error")
-                    .message(i.t_args("filters.loadError", &[("error", &error)]))
+                    .message(i.t_args(
+                        "filters.loadError",
+                        &[("error", &user_message(s, &error))],
+                    ))
                     .icon(&icons::ALERT_CIRCLE)
                     .build(c, &t.kit),
             );
@@ -2588,7 +2652,7 @@ pub(super) fn settings_dialog(s: &State, m: &ReaderState, t: &Theme, layer: &mut
             StatusBanner::warn()
                 .card()
                 .key("source-settings-problem")
-                .message(problem.clone())
+                .message(user_message(s, problem))
                 .icon(&icons::ALERT_CIRCLE)
                 .build(c, &t.kit),
         );
@@ -3672,12 +3736,8 @@ mod tests {
                 .into_iter()
                 .filter_map(|e| e.text)
                 .collect::<Vec<_>>();
-            if quick {
-                assert!(messages.contains(&rt.state.i18n.t("errors.actionFailed")));
-                assert!(!messages.iter().any(|t| t.contains("InternalException")));
-            } else {
-                assert!(messages.iter().any(|t| t.contains("InternalException")));
-            }
+            assert!(messages.contains(&rt.state.i18n.t("errors.actionFailed")));
+            assert!(!messages.iter().any(|t| t.contains("InternalException")));
         }
     }
 

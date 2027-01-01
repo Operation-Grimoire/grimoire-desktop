@@ -862,7 +862,7 @@ fn series_page(
     let title_for_picker = sr.title.clone();
     let link = ActionButton::Secondary
         .build(c, i.t("nu.linkToLibrary"), move |s: &mut State| {
-            s.nu_filter = TextEdit::new(title_for_picker.clone());
+            s.nu_link = TextEdit::new(title_for_picker.clone());
             ui(|u| u.picker_open = true);
         })
         .key("nu-link-library");
@@ -1000,7 +1000,7 @@ fn picker_dialog(
 ) {
     let i = &s.i18n;
     let c = &t.colors;
-    let query = s.nu_filter.text.trim().to_lowercase();
+    let query = s.nu_link.text.trim().to_lowercase();
     let title_key = i.t_args("nu.linkTitled", &[("title", &sr.title)]);
     let own_names: Vec<String> = std::iter::once(sr.title.to_lowercase())
         .chain(sr.associated_names.iter().map(|n| n.to_lowercase()))
@@ -1019,9 +1019,9 @@ fn picker_dialog(
                     && own_names.iter().any(|n| n.contains(&name) || name.contains(n)))
         })
         .collect();
-    let field = SearchInput::field(&s.nu_filter, &i.t("nu.filterLibrary"))
+    let field = SearchInput::field(&s.nu_link, &i.t("nu.filterLibrary"))
         .width(None)
-        .on_edit(|s: &mut State| &mut s.nu_filter)
+        .on_edit(|s: &mut State| &mut s.nu_link)
         .build(&t.kit)
         .key("nu-picker-search");
     let mut body = col().w_full().gap(8.).child(field);
@@ -1108,6 +1108,7 @@ fn picker_dialog(
                             slug: slug.clone(),
                             title: series_title.clone(),
                         });
+                        s.nu_link = TextEdit::default();
                         ui(|u| u.picker_open = false);
                     }
                 })
@@ -1126,7 +1127,7 @@ fn picker_dialog(
         .close_label(i.t("common.close"))
         .on_close(|s: &mut State| {
             ui(|u| u.picker_open = false);
-            s.nu_filter = TextEdit::default();
+            s.nu_link = TextEdit::default();
         })
         .child(body)
         .build(&t.kit, layer);

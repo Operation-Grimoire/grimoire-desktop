@@ -195,9 +195,7 @@ fn is_installed(status: ExtensionStatus) -> bool {
 
 fn in_section(row: &ExtensionItem, section: Section) -> bool {
     match section {
-        Section::All => {
-            is_installed(row.status) || row.status == ExtensionStatus::Available
-        }
+        Section::All => row.status != ExtensionStatus::Conflict,
         Section::Updates => row.status == ExtensionStatus::Update,
         Section::Installed => is_installed(row.status),
         Section::Available => {
@@ -315,19 +313,23 @@ fn picture_ext(
                 });
             let cache = if remote { s.covers.clone() } else { None };
             let key = url.clone();
+            let fetch = url.clone();
             s.background(
                 async move {
-                    let cache = cache?;
-                    let bytes = cache.get(&key).await.ok()?;
-                    let pixels = tokio::task::spawn_blocking(move || decode_icon(&bytes))
-                        .await
-                        .ok()
-                        .flatten()?;
-                    Some((key, pixels))
+                    let pixels = async move {
+                        let cache = cache?;
+                        let bytes = cache.get(&fetch).await.ok()?;
+                        tokio::task::spawn_blocking(move || decode_icon(&bytes))
+                            .await
+                            .ok()
+                            .flatten()
+                    }
+                    .await;
+                    (key, pixels)
                 },
-                |s, result| {
-                    if let Some((key, pixels)) = result {
-                        s.extensions.loading.remove(&key);
+                |s, (key, pixels)| {
+                    s.extensions.loading.remove(&key);
+                    if let Some(pixels) = pixels {
                         s.extensions.images.push_front((key, pixels));
                         s.extensions.images.truncate(96);
                     }
@@ -773,6 +775,28 @@ fn catalog_row(
                 .iter()
                 .filter(|src| src.pkg.as_ref() == Some(&r.pkg))
                 .collect();
+            for src in sources.iter().filter(|src| {
+                src.web
+                    .as_ref()
+                    .is_some_and(|web| web.login_url.is_some())
+            }) {
+                let id = src.source_id.clone();
+                let label = i.t_args("browse.logInTo", &[("name", &src.name)]);
+                let offline = m.offline;
+                let blocked = m.offline || s.browser_active;
+                menu = menu.item(
+                    MenuItem::new(label)
+                        .key(format!("extension-login-{id}"))
+                        .aria_disabled(blocked)
+                        .on_select(move |s: &mut State| {
+                            if offline || s.browser_active {
+                                return;
+                            }
+                            s.extensions.row_menu = None;
+                            s.open_source_id(&id.clone(), None, false);
+                        }),
+                );
+            }
             if sources
                 .iter()
                 .any(|src| src.has_session_cookies == Some(true))
@@ -958,18 +982,29 @@ fn offers(s: &State, m: &ReaderState, t: &Theme, sync: &ExtensionSyncOffersState
         }
         meta = meta.child(origin(s, c, o));
         details = details.child(meta);
-        let token = o.token.clone();
-        let pkg = ext.pkg.clone();
-        let accept = ActionButton::Secondary
-            .sm()
-            .disabled(m.offline || m.busy)
-            .build(c, i.t("extensions.install"), move |s: &mut State| {
-                s.send(Command::AcceptSyncedOffer {
-                    token: token.clone(),
-                    pkgs: vec![pkg.clone()],
-                });
-            })
-            .key(format!("accept-{}", o.repo_id));
+        let conflict = o.conflict == Some(true);
+        let mut buttons = row()
+            .shrink()
+            .gap(6.)
+            .center_y()
+            .flex_wrap()
+            .child(dismiss_button(s, m, t, o));
+        if !conflict {
+            let token = o.token.clone();
+            let pkg = ext.pkg.clone();
+            buttons = buttons.child(
+                ActionButton::Secondary
+                    .sm()
+                    .disabled(m.offline || m.busy)
+                    .build(c, i.t("extensions.install"), move |s: &mut State| {
+                        s.send(Command::AcceptSyncedOffer {
+                            token: token.clone(),
+                            pkgs: vec![pkg.clone()],
+                        });
+                    })
+                    .key(format!("accept-{}", o.repo_id)),
+            );
+        }
         body = body.child(
             row()
                 .key(format!("offer-{}", o.repo_id))
@@ -996,16 +1031,16 @@ fn offers(s: &State, m: &ReaderState, t: &Theme, sync: &ExtensionSyncOffersState
                         )))
                         .child(details),
                 )
-                .child(
-                    row()
-                        .shrink()
-                        .gap(6.)
-                        .center_y()
-                        .flex_wrap()
-                        .child(dismiss_button(s, m, t, o))
-                        .child(accept),
-                ),
+                .child(buttons),
         );
+        if conflict {
+            body = body.child(
+                text(i.t("extSync.conflict"))
+                    .font(META)
+                    .color(c.warn)
+                    .wrap(),
+            );
+        }
     } else {
         for o in &sync.offers {
             let single = o.already_enrolled && o.extensions.len() == 1;
@@ -1274,6 +1309,33 @@ fn unverified_banner(
     banner.build(c, &t.kit)
 }
 
+fn public_key_card(s: &State, t: &Theme, value: &str) -> El {
+    let i = &s.i18n;
+    let c = &t.colors;
+    Card::new()
+        .key("repo-public-key")
+        .padding(10.)
+        .child(
+            col()
+                .w_full()
+                .gap(4.)
+                .child(
+                    text(i.t("extensions.publicKey"))
+                        .font(META)
+                        .color(c.text_secondary),
+                )
+                .child(
+                    text(value.to_owned())
+                        .font(TextStyle::new(12.5, 400.).mono().lh(16.))
+                        .color(c.text_primary)
+                        .dir(Direction::Ltr)
+                        .wrap_anywhere()
+                        .selectable(true),
+                ),
+        )
+        .build(c)
+}
+
 fn signature(s: &State, t: &Theme, verified: bool, fingerprint: Option<&str>, http: bool) -> El {
     if let Some(fp) = fingerprint.filter(|fp| verified && !fp.trim().is_empty()) {
         col()
@@ -1505,7 +1567,7 @@ fn link_dialog(s: &State, t: &Theme, draft: &RepositoryDraft) -> rune_kit::Dialo
     if draft.public_key.is_empty() {
         content = content.child(signature(s, t, false, None, http));
     } else {
-        content = content.child(fingerprint_card(s, t, &draft.public_key));
+        content = content.child(public_key_card(s, t, &draft.public_key));
     }
     modal(s, "repo-link", i.t("extensions.addCustomRepo"), 540.)
         .on_close(|s: &mut State| s.extensions.link = None)
@@ -2344,6 +2406,78 @@ mod tests {
             rt.click("remove-confirm");
             assert_eq!(rt.find("dismissed-offers").is_some(), with_offer);
         }
+    }
+
+    #[test]
+    fn conflicting_single_offer_hides_install_and_shows_conflict() {
+        let mut rt = desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| {
+            scene(s, true);
+            Arc::make_mut(s.startup.state.as_mut().unwrap())
+                .extension_sync
+                .as_mut()
+                .unwrap()
+                .offers[0]
+                .conflict = Some(true);
+        });
+        rt.frame(0.);
+        assert!(rt.find("accept-official").is_none());
+        assert!(rt.find("dismiss-official").is_some());
+        assert!(rt.elements().iter().any(|e| {
+            e.text
+                .as_deref()
+                .is_some_and(|t| t.contains("The signing key or address differs"))
+        }));
+    }
+
+    #[test]
+    fn incompatible_rows_show_in_all_and_available() {
+        let mut s = State::default();
+        scene(&mut s, false);
+        let mut row = s
+            .startup
+            .state
+            .as_ref()
+            .unwrap()
+            .extension_rows
+            .first()
+            .unwrap()
+            .clone();
+        row.status = ExtensionStatus::Incompatible;
+        row.reason = Some("Requires a newer version".into());
+        let mut m = s.startup.state.as_ref().unwrap().as_ref().clone();
+        m.extension_rows.clear();
+        m.extension_rows.push(row);
+        s.extensions.section = Section::All;
+        assert_eq!(visible(&s, &m).len(), 1);
+        s.extensions.section = Section::Available;
+        assert_eq!(visible(&s, &m).len(), 1);
+    }
+
+    #[test]
+    fn installed_row_menu_offers_source_sign_in() {
+        use grimoire_core::{BrowseSource, SourceWeb};
+        let mut rt = desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| {
+            scene(s, false);
+            Arc::make_mut(s.startup.state.as_mut().unwrap())
+                .sources
+                .push(BrowseSource {
+                    source_id: "10".into(),
+                    name: "Northstar".into(),
+                    pkg: Some("1".into()),
+                    web: Some(SourceWeb {
+                        site: "example.org".into(),
+                        login_url: Some("https://example.org/login".into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+        });
+        rt.frame(0.);
+        rt.click("extension-menu-official-1");
+        rt.frame(0.);
+        assert!(rt.find("extension-login-10").is_some());
     }
 
     #[test]
