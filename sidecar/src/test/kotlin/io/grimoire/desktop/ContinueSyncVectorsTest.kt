@@ -60,7 +60,7 @@ class ContinueSyncVectorsTest {
         assertEquals(ContinueRule.REREAD_AFTER_MILLIS, vectors.getLong("rereadAfterMillis"))
         assertEquals(vectors.getJSONObject("book").toString(), first.getJSONObject("book").toString())
         assertEquals(35, vectors.getJSONArray("vectors").length())
-        assertEquals(27, first.getJSONArray("vectors").length())
+        assertEquals(28, first.getJSONArray("vectors").length())
     }
 
     @Test fun everyVectorHoldsOnDesktop() = everyVectorHolds(vectors, imported = false)
@@ -76,6 +76,45 @@ class ContinueSyncVectorsTest {
     }
 
     @Test fun everyFirstSignInHoldsForASourceEpubWheneverItMoves() = assertEquals("plays that end early", 7, everyVectorHoldsWheneverItMoves(first))
+
+    /** What is not in the shared file: a finish this device did not know of, and marks that wait at the sign-out. */
+    private val own = JSONObject().put("vectors", JSONArray(listOf(
+        vector(
+            "same-chapter-finished-elsewhere-is-no-reread", """{"at":0,"device":"desktop","do":"open","chapter":3}""",
+            """{"at":1,"device":"desktop","do":"sync"}""", """{"at":10,"device":"desktop","do":"read","chapters":[3]}""",
+            """{"at":11,"device":"desktop","do":"sync"}""", """{"at":20,"device":"phone","do":"open","chapter":3}""",
+            """{"at":30,"device":"phone","do":"signIn","sendsResume":false}""", """{"at":40,"device":"desktop","do":"sync"}""",
+            """{"do":"expect","account":3,"finished":{"3":true},"continue":{"phone":4,"desktop":4}}""",
+        ).put("signedOut", JSONArray(listOf("phone"))),
+        vector(
+            "unsent-unread-from-before-a-later-finish", *FINISHED, """{"at":10,"device":"phone","do":"unread","chapters":[3]}""",
+            """{"at":20,"device":"desktop","do":"unread","chapters":[3]}""", """{"at":21,"device":"desktop","do":"sync"}""",
+            """{"at":22,"device":"desktop","do":"read","chapters":[3]}""", """{"at":23,"device":"desktop","do":"sync"}""", """{"at":30,"device":"phone","do":"signOut"}""",
+            """{"at":40,"device":"phone","do":"signIn"}""", """{"at":50,"device":"desktop","do":"sync"}""",
+            """{"do":"expect","finished":{"3":true}}""",
+        ),
+        vector(
+            "unsent-finish-from-before-a-later-unread", """{"at":10,"device":"phone","do":"read","chapters":[3]}""",
+            """{"at":20,"device":"desktop","do":"read","chapters":[3]}""", """{"at":21,"device":"desktop","do":"unread","chapters":[3]}""",
+            """{"at":22,"device":"desktop","do":"sync"}""", """{"at":30,"device":"phone","do":"signOut"}""",
+            """{"at":40,"device":"phone","do":"signIn"}""", """{"at":50,"device":"desktop","do":"sync"}""",
+            """{"do":"expect","finished":{"3":false}}""",
+        ),
+        vector(
+            "unsent-unread-collected-before-the-sign-out-stands", *FINISHED, """{"at":10,"device":"phone","do":"unread","chapters":[3]}""",
+            """{"at":11,"device":"phone","do":"collect"}""", """{"at":30,"device":"phone","do":"signOut"}""",
+            """{"at":40,"device":"phone","do":"signIn"}""", """{"at":50,"device":"desktop","do":"sync"}""",
+            """{"do":"expect","finished":{"3":false}}""",
+        ),
+    )))
+
+    private fun vector(name: String, vararg steps: String) = JSONObject().put("name", name).put("steps", JSONArray(steps.map(::JSONObject)))
+
+    @Test fun whatWaitedAtTheSignOutKeepsItsTime() {
+        everyVectorHolds(own, imported = false)
+        everyVectorHolds(own, imported = true)
+        everyVectorHoldsWheneverItMoves(own)
+    }
 
     /** The same timelines with an imported TXT book: it syncs under the source of imported books, not the local one. */
     @Test fun everyVectorHoldsForAnImportedBook() = everyVectorHolds(vectors, imported = true)
@@ -452,6 +491,11 @@ class ContinueSyncVectorsTest {
 
         /** Who signs in second is further on by what both finished, which it cannot know while it has the old numbers. */
         const val FURTHER_ON = "further-on-although-the-other-opening-is-newer"
+
+        /** Chapter 3 is finished in the account and on both devices. */
+        val FINISHED = arrayOf(
+            """{"at":0,"device":"phone","do":"read","chapters":[3]}""", """{"at":1,"device":"phone","do":"sync"}""", """{"at":2,"device":"desktop","do":"sync"}""",
+        )
 
         /** Moved before the first step. */
         const val BEFORE = -1

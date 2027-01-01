@@ -269,8 +269,23 @@
       ]
     },
     {
+      "name": "same-chapter-opened-last-before-the-first-sign-in",
+      "about": "The phone signs in with its newest opening in the chapter the account is at. It is sent with its own time all the same: the desktop opened chapter 5 before that and has not sent it yet, and that older opening must not win.",
+      "signedOut": ["phone"],
+      "steps": [
+        { "at": 0, "device": "desktop", "do": "open", "chapter": 3 },
+        { "at": 1, "device": "desktop", "do": "sync" },
+        { "at": 10, "device": "desktop", "do": "open", "chapter": 5 },
+        { "at": 20, "device": "phone", "do": "open", "chapter": 3 },
+        { "at": 30, "device": "phone", "do": "signIn" },
+        { "at": 31, "device": "phone", "do": "sync" },
+        { "at": 40, "device": "desktop", "do": "sync" },
+        { "do": "expect", "account": 3, "continue": { "phone": 3, "desktop": 3 } }
+      ]
+    },
+    {
       "name": "reset-after-the-first-sign-in-of-another-device",
-      "about": "The phone signs in with chapter 3 finished earlier. The desktop marked it unread after that finish and before the phone's sign-in, in the account already. The phone's sign-in does not bring the mark back, also when it is the older finish of both.",
+      "about": "The phone signs in with chapter 3 finished earlier. The desktop marked it unread after that finish and before the phone's sign-in, in the account already. The phone's sign-in does not bring the mark back, also when it is the older finish of both. Nothing in the book is read after that, and the mark is later than both openings: Continue starts at the first chapter.",
       "signedOut": ["phone"],
       "steps": [
         { "at": 0, "device": "phone", "do": "open", "chapter": 3 },

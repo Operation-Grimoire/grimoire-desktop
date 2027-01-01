@@ -110,6 +110,13 @@ internal object SignIns {
         "SELECT value FROM settings WHERE name = ?", listOf("$UNSENT${key.sourceId}:${key.url}"),
     ) { it.text(0)?.toLongOrNull() }.firstOrNull()
 
+    /** Whether the last sign-in has not had its first complete pull yet: what was read before it still has to have its say. */
+    fun unfinished(sql: SyncSql): Boolean =
+        sql.query("SELECT 1 FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX' LIMIT 1") { true }.isNotEmpty()
+
+    /** A sign-in ends before that pull. The next one starts over, and what had not gone keeps its say. */
+    fun giveUp(sql: SyncSql) = sql.execute("DELETE FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'")
+
     /** After the first complete pull, or when leaving sync. */
     fun clear(sql: SyncSql) {
         for (prefix in listOf(PREFIX, UNSENT)) {

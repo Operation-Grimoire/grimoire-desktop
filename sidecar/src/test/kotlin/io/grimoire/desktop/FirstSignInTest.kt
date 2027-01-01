@@ -57,7 +57,7 @@ class FirstSignInTest {
             if (inLibrary) library.favorite(key, true)
         }
 
-        fun signIn(service: FakeSyncService, account: String = "one") {
+        fun signIn(service: FakeSyncService, account: String = "one", pulls: Boolean = true) {
             runBlocking {
                 database.transaction {
                     LibraryAccount(it, clock).claim(account)
@@ -65,7 +65,7 @@ class FirstSignInTest {
                 }
             }
             engine = SyncEngine(account, syncDevice("1.0"), store, service.remote, clock = clock, random = Random(++seed))
-            sync()
+            if (pulls) sync()
         }
 
         fun sync() = runBlocking {
@@ -126,6 +126,24 @@ class FirstSignInTest {
         assertEquals("not before the sign-out", 30.0, second(service.chapter(2)), 1.0)
         assertTrue(service.chapter(3)!!.read)
         assertTrue("what did not change is not said", service.pushed.none { it is SyncEdit.PutChapterState && it.chapterUrl == "/c/3" })
+    }
+
+    @Test fun aSignInThatNeverFinishedForgetsNothing() {
+        val service = service()
+        val computer = Computer()
+        computer.signIn(service)
+        at(10); computer.mark(2, true); computer.open(1)
+        at(11); computer.sync()
+        at(30); computer.signOut()
+        at(40); computer.mark(2, false); computer.open(5)
+        // The pull never comes through, and the computer signs out again.
+        at(50); computer.signIn(service, pulls = false)
+        at(60); computer.signOut()
+        at(70); computer.signIn(service)
+        assertFalse(service.chapter(2)!!.read)
+        assertEquals(30.0, second(service.chapter(2)), 1.0)
+        assertFalse("/c/2" in computer.book().readChapters)
+        assertEquals(40.0, second(service.resume()), 0.0)
     }
 
     @Test fun anOpeningWithoutATimeIsFollowedButIsNoLineOfHistory() {

@@ -50,7 +50,8 @@ the finish.
     it. That is so for what History does not have, and for what is dated more than two minutes ahead of the clock. For an
     opening of that time History gets no line and "last read" stays; Continue follows it.
   - Signing in to the same account again, a device says only what differs from what it last knew of the account. A mark
-    that differs was made after the sign-out. Another account is told all, as at a first sign-in.
+    that differs was made after the sign-out, unless it waited to be sent then: that one keeps its time. An opening of the
+    account's own chapter is sent too, except when the chapter is finished and this device did not know it. Another account is told all, as at a first sign-in.
   - A book that comes into the library later says what was read of it in the same way.
 - **Outside the library.** Sync carries no opening of a book that is not in the library. When the book comes in, put
   back with Undo or added later, the openings made while it was out count like openings made while signed out:
