@@ -529,9 +529,9 @@ internal fun runDaemon(
                 }
                 continue
             }
-            if (method == "importBrowserCookies") {
-                // The window tells the user what was saved, so it needs the count of what the store took.
-                sourceCommands.ordered(importing = true) {
+            sourceCommands.ordered(method, req.optLong("deadlineMs", Long.MAX_VALUE),
+                expired = { answer { error("Source request expired") } }) {
+                if (method == "importBrowserCookies") {
                     answer {
                         try {
                             importBrowserCookies(params, activeCookieStore, activeModel)
@@ -540,11 +540,7 @@ internal fun runDaemon(
                             error("Browser import failed")
                         }
                     }
-                }
-                continue
-            }
-            sourceCommands.ordered(importing = false) {
-                respond {
+                } else respond {
                     if (method == "setNetworkSettings") {
                         configureNetwork(params)
                     } else if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
@@ -561,22 +557,53 @@ internal fun runDaemon(
     }
 }
 
-/** Imports and subsequent model commands stay FIFO without delaying independent RPCs. */
-internal class SourceCommands(parent: CoroutineScope) {
+/** Only work that can use the browser session waits for an import. Local edits and
+ * position reports must reach the model immediately, including just before shutdown. */
+internal class SourceCommands(parent: CoroutineScope, private val waitMillis: Long = 2_000L) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     private var tail: Job? = null
 
-    fun ordered(importing: Boolean, action: () -> Unit) {
+    fun ordered(method: String, deadlineMs: Long, expired: () -> Unit, action: () -> Unit) {
+        val importing = method == "importBrowserCookies"
+        if (!importing && method !in sessionMethods) {
+            action()
+            return
+        }
+        if (System.currentTimeMillis() >= deadlineMs) {
+            expired()
+            return
+        }
         val previous = tail
         if (!importing && previous?.isCompleted != false) {
             action()
             return
         }
         tail = scope.launch {
-            previous?.join()
+            if (previous != null) {
+                val budget = minOf(waitMillis, deadlineMs - System.currentTimeMillis())
+                if (withTimeoutOrNull(budget) { previous.join() } == null) {
+                    expired()
+                    // A later request must still wait for the import, even if this one gave up.
+                    previous.join()
+                    return@launch
+                }
+            }
             ensureActive()
-            action()
+            if (System.currentTimeMillis() >= deadlineMs) expired() else action()
         }
+    }
+
+    private companion object {
+        val sessionMethods = setOf(
+            "clearSourceCookies", "retryBrowserChallenge", "validateSourceSettings",
+            "selectSource", "browse", "loadMore", "search", "setBrowseMode", "loadFilterOptions",
+            "applyFilters", "clearFilters", "searchAllSources", "retryGlobalSearch", "openSearchResult",
+            "openBrowsedNovel", "details", "openQuickView", "openQuickViewDetails", "refreshBook", "listChapters",
+            "read", "readNext", "readPrevious", "readHistory", "readUpdate", "resumeSaved",
+            "updateLibrary", "retryUpdateIssue", "retryAllUpdateIssues",
+            "searchMigrationSources", "previewMigration", "downloadMigrationTarget",
+            "nuSearch", "nuOpenSeries", "nuLoadBook", "nuSearchForLink",
+        )
     }
 
     suspend fun shutdown(sendLast: suspend () -> Unit) {

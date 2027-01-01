@@ -648,18 +648,27 @@ class SourceCookiesTest {
         val started = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
         val followed = AtomicBoolean()
-        var flushed = false
+        var position = 0
+        var flushed = 0
         try {
-            commands.ordered(importing = true) {
+            commands.ordered("importBrowserCookies", Long.MAX_VALUE, { fail() }) {
                 started.countDown()
                 release.await(5, TimeUnit.SECONDS)
             }
             assertTrue(started.await(2, TimeUnit.SECONDS))
-            commands.ordered(importing = false) { followed.set(true) }
-            kotlinx.coroutines.withTimeout(2_000) {
-                commands.shutdown { flushed = true }
+            commands.ordered("retryBrowserChallenge", Long.MAX_VALUE, { fail() }) { followed.set(true) }
+            val changes = mutableListOf<String>()
+            for (method in listOf("favorite", "setReaderSettings", "markCurrentChapterRead", "position", "flushPosition")) {
+                commands.ordered(method, Long.MAX_VALUE, { fail() }) {
+                    if (method == "position") position = 42
+                    changes += method
+                }
             }
-            assertTrue(flushed)
+            kotlinx.coroutines.withTimeout(2_000) {
+                commands.shutdown { flushed = position }
+            }
+            assertEquals(42, flushed)
+            assertEquals(listOf("favorite", "setReaderSettings", "markCurrentChapterRead", "position", "flushPosition"), changes)
         } finally {
             release.countDown()
         }
@@ -668,11 +677,34 @@ class SourceCookiesTest {
     }
 
     @Test
+    fun expiredActionsNeverRunAndDoNotLetLaterSourceRequestsOvertakeTheImport() = kotlinx.coroutines.runBlocking {
+        val commands = SourceCommands(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + coroutineContext.job),
+            waitMillis = 100)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val expired = java.util.concurrent.LinkedBlockingQueue<String>()
+        val executed = java.util.concurrent.LinkedBlockingQueue<String>()
+        try {
+            commands.ordered("importBrowserCookies", Long.MAX_VALUE, { fail() }) { release.await(5, TimeUnit.SECONDS) }
+            for (method in listOf("browse", "retryBrowserChallenge")) {
+                commands.ordered(method, Long.MAX_VALUE, { expired.add(method) }) { executed.add(method) }
+                assertEquals(method, expired.poll(2, TimeUnit.SECONDS))
+            }
+            commands.ordered("refreshBook", System.currentTimeMillis() - 1, { expired.add("late") }) { executed.add("late") }
+            assertEquals("late", expired.poll())
+        } finally {
+            release.countDown()
+            commands.shutdown {}
+        }
+        coroutineContext.job.children.toList().joinAll()
+        assertTrue(executed.isEmpty())
+    }
+
+    @Test
     fun quickImportDrainsBeforeTheLastPositionFlush() = kotlinx.coroutines.runBlocking {
         val commands = SourceCommands(this)
         val order = mutableListOf<String>()
-        commands.ordered(importing = true) { order += "import" }
-        commands.ordered(importing = false) { order += "command" }
+        commands.ordered("importBrowserCookies", Long.MAX_VALUE, { fail() }) { order += "import" }
+        commands.ordered("retryBrowserChallenge", Long.MAX_VALUE, { fail() }) { order += "command" }
         commands.shutdown { order += "flush" }
         assertEquals(listOf("import", "command", "flush"), order)
     }

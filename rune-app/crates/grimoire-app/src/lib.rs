@@ -400,8 +400,13 @@ impl State {
             }
         };
         self.background(reply, move |s, reply| {
-            if reply.is_err() {
-                s.rejected(confirmation, "errors.actionFailed");
+            if let Err(error) = reply {
+                let key = if error == "Source request expired" {
+                    "errors.timeout"
+                } else {
+                    "errors.actionFailed"
+                };
+                s.rejected(confirmation, key);
                 if let Some(model) = s.startup.state.clone() {
                     s.route = s.model_route(&model);
                 }
