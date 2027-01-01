@@ -2028,6 +2028,17 @@ class DesktopLibraryMirror(
             put(parts[1].second, parts[1].first, exact)
         }
 
+        // Only a restore names a chapter in a Resume backfill. Use the original time while the
+        // book still names that opening, without attributing it to any local chapter progress.
+        private fun restoredOpening(key: NovelKey): Pair<String, Long>? = sql.query(
+            """SELECT s.chapter_url, json_extract(b.metadata,'$.resumeOpenedAt')
+                FROM sync_changes s JOIN books b USING(source_id,novel_url)
+                WHERE s.source_id=? AND s.novel_url=? AND s.kind='$RESUME' AND s.field='$BACKFILL'
+                AND s.chapter_url=json_extract(b.metadata,'$.resumeChapterUrl')
+                AND json_extract(b.metadata,'$.resumeServiceAt') IS NULL LIMIT 1""",
+            listOf(key.sourceId, key.url),
+        ) { row -> row.long(1)?.let { row.text(0)!! to it } }.firstOrNull()
+
         /** The reader opened the chapter at [url] of the book at [key]. */
         private suspend fun resumed(
             key: NovelKey, url: String?, at: Long, openedId: Long = 0L, openedElsewhere: Boolean = false, signIn: Boolean = false,
@@ -2101,7 +2112,9 @@ class DesktopLibraryMirror(
                 }
             } else null
             // The newest with a known time. One dated ahead of the clock counts only when there is no other, as made nobody knows when.
-            val newest = if (url != null) null else openings(key).filter { it.first in list }.let { all -> all.firstOrNull { it.second <= latestKnown() } ?: all.firstOrNull() }
+            val newest = if (url != null) null else (openings(key) + listOfNotNull(restoredOpening(key)))
+                .filter { it.first in list }.sortedByDescending { it.second }
+                .let { all -> all.firstOrNull { it.second <= latestKnown() } ?: all.firstOrNull() }
             val undated = newest != null && newest.second > latestKnown()
             val chapter = (url ?: newest?.takeIf { signedOutAt == null || it.second > signedOutAt }?.let { (opened, time) ->
                 openedAt = if (undated) UNKNOWN_TIME else minOf(time, clock.wallMillis())
@@ -2267,12 +2280,12 @@ class DesktopLibraryMirror(
             // The account had it at the sign-out and has it no more: it was deleted on another device meanwhile.
             for ((id, category) in LastKnown.categories(sql)) if (records.category(id) == null && waiting(category.ref).isEmpty()) remove(category)
             sql.query(
-                "SELECT source_id, novel_url, at FROM sync_changes WHERE kind = '$RESUME' AND field = '$BACKFILL' AND chapter_url IS NULL",
+                "SELECT source_id, novel_url, at FROM sync_changes WHERE kind = '$RESUME' AND field = '$BACKFILL'",
             ) { Triple(it.long(0)!!, it.text(1)!!, it.long(2)!!) }.forEach { (source, url, at) ->
                 val key = NovelKey(source, url)
                 if (synced(key) && novelRow(key)?.inLibrary == true) resume(syncNovelId(key)!!, key, null, at, signIn = SignIns.has(sql, source, url))
                 sql.execute(
-                    "DELETE FROM sync_changes WHERE kind = '$RESUME' AND field = '$BACKFILL' AND chapter_url IS NULL " +
+                    "DELETE FROM sync_changes WHERE kind = '$RESUME' AND field = '$BACKFILL' " +
                         "AND source_id = ? AND novel_url = ?",
                     listOf(source, url),
                 )

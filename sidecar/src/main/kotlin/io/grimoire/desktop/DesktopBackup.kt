@@ -57,6 +57,7 @@ internal data class BackupNovel(
     /** The backup opened a chapter that this edition cannot resume. */
     val resumeAbsent: Boolean = false,
     val occurrences: List<FileChapter> = emptyList(),
+    val progressFormat: BackupProgressFormat = BackupProgressFormat.TOP,
 )
 
 /** Android's item index includes its chapter heading. Keep it separate from Desktop's block ordinal. */
@@ -83,7 +84,7 @@ internal fun PortableChapterProgress.toDesktopViewport(pages: List<NovelPage>): 
     val body = pages.indices.filter { isAndroidReaderPage(pages[it]) }
     if (body.isEmpty()) return null
     // Android's heading is item zero and its pixel offset uses a different layout.
-    val item = index?.let { it - 1 } ?: ((anchorFraction ?: fraction) * (body.size - 1)).toInt()
+    val item = index?.takeIf { it > 0 || (offset ?: 0) > 0 }?.let { it - 1 } ?: ((anchorFraction ?: fraction) * (body.size - 1)).toInt()
     return LegacyReaderViewport(body[item.coerceIn(body.indices)], 0)
 }
 
@@ -141,6 +142,30 @@ internal fun restorableNuBookmarks(entries: JSONArray?): List<JSONObject> =
 internal fun mergeNuBookmarks(stored: List<JSONObject>, incoming: List<JSONObject>): List<JSONObject> =
     (stored + incoming).associateBy { it.getString("slug") }.values.sortedByDescending { it.getLong("addedAt") }
 
+internal enum class BackupProgressFormat {
+    BOTTOM, BOTTOM_EXCEPT_SYNCED, TOP;
+
+    companion object {
+        private const val STABLE = 10_006_000L
+        private val localBeta = Regex("""1\.0\.6-beta\.([0-9]+)""")
+
+        fun from(root: JSONObject): BackupProgressFormat {
+            var code = root.optLong("appVersionCode", 0)
+            val name = root.optString("appVersionName")
+            if (code == STABLE && name != "1.0.6") {
+                val beta = localBeta.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull() ?: return TOP
+                if (beta <= 0) return TOP
+                code += beta
+            }
+            return when (code) {
+                in 1L..10_006_368L -> BOTTOM
+                in 10_006_369L..10_006_414L -> BOTTOM_EXCEPT_SYNCED
+                else -> TOP
+            }
+        }
+    }
+}
+
 internal fun readBackup(path: Path): BackupContents {
     val text = BufferedInputStream(Files.newInputStream(path)).use { raw ->
         raw.mark(2)
@@ -159,6 +184,7 @@ internal fun readBackup(path: Path): BackupContents {
         val value = it.opt("value") as? String ?: return@mapNotNull null
         BackupPreference(it.optString("key"), it.optString("type"), value)
     }
+    val format = BackupProgressFormat.from(root)
     val rawBooks = root.objects("novels")
     val counts = rawBooks.groupBy { it.getLong("sourceId") to it.getString("url") }.mapValues { (_, copies) ->
         copies.flatMap { it.objects("chapters") }.groupingBy { it.getString("url") }.eachCount()
@@ -171,7 +197,7 @@ internal fun readBackup(path: Path): BackupContents {
             val occurrences = raw.objects("chapters").map { item ->
                 FileChapter(item.toString(), byUrl.getValue(item.getString("url")) > 1)
             }
-            decodeBackupNovel(raw).copy(occurrences = occurrences)
+            decodeBackupNovel(raw, format).copy(occurrences = occurrences)
         },
         categories = root.objects("categories").map {
             BackupCategory(it.getString("name"), it.optInt("order"), it.optBoolean("isDefault"), it.optBoolean("isHidden"))
@@ -187,7 +213,7 @@ internal fun readBackup(path: Path): BackupContents {
     )
 }
 
-internal fun decodeBackupNovel(original: JSONObject): BackupNovel {
+internal fun decodeBackupNovel(original: JSONObject, format: BackupProgressFormat = BackupProgressFormat.TOP): BackupNovel {
     val n = canonicalImportedNovel(original)
     val key = NovelKey(n.getLong("sourceId"), n.getString("url"))
     val rawChapters = n.objects("chapters")
@@ -234,12 +260,20 @@ internal fun decodeBackupNovel(original: JSONObject): BackupNovel {
         incognitoRead = incognito,
         privateMarks = privateMarks,
         firstReadAt = firstReadAt,
+        progressFormat = format,
         progress = rawChapters.mapNotNull { c ->
-            val fraction = c.optDouble("readProgress", 0.0).takeIf(Double::isFinite)?.coerceIn(0.0, 1.0) ?: 0.0
+            val raw = c.optDouble("readProgress", 0.0).takeIf(Double::isFinite)?.coerceIn(0.0, 1.0) ?: 0.0
             val index = c.optInt("readAnchorItemIndex", -1).takeIf { it >= 0 }
             val offset = c.optInt("readAnchorItemOffset", -1).takeIf { it >= 0 }
             val privatePlace = c.optBoolean("privatePlace", false)
-            if (fraction > 0 || (index != null && offset != null && (index != 0 || offset != 0))) {
+            val anchored = (index ?: 0) > 0 || (offset ?: 0) > 0
+            val fraction = when {
+                format == BackupProgressFormat.TOP -> raw
+                c.optBoolean("read") && raw == 1.0 -> raw
+                format == BackupProgressFormat.BOTTOM_EXCEPT_SYNCED && raw > 0 && !anchored -> raw
+                else -> 0.0
+            }
+            if (fraction > 0 || anchored || privatePlace || (c.optBoolean("read") && c.has("readProgress"))) {
                 c.getString("url") to PortableChapterProgress(fraction, index, offset, privatePlace = privatePlace)
             } else null
         }.toMap(),
@@ -567,7 +601,7 @@ private fun encodeBackupNovel(
                     if (privatePlace) put("privatePlace", true)
                     book.firstReadAt[c.url]?.let { put("firstReadAt", it) }
                 }
-                .put("readProgress", if (read && !incognito) 1.0 else progress?.fraction ?: 0.0)
+                .put("readProgress", progress?.fraction ?: if (read && !incognito) 1.0 else 0.0)
                 .put("readAnchorItemIndex", progress?.index)
                 .put("readAnchorItemOffset", progress?.offset)
                 .put("locked", c.locked)

@@ -1751,6 +1751,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val beforeRestore = db.query("SELECT coalesce(max(id),0) FROM sync_changes") { it.getLong(1) }.single()
             val publicMarks = hashSetOf<ChapterKey>()
             val publicPlaces = hashSetOf<ChapterKey>()
+            val openings = mutableMapOf<NovelKey, String>()
             val binding = BackupBinding()
             for (backup in restored) {
                 val old = book(backup.key)
@@ -1765,12 +1766,18 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
                 marked += restoreChapterValues(entry, stored, now)
+                val resume = entry.resumeChapterUrl
+                if (entry.progressFormat != BackupProgressFormat.TOP && stored.favorite && !entry.resumeAbsent &&
+                    resume != null && resume == stored.resumeChapterUrl && entry.lastReadAt > (old?.lastReadAt ?: 0L) &&
+                    entry.progress[resume]?.privatePlace != true && resume !in entry.incognitoRead) {
+                    openings[entry.key] = resume
+                }
                 for (page in backup.noteNumbers(db, old, checkNotNull(book(backup.key)), app)) {
                     storeCompletion(ReadingCompletionInput.MarkRead(page, now), incognito = true)
                     putNumberedMark(JdbcSyncSql(db), page, PASSED)
                 }
                 entry.readChapters.mapTo(publicMarks) { ChapterKey(entry.key, it) }
-                entry.progress.filterValues { !it.privatePlace }.keys.mapTo(publicPlaces) { ChapterKey(entry.key, it) }
+                entry.progress.filterValues { !it.privatePlace && it.fraction > 0 }.keys.mapTo(publicPlaces) { ChapterKey(entry.key, it) }
             }
             if (contents.readerPreferences.isNotEmpty()) {
                 val settings = readerSettings().withBackupPreferences(contents.readerPreferences)
@@ -1794,6 +1801,11 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 } == true
                 row.getLong(1).takeUnless { keep }
             }.filterNotNull().forEach { db.execute("DELETE FROM sync_changes WHERE id=?", it) }
+            // A dated public opening can fill a missing Resume. It is neither local History nor a scroll.
+            for ((key, url) in openings) {
+                if (key !in folded) db.execute("""INSERT INTO sync_changes(kind,field,at,source_id,novel_url,chapter_url)
+                    VALUES('resume',?,?,?,?,?)""", DesktopLibraryMirror.BACKFILL, now, key.sourceId, key.url, url)
+            }
             RestoredLibrary(restored.mapTo(HashSet()) { folded[it.key] ?: it.key }, added, marked, contents.novels.size - restored.size, binding.reviewed)
         }
     }
@@ -1896,6 +1908,26 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         db.execute("DELETE FROM sync_changes WHERE id>? AND kind IN ('chapter','resume')", before)
     }
 
+    /** An old Android place is only a fallback, even when the file has a newer opening time. */
+    private fun BackupNovel.availableProgress(old: SavedBook?): Map<String, PortableChapterProgress> {
+        if (progressFormat == BackupProgressFormat.TOP || progress.isEmpty()) return progress
+        val occupied = old?.portableProgress.orEmpty().keys.toMutableSet()
+        old?.position?.chapterUrl?.let(occupied::add)
+        for (table in listOf("opened_history", "chapter_progress")) {
+            occupied += db.query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?",
+                key.sourceId, key.url) { it.getString(1) }
+        }
+        DesktopLibraryMirror.syncNovelId(key)?.let { id ->
+            occupied += db.query("SELECT chapterUrl FROM sync_chapter_states WHERE novelId=? AND progress IS NOT NULL",
+                id) { it.getString(1) }
+        }
+        occupied += db.query("SELECT chapter_url,state FROM reading_checkpoints WHERE source_id=? AND novel_url=?",
+            key.sourceId, key.url) { row ->
+            row.getString(1).takeIf { it in progress && decodeReadingCheckpoint(row.getString(2)).anchor != null }
+        }.filterNotNull()
+        return progress - occupied
+    }
+
     private fun mergeBackupNovel(entry: BackupNovel, categoryId: Long?, now: Long, old: SavedBook?): SavedBook {
         val key = entry.key
         val novel = if (old == null) entry.novel else mergeNovelMetadata(old.novel, entry.novel).copy(url = key.url)
@@ -1921,6 +1953,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val incomingIsNewer = !entry.resumeAbsent && (old == null || entry.lastReadAt > old.lastReadAt)
         val resume = if (incomingIsNewer) incomingResume ?: localResume
             else localResume ?: incomingResume
+        val incomingProgress = entry.availableProgress(old)
         val progress = old?.portableProgress.orEmpty().toMutableMap()
         var position = old?.position
         fun mergedPrivatePlace(local: PortableChapterProgress?, incoming: PortableChapterProgress): Boolean = when {
@@ -1929,7 +1962,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             local.fraction > incoming.fraction -> local.privatePlace
             else -> local.privatePlace && incoming.privatePlace
         }
-        entry.progress.forEach { (url, incoming) ->
+        incomingProgress.forEach { (url, incoming) ->
             val local = progress[url]
             val legacy = position?.takeIf { it.chapterUrl == url }
             val isPrivate = mergedPrivatePlace(local, incoming)
@@ -1943,7 +1976,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     val pages = old?.takeIf { url in it.downloaded && it.chapters.any { c -> c.url == url && !c.locked } }
                         ?.let { downloaded(ChapterKey(key, url)) }
                     val paragraph = pages?.let { incoming.toDesktopViewport(it)?.index }
-                        ?: incoming.index?.let { (it - 1).coerceAtLeast(0) }
+                        ?: incoming.index?.takeIf { incoming.fraction > 0 }?.let { (it - 1).coerceAtLeast(0) }
                     position = ReadPosition(url, paragraph ?: legacy?.paragraph ?: 0, 0, portableFallback = true)
                 }
             } else {
@@ -1988,7 +2021,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             portableProgress = progress,
         )
         db.putBook(merged)
-        entry.progress.forEach { (url, incoming) ->
+        incomingProgress.forEach { (url, incoming) ->
             // Restore follows the backup's privacy flags regardless of the current Incognito toggle, and never
             // promotes a further local Incognito place into chapter_progress.
             if (!incoming.privatePlace && url !in entry.readChapters && url !in entry.incognitoRead) {
