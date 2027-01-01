@@ -3,6 +3,7 @@ package io.grimoire.desktop
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.ChapterProgress
 import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.NovelOverrides
 import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncRecord
 import io.grimoire.reading.sync.SyncRecords
@@ -18,6 +19,10 @@ import org.json.JSONObject
  * before the sign-out: until then both said the same. Another account knows nothing of it. Kept in `settings`, one row for
  * each book, until the first complete pull after the sign-in.
  *
+ * The same for a book's category, rating and own title and author: one that is still as the account had it is not said
+ * again, so that what another device set meanwhile stands. And for a removal the account had: a book that is in the library
+ * again was put back after it.
+ *
  * The same for its categories: each keeps its sync id while signed out, and what the account had of it is kept here.
  *
  * Beside it, the marks and places that had not gone to the account yet when this computer signed out. They were made before that, and
@@ -26,6 +31,7 @@ import org.json.JSONObject
 internal object LastKnown {
     private const val SIGN_OUT = "account_known"
     private const val PREFIX = "$SIGN_OUT:"
+    private const val BOOK = "account_book:"
     private const val UNSENT = "account_unsent:"
     private const val CATEGORIES = "account_categories"
 
@@ -42,6 +48,25 @@ internal object LastKnown {
                FROM sync_chapter_states WHERE novelId IN (SELECT id FROM sync_novels WHERE inLibrary = 1) GROUP BY novelId""",
         )
         sql.execute("INSERT OR IGNORE INTO settings (name, value) SELECT '$PREFIX' || id, '[]' FROM sync_novels WHERE inLibrary = 1")
+        // A category that has no row here could not be shown: here the book was in none.
+        sql.execute(
+            """INSERT INTO settings (name, value) SELECT '$BOOK' || n.id, json_array(
+               (SELECT m.id FROM sync_category_rows m JOIN categories c ON c.id = m.local_id WHERE m.id = n.categoryId),
+               n.rating, n.overrideTitle, n.overrideAuthor, CASE WHEN n.inLibrary = 1 THEN 0 ELSE n.membershipRevision END) FROM sync_novels n""",
+        )
+    }
+
+    /** What the account had of a book itself. With [removal], the revision of its removal, it was out of the library; else 0. */
+    class Book(val category: String?, val rating: Int?, val overrides: NovelOverrides, val removal: Long)
+
+    /** The book [novelId] as the account had it, also one that was removed, or null when the account never heard of it. */
+    fun book(sql: SyncSql, novelId: String): Book? {
+        val stored = sql.query("SELECT value FROM settings WHERE name = ?", listOf(BOOK + novelId)) { it.text(0)!! }.firstOrNull() ?: return null
+        return runCatching {
+            val row = JSONArray(stored)
+            fun text(at: Int) = if (row.isNull(at)) null else row.getString(at)
+            Book(text(0), if (row.isNull(1)) null else row.getInt(1), NovelOverrides(text(2), text(3)), row.getLong(4))
+        }.getOrNull()
     }
 
     /** When this computer signed out of [account], in the service's time, or null when it was not signed in to it last. */
@@ -172,7 +197,9 @@ internal object LastKnown {
     )
 
     private fun forgetAccount(sql: SyncSql) =
-        sql.execute("DELETE FROM settings WHERE name = '$SIGN_OUT' OR substr(name, 1, ${PREFIX.length}) = '$PREFIX'")
+        sql.execute(
+            "DELETE FROM settings WHERE name = '$SIGN_OUT' OR substr(name, 1, ${PREFIX.length}) = '$PREFIX' OR substr(name, 1, ${BOOK.length}) = '$BOOK'",
+        )
 
     fun clear(sql: SyncSql) {
         forgetAccount(sql)

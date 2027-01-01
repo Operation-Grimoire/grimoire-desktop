@@ -537,6 +537,7 @@ class DesktopLibraryMirror(
         pass.sendOvertaken(pulledEditions.toSet())
         pulledEditions.clear()
         if (settled(sync)) {
+            pass.checkOpenMoves()
             pass.projectPending(afterPull = true)
             pass.weighOutsideOpenings()
             // Last, after the rule above weighed what waits: Continue follows the account where nothing of this computer's does.
@@ -553,6 +554,8 @@ class DesktopLibraryMirror(
         val (novelId, url) = when (edit) {
             is SyncEdit.PutChapterState -> edit.novelId to edit.chapterUrl
             is SyncEdit.PutChapterMarks -> edit.novelId to edit.chapters.first().chapterUrl
+            // Signed in again: whether the account's category is hidden by now is not known yet ([Pass.checkOpenMoves]).
+            is SyncEdit.PutNovel -> return edit.category != null && LastKnown.book(sql, edit.novelId) != null
             else -> return false
         }
         val key = Pass(sql, sync, emptyMap()).libraryKey(novelId) ?: return false
@@ -1287,15 +1290,28 @@ class DesktopLibraryMirror(
             if (entering) entered += key
             // What the account has of it under old numbers was no reading of a book in the library until now.
             if ((MEMBERSHIP in fields || ENTERED in fields) && sources.hasMoved(key)) numbersToRead(sql, key)
+            // Signed in again: what the account had at the sign-out. What is still so was not set here since, and is not
+            // said: the account's own, which another device may have changed, is shown when it arrives.
+            val last = if (entering) LastKnown.book(sql, id) else null
+            val categoryNow = row.category?.let(::categoryIdOf)
+            val differs = if (last == null) emptySet() else setOfNotNull(
+                IN_CATEGORY.takeIf { categoryNow != last.category || (row.category != null && categoryNow == null) },
+                RATING.takeIf { row.rating != last.rating },
+                OVERRIDES.takeIf { row.overrides != last.overrides },
+            )
             // The user set it here: it changed, or the novel comes in with a value of its own.
-            fun mine(field: String, unset: Boolean) = field in asked || (entering && !unset)
+            fun mine(field: String, unset: Boolean) = field in asked || if (last != null) field in differs else entering && !unset
+            // Until the account's record is here, there is nothing to take from it, and what was unset here differs too.
+            val unseen = last != null && records.novel(id) == null
+            val takes = entering && !unseen
             var edit = nothing
             val installedSource = installedSourceName(key.sourceId)
             val sentCover = row.cover.takeUnless { key.sourceId == ANDROID_LOCAL_SOURCE_ID }
             // In the library here and not on the service: said with whatever else there is to say.
             if (!known.inLibrary) {
                 edit = edit.copy(
-                    membership = Membership(true, known.revision),
+                    // Put back while signed out, after a removal the account was known to have: that one does not count against it.
+                    membership = Membership(true, if (unseen) last!!.removal else known.revision),
                     // An imported book's cover is kept in the book here: another device has its own from the file.
                     // Never overwrite a non-empty source name that sync already knows.
                     snapshot = NovelSnapshot(row.title, row.author, sentCover, known.sourceName ?: installedSource),
@@ -1303,32 +1319,43 @@ class DesktopLibraryMirror(
             }
             val where = listOf(key.sourceId, key.url)
             val category = categoryRowOf(known.category)
-            if (row.category != category) {
+            if (row.category != category || (unseen && IN_CATEGORY in differs)) {
                 if (mine(IN_CATEGORY, row.category == null)) {
                     edit = edit.copy(category = row.category?.let { Choice.Set(categoryId(it, at)) } ?: Choice.Clear)
-                } else if (entering) {
+                } else if (takes) {
                     sql.execute("UPDATE books SET category_id = ? WHERE source_id = ? AND novel_url = ?", listOf(category) + where)
                     written = true
                 }
             }
-            if (row.rating != known.rating) {
+            if (row.rating != known.rating || (unseen && RATING in differs)) {
                 if (mine(RATING, row.rating == null)) {
                     edit = edit.copy(rating = row.rating?.let { Choice.Set(it) } ?: Choice.Clear)
-                } else if (entering) {
+                } else if (takes) {
                     sql.execute("UPDATE books SET user_rating = ? WHERE source_id = ? AND novel_url = ?", listOf(known.rating?.toLong()) + where)
                     written = true
                 }
             }
-            if (row.overrides != known.overrides) {
+            if (row.overrides != known.overrides || (unseen && OVERRIDES in differs)) {
                 if (mine(OVERRIDES, row.overrides == SyncOverrides())) {
                     edit = edit.copy(overrides = row.overrides)
-                } else if (entering) {
+                } else if (takes) {
                     sql.execute(
                         "UPDATE books SET override_title = ?, override_author = ? WHERE source_id = ? AND novel_url = ?",
                         listOf(known.overrides.title, known.overrides.author) + where,
                     )
                     written = true
                 }
+            }
+            // A move made while signed out has no time, but it came after the sign-out: a later move on another device stands.
+            // One into a hidden category keeps the time of the sign-in, so that the book does not stay in the open.
+            val signedOut = if (last == null || edit.category == null) null else sync.state()?.let { state ->
+                LastKnown.signedOutAt(sql, state.account)?.let { Hlc(it, 0, state.deviceId) }
+            }
+            val open = edit.category?.takeIf { signedOut != null && IN_CATEGORY !in asked && row.category?.let(::categoryRow)?.hidden != true }
+            if (open != null) {
+                sync.queueAt(nothing.copy(category = open), signedOut!!, clock.wallMillis())
+                queued++
+                edit = edit.copy(category = null)
             }
             if (edit != nothing) {
                 // Fill in a missing source name when another edit is already going out, without
@@ -2466,6 +2493,29 @@ class DesktopLibraryMirror(
         }
 
         // ---- From sync to the app ----
+
+        /**
+         * After the first complete pull, before anything is sent: a move made while signed out ([novelChanged]) does not take
+         * a book out of a hidden category that another device put it in, or hid, meanwhile. Only out of the one it was known
+         * to be hidden in.
+         */
+        suspend fun checkOpenMoves() {
+            val state = sync.state() ?: return
+            val signedOut = LastKnown.signedOutAt(sql, state.account)?.let { Hlc(it, 0, state.deviceId) } ?: return
+            val moves = sql.query(
+                "SELECT o.position, n.id, n.categoryId FROM sync_outbox o JOIN sync_novels n ON n.id = o.record " +
+                    "JOIN sync_categories c ON c.id = n.categoryId AND c.hidden = 1 " +
+                    "WHERE o.kind = 'NOVEL' AND o.hlc = ? AND o.batch IS NULL AND o.rejection IS NULL",
+                listOf(encodeHlc(signedOut)),
+            ) { Triple(it.long(0)!!, it.text(1)!!, it.text(2)!!) }
+            if (moves.isEmpty()) return
+            val before = LastKnown.categories(sql)
+            for ((position, novelId, category) in moves) {
+                if (before[category]?.hidden == true && LastKnown.book(sql, novelId)?.category == category) continue
+                sync.dequeue(listOf(position))
+                records.novel(novelId)?.let { show(it) }
+            }
+        }
 
         suspend fun show(record: SyncRecord.Novel) {
             // An imported book is under the local source here; one this version cannot key by its file is passed over.

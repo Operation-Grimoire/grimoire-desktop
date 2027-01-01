@@ -342,6 +342,168 @@ class FirstSignInTest {
         assertEquals(order(computer), order(other))
     }
 
+    private fun FakeSyncService.novel() = record(RecordRef(RecordKind.NOVEL, novelId)) as SyncRecord.Novel
+    private fun Computer.move(name: String?) = library.updateBooksCategory(listOf(key), name?.let(::category))
+    private fun Computer.shelf() = library.categories().singleOrNull { it.id == book().categoryId }?.name
+    private fun Computer.rate(rating: Int?) = exec("UPDATE books SET user_rating = ${rating ?: "NULL"}")
+    private fun Computer.call(title: String?, author: String?) =
+        exec("UPDATE books SET override_title = ${title?.let { "'$it'" } ?: "NULL"}, override_author = ${author?.let { "'$it'" } ?: "NULL"}")
+    private fun Computer.says() = listOf(shelf(), book().userRating, book().overrides.title, book().overrides.author)
+
+    /** Two computers of one account with the book in "One", rated 4, under a title and an author of its own. "Hidden" is hidden. */
+    private fun twoComputers(service: FakeSyncService): Pair<Computer, Computer> {
+        at(0)
+        val computer = Computer()
+        computer.signIn(service)
+        at(10); listOf("One", "Two", "Three", "Hidden").forEach { computer.library.createCategory(it) }
+        computer.library.setCategoryHidden(computer.category("Hidden"), true)
+        computer.move("One"); computer.rate(4); computer.call("Own title", "Own author")
+        computer.sync()
+        val other = Computer()
+        other.signIn(service); other.sync()
+        assertEquals(listOf("One", 4, "Own title", "Own author"), other.says())
+        return computer to other
+    }
+
+    private fun settle(service: FakeSyncService, vararg computers: Computer): List<Any?> {
+        repeat(2) { computers.forEach { it.sync() } }
+        val said = computers.map { it.says() }.distinct().single()
+        val record = service.novel()
+        val name = (service.record(RecordRef(RecordKind.CATEGORY, record.categoryId ?: "")) as? SyncRecord.Category)?.name
+        assertEquals(said, listOf(name, record.rating, record.overrides?.title, record.overrides?.author))
+        return said
+    }
+
+    @Test fun whatStayedInABookWhileSignedOutIsNotSaidAgain() {
+        for ((shelf, rating, title, author) in listOf(listOf("Two", 9, "Theirs", null), listOf("Hidden", 1, null, "Theirs"), listOf(null, null, null, null))) {
+            val service = service()
+            val (computer, other) = twoComputers(service)
+            at(20); computer.signOut()
+            at(30); other.move(shelf as String?); other.rate(rating as Int?); other.call(title as String?, author as String?); other.sync()
+            // A sign-in that never finishes forgets nothing.
+            at(35); computer.signIn(service, pulls = false); computer.signOut()
+            service.pushed.clear()
+            at(40); computer.signIn(service)
+            assertTrue(service.pushed.filterIsInstance<SyncEdit.PutNovel>().none { it.category != null || it.rating != null || it.overrides != null })
+            assertEquals(listOf(shelf, rating, title, author), settle(service, computer, other))
+        }
+    }
+
+    @Test fun whatNobodyChangedInABookStaysThroughASignOut() {
+        val service = service()
+        val (computer, other) = twoComputers(service)
+        at(20); computer.signOut()
+        at(40); computer.signIn(service)
+        assertEquals(listOf("One", 4, "Own title", "Own author"), settle(service, computer, other))
+    }
+
+    @Test fun whatChangedInABookWhileSignedOutIsSaid() {
+        for ((shelf, rating, title, author) in listOf(listOf("Two", 9, "Mine", null), listOf("Hidden", 1, null, "Mine"), listOf(null, null, null, null))) {
+            val service = service()
+            val (computer, other) = twoComputers(service)
+            at(20); computer.signOut()
+            at(30); computer.move(shelf as String?); computer.rate(rating as Int?); computer.call(title as String?, author as String?)
+            at(40); computer.signIn(service)
+            assertEquals(listOf(shelf, rating, title, author), settle(service, computer, other))
+        }
+    }
+
+    @Test fun eachFieldOfABookHasItsOwnSay() {
+        val service = service()
+        val (computer, other) = twoComputers(service)
+        at(20); computer.signOut()
+        at(25); computer.rate(8)
+        at(30); other.move("Two"); other.call("Theirs", "Theirs"); other.sync()
+        at(40); computer.signIn(service)
+        assertEquals(listOf("Two", 8, "Theirs", "Theirs"), settle(service, computer, other))
+    }
+
+    /** What changed and did not go before the sign-out differs from what the account has, and is said. */
+    @Test fun aChangeInABookThatWasNotSentBeforeTheSignOutIsSaid() {
+        val service = service()
+        val (computer, other) = twoComputers(service)
+        at(15); computer.move("Two"); computer.rate(7); computer.call("Late", null)
+        at(20); computer.signOut()
+        at(40); computer.signIn(service)
+        assertEquals(listOf("Two", 7, "Late", null), settle(service, computer, other))
+    }
+
+    @Test fun ofTwoMovesApartTheOneWithATimeStands() {
+        // There, and here; the last one is what both end with.
+        for ((there, here, stands) in listOf(
+            Triple("Two", "Three", "Two"), Triple("Hidden", "Three", "Hidden"), Triple(null, "Three", null), Triple("Two", null, "Two"),
+            // Into hiding it goes with the time of the sign-in: the book does not stay in the open.
+            Triple("Two", "Hidden", "Hidden"),
+        )) {
+            val service = service()
+            val (computer, other) = twoComputers(service)
+            at(20); computer.signOut()
+            at(25); computer.move(here)
+            at(30); other.move(there); other.sync()
+            at(40); computer.signIn(service)
+            assertEquals("$there there, $here here", stands, settle(service, computer, other).first())
+        }
+    }
+
+    @Test fun aMoveWhileSignedOutDoesNotTakeABookOutOfAHiddenCategoryUnknowingly() {
+        val service = service()
+        val (computer, other) = twoComputers(service)
+        at(20); computer.signOut()
+        at(25); computer.move("Two")
+        at(30); other.library.setCategoryHidden(other.category("One"), true); other.sync()
+        at(40); computer.signIn(service)
+        assertEquals("One", settle(service, computer, other).first())
+        // It knows now that it is hidden.
+        at(50); computer.signOut()
+        at(55); computer.move("Two")
+        at(60); computer.signIn(service)
+        assertEquals("Two", settle(service, computer, other).first())
+    }
+
+    @Test fun aBookPutBackWhileSignedOutStays() {
+        for (shelf in listOf("Hidden", "Two", "One", null)) for (sent in listOf(true, false)) {
+            val service = service()
+            val (computer, other) = twoComputers(service)
+            at(12); computer.open(3); computer.sync(); other.sync()
+            at(15); computer.library.favorite(key, false)
+            if (sent) { computer.sync(); other.sync(); assertFalse(service.novel().inLibrary) }
+            at(20); computer.signOut()
+            at(25); computer.library.favorite(key, true); computer.move(shelf)
+            at(30); computer.signIn(service, pulls = false); computer.signOut()
+            at(40); computer.signIn(service)
+            assertEquals("the removal was sent: $sent", shelf, settle(service, computer, other).first())
+            assertTrue("$shelf, the removal was sent: $sent", service.novel().inLibrary)
+            for (device in listOf(computer, other)) assertTrue(device.book().favorite)
+        }
+    }
+
+    /** What another device removed after the sign-out stays removed, also when the book was put back here before. */
+    @Test fun aLaterRemovalOnAnotherDeviceStands() {
+        for (putBack in listOf(true, false)) {
+            val service = service()
+            val (computer, other) = twoComputers(service)
+            if (putBack) { at(15); computer.library.favorite(key, false); computer.sync(); other.sync() }
+            at(20); computer.signOut()
+            if (putBack) {
+                at(22); computer.library.favorite(key, true)
+                at(25); other.library.favorite(key, true); other.sync()
+            }
+            at(30); other.library.favorite(key, false); other.sync()
+            at(40); computer.signIn(service); other.sync(); computer.sync()
+            assertFalse("put back $putBack", service.novel().inLibrary)
+            for (device in listOf(computer, other)) assertFalse(device.book().favorite)
+        }
+    }
+
+    @Test fun anotherAccountIsToldAllOfABook() {
+        val (computer, _) = twoComputers(service())
+        at(20); computer.signOut()
+        val second = service()
+        at(40); computer.signIn(second, "two")
+        assertEquals(listOf("One", 4, "Own title", "Own author"), settle(second, computer))
+        assertTrue(computer.library.extensionWrite { c -> c.query("SELECT name FROM settings WHERE name LIKE 'account_book%'") { it.getString(1) } }.isEmpty())
+    }
+
     private companion object {
         const val BASE = 1_780_000_000_000L
     }
