@@ -168,6 +168,24 @@ fn loading_row(c: &Colors, label: String, key: &str) -> El {
         .child(text(label).font(BODY).color(c.text_secondary))
 }
 
+fn exceeds_lines(value: &str, lines: usize) -> bool {
+    let content = rune::memo::layout_size("content").map_or(1052., |size| size[0]);
+    let width = (content.min(960.) - 48.).max(240.);
+    let per_line = (width / 7.5).floor().max(16.) as usize;
+    let count: usize = value
+        .split('\n')
+        .map(|paragraph| {
+            let chars = paragraph.chars().count();
+            if chars == 0 {
+                1
+            } else {
+                chars.div_ceil(per_line)
+            }
+        })
+        .sum();
+    count > lines
+}
+
 fn toolbar(s: &State, m: &ReaderState, t: &Theme, nu: &NovelUpdatesState, layer: &mut Vec<El>) -> El {
     let i = &s.i18n;
     let c = &t.colors;
@@ -347,7 +365,7 @@ fn search_results(s: &State, m: &ReaderState, t: &Theme, nu: &NovelUpdatesState)
                     .truncate(),
             );
         }
-        let face = row()
+        let mut face = row()
             .w_full()
             .min_h(72.)
             .gap(12.)
@@ -377,9 +395,13 @@ fn search_results(s: &State, m: &ReaderState, t: &Theme, nu: &NovelUpdatesState)
                     .child(meta),
             );
         let offline = m.offline;
+        if offline {
+            face = face.opacity(0.55).help(i.t("nu.goOnlineToOpen"));
+        }
         body = body.child(
             HeadlessButton::new(face)
                 .label(title)
+                .disabled(offline)
                 .on_press(move |s: &mut State| {
                     if !offline {
                         s.send(Command::NuOpenSeries { slug: slug.clone() });
@@ -440,7 +462,7 @@ fn bookmarks(s: &State, m: &ReaderState, t: &Theme, nu: &NovelUpdatesState) -> E
             let slug = b.slug.clone();
             let remove_slug = b.slug.clone();
             let width = 148.;
-            let card = BookCard::new(&b.title, cover_art(s, t, b.cover_url.as_deref(), width, (width * 1.5).round()))
+            let mut card = BookCard::new(&b.title, cover_art(s, t, b.cover_url.as_deref(), width, (width * 1.5).round()))
                 .width(width)
                 .key(format!("nu-saved-{}", b.slug))
                 .build(c, move |s: &mut State| {
@@ -448,6 +470,12 @@ fn bookmarks(s: &State, m: &ReaderState, t: &Theme, nu: &NovelUpdatesState) -> E
                         s.send(Command::NuOpenSeries { slug: slug.clone() });
                     }
                 });
+            if offline {
+                card = card
+                    .disabled(true)
+                    .opacity(0.55)
+                    .help(i.t("nu.goOnlineToOpen"));
+            }
             let remove = IconButton::new(
                 &icons::TRASH,
                 i.t_args("nu.removeNamedFromSaved", &[("title", &b.title)]),
@@ -899,7 +927,7 @@ fn series_page(
         .as_deref()
         .filter(|v| !v.trim().is_empty())
     {
-        let long = description.chars().count() > 420 || description.matches('\n').count() >= 4;
+        let long = exceeds_lines(description, 5);
         let mut body = col().w_full().gap(4.).child(
             text(description.to_owned())
                 .key("nu-description")
@@ -965,6 +993,7 @@ fn series_page(
                     let slug = rec.slug.clone();
                     ActionButton::Secondary
                         .sm()
+                        .disabled(offline)
                         .build(c, rec.title.clone(), move |s: &mut State| {
                             if !offline {
                                 s.send(Command::NuOpenSeries { slug: slug.clone() });

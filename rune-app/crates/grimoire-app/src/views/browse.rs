@@ -2937,6 +2937,24 @@ pub(super) fn settings_dialog(s: &State, m: &ReaderState, t: &Theme, layer: &mut
         .build(&t.kit, layer);
 }
 
+fn exceeds_lines(value: &str, lines: usize) -> bool {
+    let content = rune::memo::layout_size("content").map_or(1052., |size| size[0]);
+    let width = (content.min(960.) - 48.).max(240.);
+    let per_line = (width / 7.5).floor().max(16.) as usize;
+    let count: usize = value
+        .split('\n')
+        .map(|paragraph| {
+            let chars = paragraph.chars().count();
+            if chars == 0 {
+                1
+            } else {
+                chars.div_ceil(per_line)
+            }
+        })
+        .sum();
+    count > lines
+}
+
 fn quick_view(s: &State, m: &ReaderState, t: &Theme, layer: &mut Vec<El>) {
     let Some(q) = &m.quick_view else { return };
     let i = &s.i18n;
@@ -2988,7 +3006,7 @@ fn quick_view(s: &State, m: &ReaderState, t: &Theme, layer: &mut Vec<El>) {
         .map(crate::rich_text::plain_text)
         .filter(|d| !d.is_empty())
     {
-        let long = description.chars().count() > 260 || description.matches('\n').count() >= 3;
+        let long = exceeds_lines(&description, 6);
         let open = s.browse.quick_open;
         let mut text_el = text(description)
             .font(BODY)
