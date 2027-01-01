@@ -86,8 +86,11 @@ internal class LibraryAccount(private val sql: SyncSql, private val clock: SyncC
             leave()
             // For this account it is a first sign-in: what this computer said or heard in the other one counts for nothing.
             LastKnown.clear(sql)
+            // Its categories get ids of their own there.
+            sql.execute("DELETE FROM sync_category_rows")
             SignIns.clear(sql)
             SourceChapters.forgetDecisions(sql)
+            SourceChapters.forgetWentBack(sql)
             sql.execute("DELETE FROM settings WHERE name = ?", listOf(DesktopLibraryMirror.SIGNED_OUT_AT))
         }
         sql.execute(
@@ -141,6 +144,10 @@ internal class LibraryAccount(private val sql: SyncSql, private val clock: SyncC
         sql.execute("DELETE FROM chapter_holds")
         sql.execute("DELETE FROM books")
         sql.execute("DELETE FROM categories")
+        sql.execute("DELETE FROM sync_category_rows")
+        // Nothing of it is left here to compare with what the account was known to have.
+        LastKnown.clear(sql)
+        RetainedPlaces.clear(sql)
         sql.execute("DELETE FROM opened_history")
         claim(accountId)
         sql.execute("INSERT OR REPLACE INTO settings VALUES('extension_replace','1')")

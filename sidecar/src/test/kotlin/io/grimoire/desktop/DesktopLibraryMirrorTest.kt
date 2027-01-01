@@ -353,7 +353,7 @@ class DesktopLibraryMirrorTest {
         a.uninstall()
         assertEquals(before, a.triggers())
         assertEquals(emptyList<String>(), a.notes())
-        assertNull(a.categoryId(category))
+        assertTrue("the same account gets it under the same id again", a.categoryId(category) != null)
         change()
         assertEquals(emptyList<String>(), a.notes())
     }

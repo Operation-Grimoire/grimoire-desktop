@@ -436,6 +436,77 @@
         { "at": 40, "device": "desktop", "do": "sync" },
         { "do": "expect", "finished": { "3": true }, "place": { "3": 1.0 }, "continue": { "phone": 4, "desktop": 4 } }
       ]
+    },
+    {
+      "name": "marked-unread-while-signed-out-without-a-date",
+      "about": "As marked-unread-while-signed-out, but nobody knows when chapter 3 was finished. It has no first-read date here or in the account. The reader marked it unread after the sign-out: it is unread.",
+      "signedOut": ["phone"],
+      "steps": [
+        { "at": 0, "device": "phone", "do": "read", "chapters": [3], "undated": true },
+        { "at": 5, "device": "phone", "do": "signIn" },
+        { "at": 6, "device": "phone", "do": "sync" },
+        { "at": 7, "device": "desktop", "do": "sync" },
+        { "do": "expect", "finished": { "3": true } },
+        { "at": 10, "device": "phone", "do": "signOut" },
+        { "at": 15, "device": "phone", "do": "unread", "chapters": [3] },
+        { "at": 20, "device": "phone", "do": "signIn" },
+        { "at": 21, "device": "phone", "do": "sync" },
+        { "at": 25, "device": "desktop", "do": "sync" },
+        { "do": "expect", "finished": { "3": false } }
+      ]
+    },
+    {
+      "name": "marked-unread-on-the-other-device-without-a-date",
+      "about": "Nobody knows when chapter 3 was finished on the phone. The desktop marks it unread while both are signed in: it is unread on both.",
+      "signedOut": ["phone"],
+      "steps": [
+        { "at": 0, "device": "phone", "do": "read", "chapters": [3], "undated": true },
+        { "at": 5, "device": "phone", "do": "signIn" },
+        { "at": 6, "device": "phone", "do": "sync" },
+        { "at": 7, "device": "desktop", "do": "sync" },
+        { "at": 8, "device": "phone", "do": "sync" },
+        { "at": 15, "device": "desktop", "do": "unread", "chapters": [3] },
+        { "at": 16, "device": "desktop", "do": "sync" },
+        { "at": 20, "device": "phone", "do": "sync" },
+        { "at": 21, "device": "phone", "do": "sync" },
+        { "at": 25, "device": "desktop", "do": "sync" },
+        { "do": "expect", "finished": { "3": false } }
+      ]
+    },
+    {
+      "name": "back-to-the-title-while-signed-out",
+      "about": "The account has the middle of chapter 3. Signed out the phone opens it and goes back to the title. A place of 0 in a chapter opened after the sign-out, where the account had another one, is a real place: it stands.",
+      "signedOut": ["phone"],
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 3 },
+        { "at": 1, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5 },
+        { "at": 5, "device": "phone", "do": "signIn" },
+        { "at": 6, "device": "phone", "do": "sync" },
+        { "at": 7, "device": "desktop", "do": "sync" },
+        { "do": "expect", "place": { "3": 0.5 } },
+        { "at": 10, "device": "phone", "do": "signOut" },
+        { "at": 15, "device": "phone", "do": "open", "chapter": 3 },
+        { "at": 16, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.0 },
+        { "at": 20, "device": "phone", "do": "signIn" },
+        { "at": 21, "device": "phone", "do": "sync" },
+        { "at": 25, "device": "desktop", "do": "sync" },
+        { "do": "expect", "place": { "3": 0.0 } }
+      ]
+    },
+    {
+      "name": "opened-at-the-title-before-the-first-sign-in",
+      "about": "The phone never signed in. It opens chapter 3 and stays at the title, later than the desktop read to its middle. Opening a chapter is no move in it, and here nothing tells the two apart: the 0 says nothing, and the place of the account stands.",
+      "signedOut": ["phone"],
+      "steps": [
+        { "at": 0, "device": "desktop", "do": "open", "chapter": 3 },
+        { "at": 1, "device": "desktop", "do": "scroll", "chapter": 3, "fraction": 0.5 },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 10, "device": "phone", "do": "open", "chapter": 3 },
+        { "at": 20, "device": "phone", "do": "signIn" },
+        { "at": 21, "device": "phone", "do": "sync" },
+        { "at": 25, "device": "desktop", "do": "sync" },
+        { "do": "expect", "place": { "3": 0.5 }, "continue": { "phone": 3, "desktop": 3 } }
+      ]
     }
   ]
 }

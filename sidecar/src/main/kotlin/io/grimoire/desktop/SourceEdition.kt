@@ -348,7 +348,7 @@ internal class SourceEdition private constructor(
                     known = known.with(SourceChapters.Decision(hlc.takeIf { marked }, hlc.takeIf { edit.progress != null }, url))
                 }
                 own?.let { record ->
-                    val held = SourceChapters.Decision.of(record)
+                    val held = SourceChapters.Decision.of(sql, record)
                     val sameMark = record.read == (url in read)
                     val samePlace = abs((record.progress?.fraction ?: 0.0) - (places[url] ?: 0.0)) < 1e-6
                     if ((held.mark == null || sameMark) && (held.place == null || samePlace)) known = known.with(held)

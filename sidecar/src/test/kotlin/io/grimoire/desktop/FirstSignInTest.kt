@@ -90,6 +90,8 @@ class FirstSignInTest {
         }
 
         fun book() = library.book(key)!!
+        fun category(name: String) = library.categories().single { it.name == name }.id
+        fun categories() = library.categories().map { it.name }.sorted()
         fun exec(sql: String) = library.extensionWrite { it.execute(sql) }
     }
 
@@ -146,6 +148,24 @@ class FirstSignInTest {
         assertEquals(40.0, second(service.resume()), 0.0)
     }
 
+    @Test fun aMarkThatNeverWentAndWasTakenBackWhileSignedOutIsSaid() {
+        val service = service()
+        val (computer, other) = List(2) { Computer() }
+        computer.signIn(service); other.signIn(service)
+        at(5); computer.mark(2, true); computer.mark(4, true); computer.sync(); other.sync()
+        // Neither goes to the account before the sign-out. The other device does the same a little later.
+        at(10); computer.mark(3, true); computer.mark(2, false)
+        computer.exec("UPDATE sync_changes SET at = ${now.get()}")
+        at(20); other.mark(3, true); other.mark(2, false); other.sync()
+        at(30); computer.signOut()
+        at(40); computer.mark(3, false); computer.mark(2, true)
+        at(50); computer.signIn(service); other.sync()
+        assertFalse(service.chapter(3)!!.read)
+        assertEquals("not before the sign-out", 30.0, second(service.chapter(3)), 1.0)
+        assertTrue(service.chapter(2)!!.read)
+        for (device in listOf(computer, other)) assertEquals(setOf("/c/2", "/c/4"), device.book().readChapters.toSet())
+    }
+
     @Test fun anOpeningWithoutATimeIsFollowedButIsNoLineOfHistory() {
         val service = service()
         val first = Computer()
@@ -192,6 +212,86 @@ class FirstSignInTest {
         assertEquals(0.5, service.chapter(2)!!.progress!!.fraction, 1e-6)
         assertEquals(20.0, second(service.chapter(2)), 0.0)
         assertEquals(20.0, second(service.resume()), 0.0)
+    }
+
+    private fun FakeSyncService.categories() = live().values.filterIsInstance<SyncRecord.Category>()
+
+    @Test fun aCategoryStaysOneThroughSignOutsOfTheSameAccount() {
+        val service = service()
+        val computer = Computer()
+        computer.signIn(service)
+        at(10); computer.library.createCategory("Fiction"); computer.sync()
+        val id = service.categories().single().categoryId
+        val other = Computer()
+        other.signIn(service)
+        for (round in 1..2) {
+            at(20 * round); computer.signOut()
+            // Leaving twice, and a sign-in that never finishes, change nothing either.
+            computer.signOut()
+            at(20 * round + 5); computer.signIn(service, pulls = false); computer.signOut()
+            service.pushed.clear()
+            at(20 * round + 10); computer.signIn(service); computer.sync()
+            assertEquals(listOf(id), service.categories().map { it.categoryId })
+            assertTrue("nothing changed in it", service.pushed.none { it is SyncEdit.PutCategory })
+            other.sync()
+            for (device in listOf(computer, other)) assertEquals(listOf("Fiction"), device.categories())
+        }
+    }
+
+    @Test fun anotherAccountGetsTheCategoryUnderAnIdOfItsOwn() {
+        val service = service()
+        val computer = Computer()
+        computer.signIn(service)
+        at(10); computer.library.createCategory("Fiction"); computer.sync()
+        val id = service.categories().single().categoryId
+        at(20); computer.signOut()
+        val second = service()
+        at(30); computer.signIn(second, "two")
+        assertEquals(listOf("Fiction"), second.categories().map { it.name })
+        assertTrue(second.categories().single().categoryId != id)
+        assertEquals(listOf("Fiction"), computer.categories())
+    }
+
+    @Test fun whatChangedInCategoriesWhileSignedOutIsSaidOnce() {
+        val service = service()
+        val computer = Computer()
+        computer.signIn(service)
+        val names = listOf("Hidden", "Kept", "Renamed", "Renamed there", "Deleted", "Deleted there")
+        at(10); names.forEach { computer.library.createCategory(it) }
+        computer.library.updateBooksCategory(listOf(key), computer.category("Deleted there"))
+        computer.sync()
+        val ids = service.categories().associate { it.name to it.categoryId }
+        val other = Computer()
+        other.signIn(service); other.sync()
+        // Made while signed in, and not sent before the sign-out.
+        at(15); computer.library.createCategory("Waiting")
+        at(20); computer.signOut()
+        at(30)
+        with(computer.library) {
+            setCategoryHidden(computer.category("Hidden"), true)
+            renameCategory(computer.category("Renamed"), "Renamed here")
+            deleteCategory(computer.category("Deleted"))
+            createCategory("New")
+            val order = categories().map { it.id }
+            reorderCategories(order.reversed())
+        }
+        other.library.renameCategory(other.category("Renamed there"), "Other name")
+        other.library.deleteCategory(other.category("Deleted there"))
+        other.sync()
+        at(40); computer.signIn(service); computer.sync(); other.sync(); computer.sync()
+        val expected = listOf("Deleted", "Hidden", "Kept", "New", "Other name", "Renamed here", "Waiting")
+        for (device in listOf(computer, other)) assertEquals(expected, device.categories())
+        val now = service.categories().associateBy { it.categoryId }
+        assertEquals(expected, now.values.map { it.name }.sorted())
+        assertEquals("Renamed here", now.getValue(ids.getValue("Renamed")).name)
+        assertEquals("Other name", now.getValue(ids.getValue("Renamed there")).name)
+        assertTrue(now.getValue(ids.getValue("Hidden")).hidden)
+        // As on Android: nobody told the account of a category deleted while signed out.
+        assertTrue(ids.getValue("Deleted") in now)
+        assertNull(computer.book().categoryId)
+        fun order(device: Computer) = device.library.categories().filter { it.name != "Deleted" }.map { it.name }
+        assertEquals(listOf("New", "Waiting", "Other name", "Renamed here", "Kept", "Hidden"), order(computer))
+        assertEquals(order(computer), order(other))
     }
 
     private companion object {

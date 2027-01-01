@@ -19,13 +19,16 @@ import org.json.JSONObject
  * before the sign-out: until then both said the same. Another account knows nothing of it. Kept in `settings`, one row for
  * each book, until the first complete pull after the sign-in.
  *
- * Beside it, the marks that had not gone to the account yet when this computer signed out. They were made before that, and
+ * The same for its categories: each keeps its sync id while signed out, and what the account had of it is kept here.
+ *
+ * Beside it, the marks and places that had not gone to the account yet when this computer signed out. They were made before that, and
  * their time is known.
  */
 internal object LastKnown {
     private const val SIGN_OUT = "account_known"
     private const val PREFIX = "$SIGN_OUT:"
     private const val UNSENT = "account_unsent:"
+    private const val CATEGORIES = "account_categories"
 
     /** At sign-out from [account], at the service's time [at], before the records go. */
     fun remember(sql: SyncSql, account: String, at: Long) {
@@ -39,6 +42,7 @@ internal object LastKnown {
                json_group_array(json_array(chapterUrl, read, firstReadAt, progress, hlc, chapterTitle, chapterNumber))
                FROM sync_chapter_states WHERE novelId IN (SELECT id FROM sync_novels WHERE inLibrary = 1) GROUP BY novelId""",
         )
+        sql.execute("INSERT OR IGNORE INTO settings (name, value) SELECT '$PREFIX' || id, '[]' FROM sync_novels WHERE inLibrary = 1")
     }
 
     /** When this computer signed out of [account], in the service's time, or null when it was not signed in to it last. */
@@ -46,9 +50,12 @@ internal object LastKnown {
         sql.query("SELECT value FROM settings WHERE name = ?", listOf(SIGN_OUT)) { it.text(0)!! }.firstOrNull()
             ?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("account") == account }?.optLong("at")
 
-    /** The chapters of the book [novelId] as the account had them. */
-    fun chapters(sql: SyncSql, novelId: String): List<SyncRecord.ChapterState> {
-        val stored = sql.query("SELECT value FROM settings WHERE name = ?", listOf(PREFIX + novelId)) { it.text(0)!! }.firstOrNull() ?: return emptyList()
+    /** What the account has of a chapter of the book [novelId] that it never heard of. */
+    fun nothing(novelId: String) = mark(novelId, "", read = false, Hlc(0, 0, ""), title = null)
+
+    /** The chapters of the book [novelId] as the account had them, or null when the account did not have the book. */
+    fun chapters(sql: SyncSql, novelId: String): List<SyncRecord.ChapterState>? {
+        val stored = sql.query("SELECT value FROM settings WHERE name = ?", listOf(PREFIX + novelId)) { it.text(0)!! }.firstOrNull() ?: return null
         return runCatching {
             JSONArray(stored).map { entry ->
                 val row = entry as JSONArray
@@ -60,7 +67,32 @@ internal object LastKnown {
                     chapterTitle = if (row.isNull(5)) null else row.getString(5), chapterNumber = if (row.isNull(6)) null else row.getDouble(6),
                 )
             }
-        }.getOrDefault(emptyList())
+        }.getOrNull()
+    }
+
+    /** At sign-out, before the records go: keeps what the account has of each category. What it is not known to have stays as it was kept. */
+    fun rememberCategories(sql: SyncSql) {
+        val records = SyncRecords(sql)
+        val kept = categories(sql).toMutableMap()
+        for (id in sql.query("SELECT id FROM sync_category_rows") { it.text(0)!! }) records.category(id)?.let { kept[id] = it }
+        if (kept.isEmpty()) return
+        sql.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)",
+            listOf(CATEGORIES, JSONArray(kept.values.map { JSONArray(listOf(it.categoryId, it.name, it.order, it.hidden, encodeHlc(it.hlc))) }).toString()),
+        )
+    }
+
+    /** The categories as the account had them, by sync id. One that is not among them was never heard of there. */
+    fun categories(sql: SyncSql): Map<String, SyncRecord.Category> {
+        val stored = sql.query("SELECT value FROM settings WHERE name = ?", listOf(CATEGORIES)) { it.text(0)!! }.firstOrNull() ?: return emptyMap()
+        return runCatching {
+            JSONArray(stored).associate { entry ->
+                val row = entry as JSONArray
+                row.getString(0) to SyncRecord.Category(
+                    categoryId = row.getString(0), name = row.getString(1), order = row.getInt(2), hidden = row.getBoolean(3), seq = 0, hlc = decodeHlc(row.getString(4)),
+                )
+            }
+        }.getOrDefault(emptyMap())
     }
 
     /**
@@ -75,11 +107,15 @@ internal object LastKnown {
             "SELECT source_id, novel_url, chapter_url, MAX(at) FROM sync_changes WHERE kind = 'chapter' AND field IN ('read', 'asked') " +
                 "AND chapter_url IS NOT NULL GROUP BY 1, 2, 3",
         ) { row -> notes.getOrPut(NovelKey(row.long(0)!!, row.text(1)!!)) { HashMap() }[row.text(2)!!] = row.long(3)!! }
-        if (!queued && notes.isEmpty()) return
+        val places = sql.query("SELECT source_id, novel_url, chapter_url FROM sync_changes WHERE kind = 'chapter' AND field IN ('progress', 'new') AND chapter_url IS NOT NULL") {
+            NovelKey(it.long(0)!!, it.text(1)!!) to it.text(2)!!
+        }.groupBy({ it.first }, { it.second })
+        if (!queued && notes.isEmpty() && places.isEmpty()) return
         val books = sql.query("SELECT source_id, novel_url FROM books WHERE favorite = 1") { NovelKey(it.long(0)!!, it.text(1)!!) }
         for (key in books) {
             val noted = notes[key].orEmpty()
-            if (!queued && noted.isEmpty()) continue
+            val moved = places[key].orEmpty().toHashSet()
+            if (!queued && noted.isEmpty() && moved.isEmpty()) continue
             val novelId = DesktopLibraryMirror.syncNovelId(key) ?: continue
             // Read in incognito only is not read to sync.
             val read = sql.query(
@@ -93,13 +129,18 @@ internal object LastKnown {
             fun keep(url: String, isRead: Boolean, stamp: Hlc, title: String?) {
                 if (marks[url]?.let { it.hlc >= stamp } != true) marks[url] = mark(novelId, url, isRead, stamp, title)
             }
-            if (queued) for ((edit, stamp) in records.queuedChapters(novelId, rows.keys)) {
+            val urls = if (!queued) emptySet() else rows.keys + sql.query(
+                "SELECT chapter_url FROM chapter_progress WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
+            ) { it.text(0)!! }
+            if (queued) for ((edit, stamp) in records.queuedChapters(novelId, urls)) {
+                if (edit.progress != null) moved += edit.chapterUrl
                 val isRead = edit.read?.read ?: continue
                 // One that says all there is to say has "unread" in it also for a chapter nobody read.
                 if (isRead || edit.firstReadAt != null || edit.progress == null || records.chapterState(edit.chapterId)?.isMarked == true) {
                     keep(edit.chapterUrl, isRead, stamp, edit.chapterTitle)
                 }
             }
+            if (moved.isNotEmpty()) UnsentPlaces.keep(sql, key, moved)
             val titles by lazy {
                 sql.query(
                     "SELECT json_extract(c.value, '$.url'), json_extract(c.value, '$.name') FROM books b, json_each(b.metadata, '$.chapters') c " +
@@ -136,6 +177,7 @@ internal object LastKnown {
 
     fun clear(sql: SyncSql) {
         forgetAccount(sql)
-        sql.execute("DELETE FROM settings WHERE substr(name, 1, ${UNSENT.length}) = '$UNSENT'")
+        UnsentPlaces.clear(sql)
+        sql.execute("DELETE FROM settings WHERE name = '$CATEGORIES' OR substr(name, 1, ${UNSENT.length}) = '$UNSENT'")
     }
 }

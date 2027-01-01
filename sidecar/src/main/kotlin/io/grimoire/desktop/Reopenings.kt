@@ -2,6 +2,7 @@ package io.grimoire.desktop
 
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.SyncSql
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -139,11 +140,14 @@ internal object OutsideLibrary {
     private fun name(key: NovelKey) = "$PREFIX${key.sourceId}:${key.url}"
 
     /** The book at [key] leaves the library. Openings made outside it before, and not weighed yet, keep their earlier time. */
-    fun left(sql: SyncSql, key: NovelKey) = sql.execute(
-        "INSERT OR IGNORE INTO settings (name, value) SELECT ?, CAST(COALESCE(MAX(opened_at), 0) AS TEXT) FROM opened_history " +
-            "WHERE source_id = ? AND novel_url = ?",
-        listOf(name(key), key.sourceId, key.url),
-    )
+    fun left(sql: SyncSql, key: NovelKey) {
+        sql.execute(
+            "INSERT OR IGNORE INTO settings (name, value) SELECT ?, CAST(COALESCE(MAX(opened_at), 0) AS TEXT) FROM opened_history " +
+                "WHERE source_id = ? AND novel_url = ?",
+            listOf(name(key), key.sourceId, key.url),
+        )
+        RetainedPlaces.keep(sql, key)
+    }
 
     /** The book at [key] comes into the library; [firstTime] when it was never in it. */
     fun entered(sql: SyncSql, key: NovelKey, firstTime: Boolean) {
@@ -176,6 +180,53 @@ internal object OutsideLibrary {
 
     fun settle(sql: SyncSql, key: NovelKey) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(name(key)))
 }
+
+/** A place in the chapter at [url], with the last opening of the chapter when it was kept. */
+internal class KeptPlace(val url: String, val fraction: Double, val openedAt: Long?, val title: String?)
+
+/** Places of a book as they were once, in `settings` under [prefix]. */
+internal sealed class KeptPlaces(private val prefix: String) {
+    private fun name(key: NovelKey) = "$prefix${key.sourceId}:${key.url}"
+
+    /** Keeps the places in the book at [key], or [only] those. One that is the same as when it was kept before keeps its time. */
+    fun keep(sql: SyncSql, key: NovelKey, only: Set<String>? = null) {
+        val before = of(sql, key).associateBy { it.url }
+        val now = sql.query(
+            """SELECT p.chapter_url, p.fraction, h.opened_at, h.chapter_title FROM chapter_progress p LEFT JOIN opened_history h
+               ON h.source_id = p.source_id AND h.novel_url = p.novel_url AND h.chapter_url = p.chapter_url
+               WHERE p.source_id = ? AND p.novel_url = ?""", listOf(key.sourceId, key.url),
+        ) { KeptPlace(it.text(0)!!, it.double(1)!!, it.long(2), it.text(3)) }.filter { only == null || it.url in only }
+            .map { place -> before[place.url]?.takeIf { it.fraction == place.fraction } ?: place }
+        val urls = now.mapTo(HashSet()) { it.url }
+        val all = now + before.values.filter { it.url !in urls }
+        if (all.isEmpty()) return
+        sql.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)",
+            listOf(name(key), JSONArray(all.map { JSONArray(listOf(it.url, it.fraction, it.openedAt ?: JSONObject.NULL, it.title ?: JSONObject.NULL)) }).toString()),
+        )
+    }
+
+    fun of(sql: SyncSql, key: NovelKey): List<KeptPlace> {
+        val stored = sql.query("SELECT value FROM settings WHERE name = ?", listOf(name(key))) { it.text(0)!! }.firstOrNull() ?: return emptyList()
+        return runCatching {
+            JSONArray(stored).map { entry ->
+                val row = entry as JSONArray
+                KeptPlace(row.getString(0), row.getDouble(1), if (row.isNull(2)) null else row.getLong(2), if (row.isNull(3)) null else row.getString(3))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun clear(sql: SyncSql) = sql.execute("DELETE FROM settings WHERE substr(name, 1, ${prefix.length}) = '$prefix'")
+}
+
+/**
+ * The places a book had when it was taken out of the library. When it comes back, a place that is still the same is from
+ * before that: an opening alone makes it no later.
+ */
+internal object RetainedPlaces : KeptPlaces("places_at_removal:")
+
+/** The places that had not gone to the account at a sign-out: the account did not have the same until then ([LastKnown]). */
+internal object UnsentPlaces : KeptPlaces("account_unsent_places:")
 
 /** Books whose account place is in a chapter not listed here yet, by sync id: followed at a later complete pull. */
 internal object Pending {
