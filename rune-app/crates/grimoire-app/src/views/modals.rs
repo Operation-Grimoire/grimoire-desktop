@@ -689,7 +689,15 @@ fn welcome(s: &State, m: &ReaderState, t: &Theme, index: usize) -> ModalDialog {
                                     .wrap()
                                     .font(META)
                                     .color(c.text_secondary),
-                                ),
+                                )
+                                .children(a.error.as_deref().map(|err| {
+                                    text(i.t(settings::account_error_key(err)))
+                                        .key("welcome-account-error")
+                                        .role("alert")
+                                        .wrap()
+                                        .font(BODY)
+                                        .color(c.danger)
+                                })),
                         )
                         .child(action),
                 );
@@ -1296,6 +1304,46 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn welcome_account_errors() {
+        for error in [
+            "expired",
+            "disconnected",
+            "offline",
+            "browser",
+            "temporary",
+            "storage",
+            "restore",
+            "clear",
+            "timeout",
+            "invalid_grant",
+            "access_denied",
+            "rate_limited",
+            "unavailable",
+            "other",
+        ] {
+            let mut s = State::default();
+            s.scene("en", false);
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.cloud = Some(grimoire_core::CloudAccountState {
+                email: (error == "temporary").then(|| "reader@example.org".into()),
+                error: Some(error.into()),
+                ..Default::default()
+            });
+            s.modals.dialog = Some(Dialog::Welcome(0));
+            let expected = s.i18n.t(settings::account_error_key(error));
+            let nodes =
+                crate::views::updates::tests::capture(&format!("welcome-{error}"), s, 960, false);
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n["key"] == "welcome-account-error"
+                        && n.to_string().contains(&expected)),
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn extension_prompt_escape_keeps_sync_off_and_does_not_reprompt() {

@@ -68,6 +68,47 @@ class SourceCookiesTest {
             .execute().use { it.body!!.string() }
 
     @Test
+    fun sourceFailuresMatchTheMobileCategoriesAndNeverPublishExceptionText() {
+        for ((failure, category) in listOf(
+            java.net.NoRouteToHostException() to "offline",
+            java.util.concurrent.TimeoutException() to "timeout",
+            java.net.ConnectException() to "connection",
+            java.util.zip.ZipException() to "source_unavailable",
+        )) {
+            assertEquals(category, sourceCategory(IllegalStateException("private", failure)))
+        }
+        assertEquals("action_failed", ReaderState(error = "private").toJson { false }.getString("error"))
+    }
+
+    @Test
+    fun unresponsiveMirrorKeepsShorterTimeoutsOnBothRoutes() {
+        val store = openStore()
+        try {
+            val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
+            for (proxy in listOf(true, false)) {
+                val transport = platform.configure(JSONObject().put("systemProxy", proxy).put("timeoutSeconds", 30))
+                val builder = client(platform).newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(80, TimeUnit.MILLISECONDS)
+                assertEquals(10_000, transport.configure(builder.build().newBuilder()).build().connectTimeoutMillis)
+                val observed = java.util.concurrent.atomic.AtomicInteger()
+                val source = builder.addInterceptor { chain ->
+                    observed.set(chain.connectTimeoutMillis())
+                    chain.proceed(chain.request())
+                }.build()
+                server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+                val logs = logged("Source") {
+                    val failure = assertThrows(java.net.SocketTimeoutException::class.java) { get(source, "/private") }
+                    assertEquals("timeout", sourceCategory(failure))
+                }
+                assertEquals(10_000, observed.get())
+                assertTrue(logs.any { "SocketTimeoutException" in it && "host=127.0.0.1" in it })
+                assertFalse(logs.any { "private" in it })
+            }
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test
     fun sourceTransportChangesApplyToExistingClients() {
         val store = openStore()
         try {
@@ -370,6 +411,25 @@ class SourceCookiesTest {
         assertEquals(siteOf(url("/").toString()), challenge.site)
         assertFalse(challenge.retryable)
         platform.store.close()
+    }
+
+    @Test
+    fun queuedSourcePreservesRetryAfterWhenAnExtensionDiscardsHeaders() = kotlinx.coroutines.runBlocking {
+        val platform = DesktopHttpPlatform(AtomicBoolean(true), openStore())
+        try {
+            server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "17"))
+            val result = runCatching {
+                DownloadResponse.track {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { get(client(platform)) }
+                    error("Rejected")
+                }
+            }
+            val rejected = result.exceptionOrNull() as SourceHttpFailure
+            assertEquals(429, rejected.status)
+            assertEquals(17_000L, rejected.delayMillis)
+        } finally {
+            platform.store.close()
+        }
     }
 
     @Test

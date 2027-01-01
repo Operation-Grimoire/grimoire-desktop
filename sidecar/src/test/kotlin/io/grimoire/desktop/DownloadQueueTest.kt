@@ -161,7 +161,105 @@ class DownloadQueueTest {
     }
 
     @Test
-    fun sourceTimeoutFailsOnceAndDoesNotBlockOtherDownloads() = runBlocking {
+    fun oneCheckHoldsOnlyItsSourceAndVerificationDrainsTheRemainingHundred() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val many = (1..109).map { Chapter("/c/$it", "Chapter $it", chapterNumber = it.toFloat()) }
+            val other = NovelKey(91, "/other")
+            library.remember(key, Novel(key.url, "Story", Language.EN), many)
+            library.remember(other, Novel(other.url, "Other", Language.EN), chapters)
+            library.enqueueDownloads(linkedMapOf(key to many.map { it.url }, other to listOf("/c/1")))
+            val checks = BrowserChallenges()
+            val attempts = AtomicInteger()
+            val worker = DesktopDownloadWorker(library, Dispatchers.IO, { true }, { false }, { setOf(42L, 91L) },
+                fetch = { entry ->
+                    if (entry.key.novel == key && attempts.incrementAndGet() == 10) {
+                        assertEquals("/c/10", entry.key.url)
+                        throw java.io.IOException("wrapped", BrowserCheckRequired("https://example.org/check"))
+                    }
+                    pages
+                },
+                save = { repo, attempt, body -> check(repo.commit(attempt, body) is DownloadCommit.Committed) },
+                changed = {}, reportError = { error(it) }, challenges = checks, paceMillis = 1)
+            worker.start()
+            try {
+                awaitUntil { library.downloaded(ChapterKey(other, "/c/1")) == pages && worker.activeId == null }
+                assertEquals(10, attempts.get())
+                assertEquals(100, library.downloadQueue(0, null, true).queued)
+                assertEquals(0, library.downloadQueue(0, null, true).failed)
+                assertEquals("Waiting for Northstar verification", worker.notice(42, "Northstar"))
+                assertTrue(checks.state.value!!.retryable)
+                assertTrue(checks.retry())
+                assertFalse(checks.retry())
+                withTimeout(20_000) { while (library.downloadQueue(0, null, true).queued > 0) delay(20) }
+                assertEquals(110, attempts.get())
+                assertEquals(0, library.downloadQueue(0, null, true).failed)
+                assertNull(checks.state.value)
+            } finally {
+                worker.stop()?.join()
+                worker.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun immediateSecondCheckSlowsTheSourceAndReportsRateLimiting() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1")))
+            val checks = BrowserChallenges()
+            val attempts = AtomicInteger()
+            val worker = DesktopDownloadWorker(library, Dispatchers.IO, { true }, { false }, { sources },
+                fetch = {
+                    if (attempts.incrementAndGet() <= 2) throw BrowserCheckRequired("https://example.org/check")
+                    pages
+                },
+                save = { repo, attempt, body -> check(repo.commit(attempt, body) is DownloadCommit.Committed) },
+                changed = {}, reportError = { error(it) }, challenges = checks, paceMillis = 25)
+            worker.start()
+            try {
+                repeat(2) {
+                    awaitUntil { checks.state.value?.retryable == true }
+                    assertTrue(checks.retry())
+                }
+                assertTrue(worker.notice(42, "Northstar")!!.contains("limiting"))
+                delay(100)
+                assertEquals(2, attempts.get())
+                awaitUntil { library.downloaded(chapter("/c/1")) == pages }
+            } finally {
+                worker.stop()?.join()
+                worker.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun httpRetriesWaitForTheSourceAndRecover() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1")))
+            val requests = CopyOnWriteArrayList<Long>()
+            val next = worker(library) {
+                requests += System.nanoTime()
+                when (requests.size) {
+                    1 -> throw SourceHttpFailure(429, "1")
+                    2 -> throw SourceHttpFailure(503, null)
+                    else -> pages
+                }
+            }
+            next.start()
+            try {
+                awaitUntil { library.downloaded(chapter("/c/1")) == pages }
+                assertEquals(3, requests.size)
+                assertTrue(requests[1] - requests[0] >= 990_000_000)
+            } finally {
+                next.stop()?.join()
+                next.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun sourceTimeoutRetriesBeforeHoldingTheSource() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             remember(library)
             val unavailable = NovelKey(91L, "/unavailable")
@@ -176,7 +274,7 @@ class DownloadQueueTest {
             next.start()
             try {
                 awaitUntil { library.downloaded(chapter("/c/2")) == pages && !next.draining }
-                assertEquals(listOf("/c/1", "/c/2"), attempted.toList())
+                assertEquals(listOf("/c/1", "/c/1", "/c/1", "/c/2"), attempted.toList())
                 assertNull(library.activeAttempt(chapter("/c/1")))
                 val queue = library.downloadQueue(0, null, true)
                 assertEquals(1, queue.failed)
@@ -197,7 +295,7 @@ class DownloadQueueTest {
             remember(library)
             library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2", "/c/3")))
             val next = worker(library) { entry ->
-                if (entry.key.url == "/c/2") throw java.io.IOException("offline")
+                if (entry.key.url == "/c/2") throw ChapterDownloadUnavailable("Unavailable")
                 pages
             }
             next.start()
@@ -494,7 +592,7 @@ class DownloadQueueTest {
         fetch: suspend (QueuedDownload) -> List<NovelPage>,
     ) = DesktopDownloadWorker(library, Dispatchers.IO, { true }, { false }, { sources }, fetch,
         save = { repository, attempt, body -> check(repository.commit(attempt, body) is DownloadCommit.Committed) },
-        changed = {}, reportError = { error(it) }, concurrency = concurrency)
+        changed = {}, reportError = { error(it) }, concurrency = concurrency, retryMillis = 10)
 
     private suspend fun awaitUntil(check: () -> Boolean) = withTimeout(5_000) {
         while (!check()) delay(10)

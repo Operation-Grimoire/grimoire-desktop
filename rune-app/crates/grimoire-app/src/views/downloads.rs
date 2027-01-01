@@ -328,7 +328,12 @@ fn book_row(s: &State, c: &Colors, b: &NovelDownloads) -> El {
                                 .color(c.text_primary)
                                 .truncate(),
                         )
-                        .child(text(tally).font(META).color(c.text_secondary).truncate()),
+                        .child(
+                            text(b.notice.clone().unwrap_or(tally))
+                                .font(META)
+                                .color(c.text_secondary)
+                                .truncate(),
+                        ),
                 )
                 .child(
                     text(if expanded { "−" } else { "+" })
@@ -1149,6 +1154,44 @@ pub(super) mod tests {
             .or_default()
             .insert("chapter-0".into());
         s
+    }
+
+    #[test]
+    fn epub_and_held_source() {
+        let mut m = sample();
+        m.cloud = None;
+        let books = m.downloads.as_mut().unwrap();
+        for (n, state) in [Downloading, Failed].into_iter().enumerate() {
+            books[n].counts = [(state, 1)].into();
+            let ch = books[n].chapters.as_mut().unwrap();
+            ch.truncate(1);
+            ch[0].name = "Whole book · EPUB".into();
+            ch[0].error = (state == Failed).then(|| "The source timed out".into());
+        }
+        books.push(NovelDownloads {
+            source_id: "42".into(),
+            novel_url: "novel".into(),
+            title: TITLES[2].into(),
+            notice: Some("Waiting for Northstar verification".into()),
+            counts: [(Queued, 100)].into(),
+            ..Default::default()
+        });
+        let current = m.chapter_download.as_mut().unwrap();
+        current.chapter_title = "Whole book · EPUB".into();
+        current.total = 108;
+        m.download_queue.as_mut().unwrap().queued = 101;
+        let nodes = capture("epub-queue", scene(m, "en"), 1280, true);
+        for key in [
+            "downloads-cancel--100:book-0:chapter-0",
+            "downloads-retry--100:book-1:chapter-0",
+        ] {
+            assert!(nodes.iter().any(|n| n["key"] == key));
+        }
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.to_string().contains("Waiting for Northstar verification"))
+        );
     }
 
     #[test]

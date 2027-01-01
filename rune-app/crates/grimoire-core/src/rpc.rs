@@ -670,6 +670,8 @@ impl Rpc {
         self.send(json!({"id":id,"method":method,"params":params}))?;
         let seconds = if method.starts_with("bookLocker") {
             600
+        } else if method == "importBrowserCookies" {
+            120
         } else if method.starts_with("elevenLabs") {
             100
         } else {
@@ -751,6 +753,18 @@ mod tests {
             Incoming::State { .. }
         ));
     }
+    #[tokio::test(start_paused = true)]
+    async fn slow_browser_import_accepts_a_late_confirmation() {
+        let rpc = Rpc::connect(std::io::sink());
+        let reply = async {
+            tokio::time::sleep(Duration::from_secs(31)).await;
+            rpc.resolve(1, true, json!(2), None);
+        };
+        let (result, ()) =
+            tokio::join!(rpc.query::<usize>("importBrowserCookies", json!({})), reply);
+        assert_eq!(result, Ok(2));
+    }
+
     #[tokio::test]
     async fn multiplexes_out_of_order_errors_and_drains_on_exit() {
         let rpc = Rpc::connect(std::io::sink());

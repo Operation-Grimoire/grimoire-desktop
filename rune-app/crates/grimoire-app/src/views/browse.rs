@@ -1317,9 +1317,11 @@ fn catalog(s: &State, m: &ReaderState, t: &Theme, source: &BrowseSource) -> El {
         "catalog-{}-{:?}-{}",
         source.source_id, m.browse_mode, m.browse_query
     ));
-    if m.error.is_some() {
+    if let Some(error) = &m.error
+        && m.browser_challenge.is_none()
+    {
         body = body
-            .child(note(t, i.t("errors.actionFailed")).color(t.colors.danger))
+            .child(note(t, s.action_failure(error)).color(t.colors.danger))
             .child(button(
                 t,
                 "catalog-retry",
@@ -1327,7 +1329,7 @@ fn catalog(s: &State, m: &ReaderState, t: &Theme, source: &BrowseSource) -> El {
                 false,
                 |s| s.send(Command::Browse),
             ));
-    } else if m.novels.is_empty() {
+    } else if m.novels.is_empty() && m.browser_challenge.is_none() {
         let waiting = m.browse_mode == Some(BrowseMode::Search)
             && m.browse_query.is_empty()
             && !m.browse_filters.as_ref().is_some_and(|f| f.applied);
@@ -2169,9 +2171,41 @@ pub(super) fn filter_scene(s: &mut State, locale: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use grimoire_core::{BrowseFilters, GlobalSearch, SavedBook, SearchResult, SourceSettingField};
     use rune::Env;
     use serde_json::json as wire;
+
+    #[test]
+    fn catalogue_verification_shows_one_banner() {
+        for (capture, uncertain) in [("verify", false), ("verify-uncertain", true)] {
+            let mut s = State::default();
+            filter_scene(&mut s, "en");
+            s.browse.filters = None;
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.sources[0].web.as_mut().unwrap().site = "example.org".into();
+            m.error = Some("browser_check".into());
+            m.browser_challenge = Some(grimoire_core::BrowserChallenge {
+                url: "https://example.org/".into(),
+                site: "example.org".into(),
+                retryable: true,
+                error: m.error.clone(),
+            });
+            if uncertain {
+                s.failure = Some(s.i18n.t("sourceBrowser.unknown"));
+            }
+            let nodes = crate::views::updates::tests::capture(capture, s, 1280, false);
+            assert_eq!(
+                nodes.iter().filter(|n| n["key"] == "verify-source").count(),
+                1
+            );
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|n| n["key"] == "catalog-retry" || n["key"] == "model-error")
+            );
+        }
+    }
 
     #[test]
     fn directory_is_local_until_intent_and_mirrors_in_arabic() {

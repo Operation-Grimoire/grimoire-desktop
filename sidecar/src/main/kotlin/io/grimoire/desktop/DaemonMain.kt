@@ -336,6 +336,20 @@ internal fun runDaemon(
         }
         stopSyncFn = ::stopSync
 
+        // Imports and subsequent model commands stay FIFO without delaying independent RPCs.
+        var sourceTail: Job? = null
+        fun ordered(importing: Boolean, action: () -> Unit) {
+            val previous = sourceTail
+            if (!importing && previous?.isCompleted != false) {
+                action()
+                return
+            }
+            sourceTail = daemonScope.launch {
+                previous?.join()
+                action()
+            }
+        }
+
         while (true) {
             val line = readLine() ?: break
             if (line.isBlank()) continue
@@ -439,7 +453,7 @@ internal fun runDaemon(
             }
 
             if (method == "shutdown") {
-                runBlocking { sendLast() }
+                runBlocking { sourceTail?.join(); sendLast() }
                 stopSync()
                 runBlocking {
                     runCatching { activeModel.close() }
@@ -526,14 +540,25 @@ internal fun runDaemon(
             }
             if (method == "importBrowserCookies") {
                 // The window tells the user what was saved, so it needs the count of what the store took.
-                answer { importBrowserCookies(params, activeCookieStore, activeModel) }
+                ordered(importing = true) {
+                    answer {
+                        try {
+                            importBrowserCookies(params, activeCookieStore, activeModel)
+                        } catch (failure: Exception) {
+                            System.err.println("Browser import failed (${failure.javaClass.simpleName})")
+                            error("Browser import failed")
+                        }
+                    }
+                }
                 continue
             }
-            respond {
-                if (method == "setNetworkSettings") {
-                    configureNetwork(params)
-                } else if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
-                    dispatchMethod(method, params, activeModel, activePositionFlushes, activeCoverProxy, activeLibrary)
+            ordered(importing = false) {
+                respond {
+                    if (method == "setNetworkSettings") {
+                        configureNetwork(params)
+                    } else if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
+                        dispatchMethod(method, params, activeModel, activePositionFlushes, activeCoverProxy, activeLibrary)
+                    }
                 }
             }
         }
@@ -677,7 +702,7 @@ private fun BrowserChallenge.toJson(): JSONObject = JSONObject()
     .put("url", url)
     .put("site", site)
     .put("retryable", retryable)
-    .put("error", error ?: JSONObject.NULL)
+    .put("error", error?.let { "browser_check" } ?: JSONObject.NULL)
 
 private fun SourceFailure.toJson(): JSONObject = JSONObject()
     .put("kind", kind.name)
@@ -1138,7 +1163,13 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)
     .put("offline", offline)
-    .put("error", error ?: JSONObject.NULL)
+    .put("error", error?.let { message ->
+        when (message) {
+            "Incorrect hidden categories PIN", "The hidden categories PIN changed on another device. Enter the new PIN",
+            "browser_check", "timeout", "connection", "offline", "source_unavailable" -> message
+            else -> if (HTTP_STATUS.containsMatchIn(message)) "source_unavailable" else "action_failed"
+        }
+    } ?: JSONObject.NULL)
     .put("sourceName", sourceName ?: JSONObject.NULL)
     .put("historyRecording", historyRecording && !recoveryOpen)
     .put("hasHiddenShelves", hasHiddenShelves)
@@ -1556,6 +1587,7 @@ private fun NovelDownloads.toJson(): JSONObject {
         .put("novelUrl", book.key.url)
         .put("title", novel.title)
         .put("thumbnailUrl", novel.thumbnailUrl ?: JSONObject.NULL)
+        .put("notice", notice)
         .put("counts", JSONObject()
             .put("DOWNLOADING", counts.downloading)
             .put("QUEUED", counts.queued)

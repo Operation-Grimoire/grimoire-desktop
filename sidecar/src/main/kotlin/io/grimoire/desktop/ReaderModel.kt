@@ -45,6 +45,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -543,7 +544,12 @@ class ReaderModel(
         changed = ::publishDownloadQueue,
         reportError = { message -> mutable.update { it.copy(error = message) } },
         concurrency = { state.value.downloadConcurrency },
-        ended = { entry -> synchronized(pendingImages) { pendingImages.remove(entry.id) } },
+        challenges = challenges,
+        epub = ::downloadSourceEpub,
+        ended = { entry ->
+            synchronized(pendingImages) { pendingImages.remove(entry.id) }
+            if (entry.key.url == SOURCE_EPUB) finishEpubListing(entry.key.novel)
+        },
     )
 
     internal fun startDownloads() = downloadWorker.start()
@@ -571,7 +577,11 @@ class ReaderModel(
             running = if (queue.paused || !networkEnabled.get()) emptyList() else queue.actives,
             opened = openedDownloads,
             includeHidden = canSeeHidden,
-        )
+        ).map { row ->
+            val id = row.book.key.sourceId
+            val name = snapshot.sources.firstOrNull { it.sourceId == id }?.name ?: "source"
+            if (row.counts.queued > 0) row.copy(notice = downloadWorker.notice(id, name)) else row
+        }
         val live = liveSources(snapshot.sources)
         val openBookSourceName = snapshot.book?.takeIf { it.key.sourceId != ANDROID_LOCAL_SOURCE_ID }?.let { open ->
             live.firstOrNull { it.sourceId == open.key.sourceId }?.name ?: resolveSourceName(open.key)
@@ -589,7 +599,10 @@ class ReaderModel(
             downloadQueue = queue,
             downloads = downloads,
             chapterDownload = download,
-            bookDownloadStatuses = bookStatuses,
+            bookDownloadStatuses = bookStatuses - SOURCE_EPUB,
+            chapterListing = if (bookStatuses[SOURCE_EPUB] == QueuedDownloadStatus.QUEUED && snapshot.book != null)
+                snapshot.chapterListing + (snapshot.book.key to ChapterListing(loading = true, sourceName = openBookSourceName))
+            else snapshot.chapterListing,
             lastDownloadRun = downloadWorker.lastRun,
         )
         if (canSeeHidden) return withQueue.copy(hasHiddenShelves = hiddenIds.isNotEmpty())
@@ -1712,7 +1725,7 @@ class ReaderModel(
                 if (closing.get() || state.value.quickView?.id != preview.id) return
                 // The browser check card explains itself behind the sheet, so the sheet makes way for it.
                 if (challenges?.failed(failure) { retryQuickView(preview) } == true) {
-                    mutable.update { it.copy(quickView = null, error = message) }
+                    mutable.update { it.copy(quickView = null, error = "browser_check") }
                 } else show { it.copy(loading = false, error = message) }
             }
         }
@@ -2451,8 +2464,7 @@ class ReaderModel(
         val source = loaded.source
         if (source is EpubSource) {
             // Refreshing a whole-book novel downloads the book again: chapters keep their read state.
-            downloadSourceEpub(current.key, source, claimed = true)
-            publishUpdateResults(current.key)
+            enqueueEpub(current.key)
             return@operate
         }
         check(hasChapterList(source)) { "This source's chapter list is unsupported" }
@@ -2563,11 +2575,11 @@ class ReaderModel(
         }
     }
 
-    /** Replaces the file of the source EPUB at [key]; the chapter open in the reader follows. Callers hold the operation, or [claimed] is false. */
-    private suspend fun replaceSource(key: NovelKey, claimed: Boolean, replace: () -> SavedBook?): SavedBook? {
+    /** Replaces the file of the source EPUB at [key]; the chapter open in the reader follows. */
+    private suspend fun replaceSource(key: NovelKey, replace: () -> SavedBook?): SavedBook? {
         fun reading() = state.value.let { it.view == View.READER && !it.recoveryOpen && it.book?.key == key && it.chapter != null }
         if (!reading()) return replace().also { publishMoved() }
-        if (!claimed) claimDownloadCommit()
+        claimDownloadCommit()
         val current = state.value
         val previous = current.checkpointLoad.takeIf { reading() }
         try {
@@ -2587,7 +2599,7 @@ class ReaderModel(
             return book
         } finally {
             resumeClaimedReader(previous)
-            if (!claimed) releaseBusy()
+            releaseBusy()
         }
     }
 
@@ -2615,10 +2627,13 @@ class ReaderModel(
     }
 
     /**
-     * Downloads the book [source] delivers for [key] and stores its chapters, read with the importer's
+     * Downloads the book the source delivers for [entry] and stores its chapters, read with the importer's
      * parser and limits (Android's `downloadBook`). The bytes are held only while they are read.
      */
-    private suspend fun downloadSourceEpub(key: NovelKey, source: EpubSource, claimed: Boolean = false): SavedBook {
+    private suspend fun downloadSourceEpub(entry: QueuedDownload) {
+        val key = entry.key.novel
+        requireVisible(key)
+        val source = extensionFor(key.sourceId)?.source as? EpubSource ?: error("Missing EPUB source")
         val stored = library.book(key) ?: error("This novel is no longer available")
         val account = if (library.autoUploadSourceBooks()) syncHook.account() else null
         // Some listings already identify the file. Other sources can resolve a different
@@ -2633,12 +2648,37 @@ class ReaderModel(
             chapterListNovel(novel, source.getNovelDetails(novel))
         }
         val bytes = source.getEpub(download)
-        return withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
+            val context = currentCoroutineContext()
             withSourceFile(bytes) { file ->
-                replaceSource(key, claimed) { library.keepSourceEpub(key, file, stored.effectiveNovel().title, System.currentTimeMillis(), account) }
+                replaceSource(key) {
+                    library.keepSourceEpub(key, file, stored.effectiveNovel().title, System.currentTimeMillis(), account) {
+                        context.ensureActive()
+                        library.finishEpub(entry)
+                    }
+                }
             }
+        } ?: error("This novel is no longer available")
+        publishUpdateResults(key)
+    }
+
+    private fun enqueueEpub(key: NovelKey) {
+        requireVisible(key)
+        library.enqueueEpub(key)
+        challenges?.remind()
+        publishDownloadQueue()
+        downloadWorker.wake()
+    }
+
+    private fun finishEpubListing(key: NovelKey) {
+        if (closing.get() || key !in state.value.chapterListing) return
+        val entry = library.novelQueue(key).firstOrNull { it.key.url == SOURCE_EPUB }
+        if (entry?.status == QueuedDownloadStatus.QUEUED) return
+        mutable.update { st ->
+            val listing = st.chapterListing[key] ?: return@update st
+            st.copy(chapterListing = if (entry == null) st.chapterListing - key else
+                st.chapterListing + (key to listing.copy(loading = false, error = entry.error)))
         }
-            ?: error("This novel is no longer available")
     }
 
     fun downloadChapters(chapterUrls: List<String>) = operate {
@@ -2649,11 +2689,13 @@ class ReaderModel(
 
     private fun enqueueDownloads(chapters: Map<NovelKey, List<String>>, addToLibrary: Boolean = false) {
         library.enqueueDownloads(chapters, addToLibrary)
+        challenges?.remind()
         publishDownloadQueue()
         downloadWorker.wake()
     }
 
     fun showDownloads() {
+        challenges?.remind()
         synchronized(operationLock) {
             if (closing.get()) return
             if (state.value.busy) {
@@ -2697,6 +2739,7 @@ class ReaderModel(
         val ids = queuedIn(targets, states).toSet()
         library.cancelDownloads(ids.toList(), state.value.hiddenShelvesUnlocked)
         downloadWorker.interruptWhere { it.id in ids }
+        afterCancellation()
         publishDownloadQueue()
         downloadWorker.wake()
     }
@@ -2745,7 +2788,7 @@ class ReaderModel(
 
     fun pauseDownloads(paused: Boolean) {
         library.setDownloadsPaused(paused)
-        if (paused) downloadWorker.interrupt()
+        if (paused) downloadWorker.interrupt() else challenges?.remind()
         publishDownloadQueue()
         downloadWorker.wake()
     }
@@ -2758,8 +2801,15 @@ class ReaderModel(
         downloadWorker.wake()
     }
 
+    private fun afterCancellation() {
+        downloadWorker.pruneHolds()
+        state.value.chapterListing.filterValues { it.loading }.keys
+            .filter { extensionFor(it.sourceId)?.source is EpubSource }.forEach(::finishEpubListing)
+    }
+
     fun cancelQueuedDownload(id: Long) {
         if (library.cancelDownload(id, state.value.hiddenShelvesUnlocked)) downloadWorker.interrupt(id)
+        afterCancellation()
         publishDownloadQueue()
         downloadWorker.wake()
     }
@@ -2785,6 +2835,7 @@ class ReaderModel(
         val unlocked = state.value.hiddenShelvesUnlocked
         downloadWorker.interruptWhere { unlocked || !library.isHiddenBook(it.key.novel) }
         library.cancelAllDownloads(state.value.hiddenShelvesUnlocked)
+        afterCancellation()
         publishDownloadQueue()
     }
 
@@ -3304,14 +3355,15 @@ class ReaderModel(
             )
             mutable.update { it.copy(chapterListing = it.chapterListing + (key to listing), error = if (start) null else it.error) }
             if (!start) return
+            if (wholeBook) {
+                enqueueEpub(key)
+                return
+            }
             launchRefresh {
                 var outcome: RefreshOutcome? = null
                 var error: String? = null
                 try {
-                    outcome = if (source is EpubSource) {
-                        downloadSourceEpub(key, source)
-                        RefreshOutcome.Updated(0)
-                    } else updater.refreshOne(key, onlyUnlisted = true)
+                    outcome = updater.refreshOne(key, onlyUnlisted = true)
                     if (outcome == RefreshOutcome.Failed) {
                         error = library.updateIssues().firstOrNull { it.key == key }?.message ?: "The source could not be read"
                     }
@@ -4714,7 +4766,15 @@ class ReaderModel(
                     resumeClaimedReader(previous)
                     // After Verify in browser, the same action runs again with the new cookies.
                     challenges?.failed(failure) { retryOperation(retireReader, action) }
-                    val message = failure.message ?: failure.javaClass.simpleName
+                    val snapshot = state.value
+                    val sourceId = snapshot.book?.key?.sourceId ?: snapshot.browseSource
+                    val host = (browserCheckOf(failure)?.url ?: snapshot.sources.firstOrNull {
+                        it.sourceId == sourceId
+                    }?.web?.baseUrl)?.toHttpUrlOrNull()?.host
+                    logSourceFailure(failure, host)
+                    // An IOException may also be local (for example, a corrupt ZIP).
+                    // Preserve local validation messages in the model. The wire only sends safe codes.
+                    val message = networkCategory(failure) ?: failure.message ?: failure.javaClass.simpleName
                     failedError = message
                     mutable.update { it.copy(error = message) }
                 }

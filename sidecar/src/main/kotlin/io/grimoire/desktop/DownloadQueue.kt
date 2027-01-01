@@ -38,6 +38,8 @@ data class DownloadQueueSnapshot(
     val active: QueuedDownload? get() = actives.firstOrNull()
 }
 
+// Reserved queue key for an entire file, never sent to the extension as a chapter.
+internal const val SOURCE_EPUB = "grimoire:download:whole-epub"
 internal const val DOWNLOAD_QUEUE_PAGE_SIZE = 40
 internal class ChapterDownloadUnavailable(message: String) : Exception(message)
 
@@ -64,6 +66,10 @@ internal class DesktopDownloadWorker(
     private val concurrency: () -> Int = { 1 },
     /** Called once a download has ended, whether it was saved, failed or was cancelled. */
     private val ended: (QueuedDownload) -> Unit = {},
+    private val challenges: BrowserChallenges? = null,
+    private val epub: suspend (QueuedDownload) -> Unit = { error("No EPUB source") },
+    private val paceMillis: Long = 1500,
+    private val retryMillis: Long = 2000,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
@@ -87,6 +93,94 @@ internal class DesktopDownloadWorker(
     /** The oldest entry downloading now. */
     val activeEntry: QueuedDownload? get() = activeEntries.firstOrNull()
     val activeId: Long? get() = activeEntry?.id
+
+    private data class Gate(
+        val verifying: Boolean = false,
+        val limited: Boolean = false,
+        val verifiedAt: Long? = null,
+        val failures: Int = 0,
+        val until: Long = 0,
+    )
+    private val gates = java.util.concurrent.ConcurrentHashMap<Long, Gate>()
+
+    fun notice(source: Long, name: String): String? {
+        val gate = gates[source] ?: return null
+        return when {
+            gate.verifying && gate.limited -> "Source is rate limiting requests. Waiting for $name verification"
+            gate.verifying -> "Waiting for $name verification"
+            gate.limited && gate.until > now() -> "$name is limiting requests. Retrying later."
+            gate.failures > 0 -> "Waiting to retry $name"
+            else -> null
+        }
+    }
+
+    private val startedAt = System.nanoTime()
+    private fun now() = (System.nanoTime() - startedAt) / 1_000_000
+
+    private fun defer(source: Long, gate: Gate, wait: Long) {
+        val bounded = wait.coerceAtMost(Long.MAX_VALUE / 2)
+        gates[source] = gate.copy(until = now() + bounded)
+        scope.launch { delay(bounded); wake() }
+        changed()
+    }
+
+    private fun holdForCheck(source: Long, failure: Throwable): Boolean {
+        val checks = challenges ?: return false
+        val previous = gates[source]
+        if (previous?.verifying == true) return true
+        val repeated = previous?.verifiedAt?.let { now() - it < 60_000 } == true
+        gates[source] = Gate(verifying = true, limited = repeated)
+        return checks.hold(source, failure) {
+            defer(source, Gate(verifiedAt = now(), limited = repeated), if (repeated) paceMillis * 20 else paceMillis)
+        }.also { if (!it) gates.remove(source) }
+    }
+
+    /** Failure delays consume no download slot. A long cooldown follows each exhausted retry budget. */
+    @Synchronized private fun retryLater(entry: QueuedDownload, failure: Throwable): Boolean {
+        val source = entry.key.novel.sourceId
+        if (browserCheckOf(failure) != null) return holdForCheck(source, failure)
+        if (gates[source]?.verifying == true) return true
+        // Repeating a whole file may consume a download quota. Only retry it on request.
+        if (entry.key.url == SOURCE_EPUB) return false
+        val status = failure.causes().filterIsInstance<SourceHttpFailure>().firstOrNull()
+        val code = status?.status ?: failure.causes().firstNotNullOfOrNull {
+            it.message?.let(HTTP_STATUS::find)?.groupValues?.get(1)?.toIntOrNull()
+        }
+        if (code != null) {
+            if (code != 408 && code != 429 && code !in 500..599) return false
+        } else if (sourceCategory(failure) !in setOf("offline", "connection", "timeout")) return false
+        val gate = gates[source] ?: Gate()
+        val failures = if (gate.failures >= 3 && gate.until <= now()) 1 else gate.failures + 1
+        val exhausted = failures >= 3
+        val wait = maxOf(status?.delayMillis ?: 0, retryMillis * if (exhausted) 30 else failures,
+            gate.until - now())
+        defer(source, gate.copy(failures = failures, limited = code == 429), wait)
+        return !exhausted
+    }
+
+    @Synchronized private fun sourceSucceeded(source: Long) {
+        val gate = gates[source] ?: return
+        if (gate.verifying || gate.until > now()) return
+        if (gate.verifiedAt != null) defer(source, Gate(verifiedAt = gate.verifiedAt), paceMillis)
+        else gates.remove(source)
+    }
+
+    private fun available(): Set<Long> {
+        val running = activeEntries.mapTo(HashSet()) { it.key.novel.sourceId }
+        return sources().filterTo(HashSet()) { source ->
+            val gate = gates[source]
+            gate == null || (!gate.verifying && gate.until <= now() && source !in running)
+        }
+    }
+
+    /** A cancelled batch cannot strand the next one behind a stale verification. */
+    @Synchronized fun pruneHolds() {
+        if (gates.isEmpty()) return
+        val queued = library.queuedNovels().filterValues { it.queued > 0 }.keys.mapTo(HashSet()) { it.sourceId }
+        for ((source, gate) in gates) {
+            if (source !in queued && gate.verifying && gates.remove(source, gate)) challenges?.forget(source)
+        }
+    }
 
     @Synchronized fun start() {
         if (drain?.isActive == true) return
@@ -113,11 +207,11 @@ internal class DesktopDownloadWorker(
             while (online()) {
                 val limit = concurrency().coerceIn(DOWNLOAD_CONCURRENCY_RANGE)
                 if (active.size >= limit) return
-                val availableSources = sources()
+                val availableSources = available()
                 val allowHidden = includeHidden()
                 val entry = library.nextDownload(availableSources, allowHidden, exclude = synchronized(active) { active.keys.toSet() } + stalled)
                 if (entry == null) {
-                    if (active.isEmpty() && library.clearIdleDownloadProgress(availableSources, allowHidden)) changed()
+                    if (active.isEmpty() && library.clearIdleDownloadProgress(sources(), allowHidden)) changed()
                     break
                 }
                 if (!draining) {
@@ -133,7 +227,11 @@ internal class DesktopDownloadWorker(
             log("Download queue stopped", failure)
             reportError("Could not continue downloads")
         }
-        if (active.isEmpty()) finishRun()
+        // A paced drain is still one run between chapters.
+        if (active.isEmpty()) {
+            val delayed = gates.filterValues { !it.verifying && it.until > now() }.keys
+            if (delayed.isEmpty() || !online() || library.nextDownload(delayed, includeHidden()) == null) finishRun()
+        }
     }
 
     private fun finishRun() {
@@ -176,11 +274,14 @@ internal class DesktopDownloadWorker(
                 log("Download queue stopped", failure)
                 reportError("Could not continue downloads")
             } finally {
-                ended(entry)
-                active.remove(entry.id)
-                changed()
-                // A slot is free: start the next entry, or close the run.
-                wake()
+                try {
+                    ended(entry)
+                } finally {
+                    active.remove(entry.id)
+                    changed()
+                    // A slot is free: start the next entry, or close the run.
+                    wake()
+                }
             }
         }
         active[entry.id] = Active(entry, job)
@@ -195,27 +296,47 @@ internal class DesktopDownloadWorker(
         var saved = false
         try {
             if (!online()) return
+            if (entry.key.url == SOURCE_EPUB) {
+                epub(entry)
+                sourceSucceeded(entry.key.novel.sourceId)
+                runSaved.incrementAndGet()
+                return
+            }
             attempt = downloads.claim(entry.key) ?: run {
                 if (library.failQueuedDownload(entry.id, "Chapter is unavailable or locked", entry.key.url)) runFailed.incrementAndGet()
                 return
             }
-            val pages = fetch(entry) ?: return
+            val pages = DownloadResponse.track { fetch(entry) } ?: return
             fetched = true
             currentCoroutineContext().ensureActive()
             save(downloads, attempt, pages)
             saved = true
+            sourceSucceeded(entry.key.novel.sourceId)
             runSaved.incrementAndGet()
         } catch (fatal: VirtualMachineError) {
             throw fatal
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
-            log("Download failed for chapter ${entry.id}", failure)
+            logSourceFailure(failure)
             if (online()) {
+                if (!fetched && retryLater(entry, failure)) return
                 val reason = when {
+                    entry.key.url == SOURCE_EPUB -> {
+                        val category = sourceCategory(failure)
+                        reportError(category)
+                        when {
+                            category == "timeout" -> "The source timed out"
+                            category == "offline" -> "Check your internet connection"
+                            category == "connection" -> "Could not reach the source"
+                            failure.message == "The source's file is not a valid EPUB" -> "The source could not be read: The source's file is not a valid EPUB"
+                            else -> "The source could not provide this EPUB"
+                        }
+                    }
                     fetched -> "Could not save this chapter locally"
                     failure is ChapterDownloadUnavailable -> checkNotNull(failure.message)
                     failure is TimeoutCancellationException || failure is SocketTimeoutException -> "The source timed out"
                     failure is CancellationException -> "The source interrupted the chapter download"
+                    failure is SourceHttpFailure -> "The source is unavailable (HTTP ${failure.status})"
                     failure is IOException -> "Could not reach the source"
                     else -> "The source could not load this chapter"
                 }
@@ -230,5 +351,5 @@ internal class DesktopDownloadWorker(
     }
 
     private fun log(message: String, failure: Throwable) =
-        System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING, message, failure)
+        System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING, "$message (${failure.javaClass.simpleName})")
 }

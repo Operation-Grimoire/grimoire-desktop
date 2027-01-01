@@ -129,16 +129,34 @@ internal class CloudAuthService(
             lock.withLock {
                 ensureActive()
                 pending = null
-                try {
-                    store.write(located.encode())
-                    // After the write: if this fails, the next start removes the new session, and never restores an old one.
-                    markPending(false)
-                    install(located)
-                } catch (_: Exception) {
-                    shown.value = CloudIdentity(error = "storage")
+                val saved = saveSession(located.encode())
+                // A stale sign-out marker would discard even a successful write on restart.
+                val persistent = try {
+                    markPending(!saved)
+                    saved
+                } catch (failure: Exception) {
+                    log("Cloud sign-in could not update the sign-out marker (${failure.javaClass.simpleName})")
+                    false
                 }
+                install(located, temporary = !persistent)
             }
         }
+    }
+
+    private suspend fun saveSession(payload: String): Boolean {
+        repeat(2) { attempt ->
+            try {
+                store.write(payload)
+                return true
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                log("Cloud sign-in could not confirm the session write (${failure.javaClass.simpleName})")
+                // A keyring may have committed even though its reply missed the deadline.
+                if (runCatching { store.read() }.getOrNull() == payload) return true
+            }
+            if (attempt == 0) kotlinx.coroutines.delay(250)
+        }
+        return false
     }
 
     private suspend fun authorize(): CloudCredentials {
@@ -205,13 +223,13 @@ internal class CloudAuthService(
                     // Signed out, or someone else signed in, meanwhile.
                     if (signedIn.value !== session) return@withLock
                     val located = session.credentials.withCell(cell)
-                    try {
+                    if (!session.temporary) try {
                         store.write(located.encode())
                     } catch (_: Exception) {
                         // Used all the same; the next start asks again.
                         log("Cloud sync could not keep the account's cell")
                     }
-                    install(located, discoveredFrom = session.endpoint)
+                    install(located, discoveredFrom = session.endpoint, temporary = session.temporary)
                 }
             }
         } finally {
@@ -223,14 +241,15 @@ internal class CloudAuthService(
         current.endpoint == previous || (current === signedIn.value && current is NativeSession &&
             current.discoveredFrom == previous && previous == endpoint)
 
-    private fun install(credentials: CloudCredentials, discoveredFrom: String? = null) {
-        signedIn.value = NativeSession(credentials, discoveredFrom)
-        shown.value = CloudIdentity(credentials.email, credentials.name)
+    private fun install(credentials: CloudCredentials, discoveredFrom: String? = null, temporary: Boolean = false) {
+        signedIn.value = NativeSession(credentials, discoveredFrom, temporary)
+        shown.value = CloudIdentity(credentials.email, credentials.name, error = if (temporary) "temporary" else null)
     }
 
     private inner class NativeSession(
         @Volatile var credentials: CloudCredentials,
         val discoveredFrom: String?,
+        val temporary: Boolean,
     ) : SyncSession {
         override val accountId = credentials.sub
         override val email = credentials.email
@@ -263,7 +282,7 @@ internal class CloudAuthService(
                         }
                         return@withLock null
                     }
-                    store.write(renewed.encode())
+                    if (!temporary) store.write(renewed.encode())
                     credentials = renewed
                     renewed.idToken
                 }

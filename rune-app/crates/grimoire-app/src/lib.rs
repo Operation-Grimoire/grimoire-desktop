@@ -174,6 +174,10 @@ impl State {
     }
     fn action_failure(&self, message: &str) -> String {
         self.i18n.t(match message {
+            "offline" => "errors.offline",
+            "timeout" => "errors.timeout",
+            "connection" => "errors.connection",
+            "source_unavailable" => "errors.sourceUnavailable",
             "Incorrect hidden categories PIN" => "hidden.incorrectPin",
             "The hidden categories PIN changed on another device. Enter the new PIN" => {
                 "hidden.pinChangedElsewhere"
@@ -791,6 +795,20 @@ mod tests {
         assert!(s.error);
         s.dismiss_error();
         assert!(!s.error);
+    }
+
+    #[test]
+    fn source_errors_explain_how_to_recover() {
+        let s = State::default();
+        for (code, key) in [
+            ("timeout", "errors.timeout"),
+            ("connection", "errors.connection"),
+            ("offline", "errors.offline"),
+            ("source_unavailable", "errors.sourceUnavailable"),
+        ] {
+            assert_eq!(s.action_failure(code), s.i18n.t(key));
+            assert_ne!(s.action_failure(code), s.i18n.t("errors.actionFailed"));
+        }
     }
 
     #[test]

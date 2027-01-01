@@ -365,6 +365,30 @@ class EpubSourceTest {
     }
 
     @Test
+    fun timedOutMirrorIsQueuedOutsideBusyAndCanBeRetriedOrCancelled() = opened { model, library ->
+        val key = pulled(model, library)
+        System.getProperties()[BYTES] = "timeout"
+        model.refreshBook()
+        model.await { !it.busy && it.error == "timeout" }
+        val failed = withTimeout(5000) {
+            while (library.novelQueue(key).singleOrNull()?.status != QueuedDownloadStatus.FAILED) delay(10)
+            library.novelQueue(key).single()
+        }
+        assertEquals(SOURCE_EPUB, failed.key.url)
+        assertEquals("The source timed out", failed.error)
+        model.showDownloads()
+        model.await { !it.busy && it.view == View.DOWNLOADS }
+        model.openDownloadChapters(setOf(key))
+        assertEquals("Whole book · EPUB", model.clientState().downloads!!.single().chapters!!.single().name)
+        model.pauseDownloads(true)
+        model.retryQueuedDownload(failed.id)
+        assertEquals(QueuedDownloadStatus.QUEUED, library.novelQueue(key).single().status)
+        model.cancelQueuedDownload(failed.id)
+        assertTrue(library.novelQueue(key).isEmpty())
+        assertEquals(1, calls())
+    }
+
+    @Test
     fun aCorruptFileIsReportedAndStoresNothing() = opened { model, library ->
         val key = pulled(model, library)
         serve("not a zip at all".toByteArray())
@@ -623,6 +647,8 @@ class EpubSourceTest {
                 public Object getEpub(Novel novel, Continuation<? super byte[]> completion) {
                     ((AtomicInteger) System.getProperties().get("$CALLS")).incrementAndGet();
                     System.getProperties().put("$ASKED", novel.getUrl());
+                    if ("timeout".equals(System.getProperties().get("$BYTES")))
+                        throw new RuntimeException(new java.net.SocketTimeoutException());
                     return (byte[]) System.getProperties().get("$BYTES");
                 }
             }

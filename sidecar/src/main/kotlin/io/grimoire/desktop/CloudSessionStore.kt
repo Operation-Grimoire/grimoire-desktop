@@ -14,7 +14,7 @@ internal interface CloudSessionStore {
     /** The stored session, or null when there is none. It never deletes one it cannot read. */
     fun read(): String?
 
-    /** Replaces the stored session as a whole: after a failure or a crash the old one is still there. */
+    /** Replaces the stored session as a whole. A timed-out reply may follow a successful replacement. */
     fun write(payload: String)
 
     /** Removes the stored session, readable or not. Does nothing when there is none. */
