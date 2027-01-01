@@ -582,6 +582,9 @@ class DesktopLibraryMirror(
         var markedAt: Long? = null
         var placedAt: Long? = null
 
+        /** The last note of a place. */
+        var placedId = 0L
+
         /** The address of the chapter opened last, of a [RESUME] note that names one. */
         var opened: String? = null
 
@@ -630,7 +633,10 @@ class DesktopLibraryMirror(
             }
             note.at = maxOf(note.at, row.long(2)!!)
             if (field == READ || field == ASKED) note.markedAt = maxOf(note.markedAt ?: 0L, row.long(2)!!)
-            if (field == PROGRESS) note.placedAt = maxOf(note.placedAt ?: 0L, row.long(2)!!)
+            if (field == PROGRESS) {
+                note.placedAt = maxOf(note.placedAt ?: 0L, row.long(2)!!)
+                note.placedId = maxOf(note.placedId, row.long(7)!!)
+            }
             notes[key] = note
         }
         return notes.values
@@ -967,7 +973,7 @@ class DesktopLibraryMirror(
         ) { true }.isNotEmpty()
 
         suspend fun take(note: Note) = when {
-            note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at, note.markedAt, note.placedAt)
+            note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at, note.markedAt, note.placedAt, note.placedId)
             note.kind == RESUME && note.novel != null -> resumed(note.novel, note.opened, note.at, note.openedId, note.openedElsewhere, signIn = SignIns.has(sql, note.novel.sourceId, note.novel.url))
             note.novel != null -> novelChanged(note.novel, note.fields, note.at)
             note.category != null -> categoryChanged(note.category, note.at)
@@ -1457,7 +1463,9 @@ class DesktopLibraryMirror(
             return id
         }
 
-        suspend fun chapterChanged(key: ChapterKey, fields: Set<String>, at: Long, markedAt: Long? = null, placedAt: Long? = null) {
+        suspend fun chapterChanged(
+            key: ChapterKey, fields: Set<String>, at: Long, markedAt: Long? = null, placedAt: Long? = null, placedId: Long = 0L,
+        ) {
             if (!synced(key.novel)) return
             if (novelRow(key.novel)?.inLibrary != true || key.url !in chapterList(key.novel)) return
             // What the reader did since the chapter came to its address is later than what it came with.
@@ -1466,7 +1474,10 @@ class DesktopLibraryMirror(
             }
             val novelId = syncNovelId(key.novel)!!
             // A place from before the book was taken out, not collected until it came back, has the time it had then.
-            if (PROGRESS in fields && ENTERED !in fields && NEW !in fields && placesBefore(key, chapterProgress(key)).isNotEmpty()) {
+            val before = if (PROGRESS in fields) placesBefore(key, chapterProgress(key)).filter { placedId <= it.note } else emptyList()
+            // Moved in since: also where that ends at the same place, it is a new one.
+            if (PROGRESS in fields && before.isEmpty()) forgetPlacesBefore(key)
+            if (before.isNotEmpty() && ENTERED !in fields && NEW !in fields) {
                 val since = fields - PROGRESS - BACKFILL
                 sayBefore(novelId, key, since)
                 if (since.isNotEmpty()) chapterChanged(novelId, chapterRow(key), since, at)
@@ -1510,6 +1521,14 @@ class DesktopLibraryMirror(
         private fun wasUnsent(key: ChapterKey, place: Double): Boolean = placesUnsent.getOrPut(key.novel) {
             UnsentPlaces.of(sql, key.novel).mapNotNull { kept -> urlOf(key.novel, kept)?.let { it to kept } }.groupBy({ it.first }, { it.second })
         }[key.url].orEmpty().any { samePlace(it.fraction, place) }
+
+        private fun forgetPlacesBefore(key: ChapterKey) {
+            placesBefore(key, null)
+            val all = placesBefore.getValue(key.novel)
+            val gone = all[key.url] ?: return
+            RetainedPlaces.forget(sql, key.novel, gone.mapTo(HashSet()) { it.url })
+            placesBefore[key.novel] = all - key.url
+        }
 
         /** Whether the chapter has a read state of its own here, as one has that was marked. */
         private fun hasReadState(key: ChapterKey): Boolean = sql.query(

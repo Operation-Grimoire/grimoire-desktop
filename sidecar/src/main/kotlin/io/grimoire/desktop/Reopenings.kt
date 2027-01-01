@@ -181,8 +181,8 @@ internal object OutsideLibrary {
     fun settle(sql: SyncSql, key: NovelKey) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(name(key)))
 }
 
-/** A place in the chapter at [url], with the last opening of the chapter when it was kept. */
-internal class KeptPlace(val url: String, val fraction: Double, val openedAt: Long?, val title: String?)
+/** A place in the chapter at [url], with the last opening of the chapter when it was kept, and the last [note] of sync until then. */
+internal class KeptPlace(val url: String, val fraction: Double, val openedAt: Long?, val title: String?, val note: Long)
 
 /** Places of a book as they were once, in `settings` under [prefix]. */
 internal sealed class KeptPlaces(private val prefix: String) {
@@ -191,18 +191,29 @@ internal sealed class KeptPlaces(private val prefix: String) {
     /** Keeps the places in the book at [key], or [only] those. One that is the same as when it was kept before keeps its time. */
     fun keep(sql: SyncSql, key: NovelKey, only: Set<String>? = null) {
         val before = of(sql, key).associateBy { it.url }
+        // Counts on when notes are taken out.
+        val note = sql.query("SELECT seq FROM sqlite_sequence WHERE name = 'sync_changes'") { it.long(0)!! }.firstOrNull() ?: 0L
         val now = sql.query(
             """SELECT p.chapter_url, p.fraction, h.opened_at, h.chapter_title FROM chapter_progress p LEFT JOIN opened_history h
                ON h.source_id = p.source_id AND h.novel_url = p.novel_url AND h.chapter_url = p.chapter_url
                WHERE p.source_id = ? AND p.novel_url = ?""", listOf(key.sourceId, key.url),
-        ) { KeptPlace(it.text(0)!!, it.double(1)!!, it.long(2), it.text(3)) }.filter { only == null || it.url in only }
+        ) { KeptPlace(it.text(0)!!, it.double(1)!!, it.long(2), it.text(3), note) }.filter { only == null || it.url in only }
             .map { place -> before[place.url]?.takeIf { it.fraction == place.fraction } ?: place }
         val urls = now.mapTo(HashSet()) { it.url }
-        val all = now + before.values.filter { it.url !in urls }
-        if (all.isEmpty()) return
+        write(sql, key, now + before.values.filter { it.url !in urls })
+    }
+
+    /** The reader moved in the chapters at [urls] since. */
+    fun forget(sql: SyncSql, key: NovelKey, urls: Set<String>) = write(sql, key, of(sql, key).filter { it.url !in urls })
+
+    private fun write(sql: SyncSql, key: NovelKey, all: List<KeptPlace>) {
+        if (all.isEmpty()) return sql.execute("DELETE FROM settings WHERE name = ?", listOf(name(key)))
         sql.execute(
             "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)",
-            listOf(name(key), JSONArray(all.map { JSONArray(listOf(it.url, it.fraction, it.openedAt ?: JSONObject.NULL, it.title ?: JSONObject.NULL)) }).toString()),
+            listOf(
+                name(key),
+                JSONArray(all.map { JSONArray(listOf(it.url, it.fraction, it.openedAt ?: JSONObject.NULL, it.title ?: JSONObject.NULL, it.note)) }).toString(),
+            ),
         )
     }
 
@@ -211,7 +222,7 @@ internal sealed class KeptPlaces(private val prefix: String) {
         return runCatching {
             JSONArray(stored).map { entry ->
                 val row = entry as JSONArray
-                KeptPlace(row.getString(0), row.getDouble(1), if (row.isNull(2)) null else row.getLong(2), if (row.isNull(3)) null else row.getString(3))
+                KeptPlace(row.getString(0), row.getDouble(1), if (row.isNull(2)) null else row.getLong(2), if (row.isNull(3)) null else row.getString(3), row.optLong(4))
             }
         }.getOrDefault(emptyList())
     }

@@ -2,6 +2,49 @@
   "about": "Timelines of Desktop beside those of continue-sync-vectors-first.json, in the same words. New words: \"install\": signed in, and nothing of the library was collected yet. \"collectPage\": one page of it was. \"lose\": the chapter has no read state of its own any more, as in a book that was deleted and added again. \"dated\": the second that a first read says. \"noDate\": the account has no first read of these chapters. \"movesBefore\": the phone moves to lasting chapter addresses before this step, as it sees nothing at them until then.",
   "vectors": [
     {
+      "name": "same-place-again-after-a-removal",
+      "steps": [
+        {"at": 0, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 1, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 2, "device": "phone", "do": "sync"},
+        {"at": 3, "device": "desktop", "do": "sync"},
+        {"at": 10, "device": "phone", "do": "remove"},
+        {"at": 11, "device": "phone", "do": "sync"},
+        {"at": 12, "device": "phone", "do": "add"},
+        {"at": 13, "device": "phone", "do": "sync"},
+        {"at": 14, "device": "desktop", "do": "sync"},
+        {"at": 20, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 21, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.7},
+        {"at": 22, "device": "phone", "do": "sync"},
+        {"at": 30, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 31, "device": "phone", "do": "sync"},
+        {"at": 32, "device": "desktop", "do": "sync"},
+        {"do": "expect", "place": {"3": 0.5}}
+      ]
+    },
+    {
+      "name": "same-end-again-after-a-removal",
+      "steps": [
+        {"at": 0, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 1, "device": "phone", "do": "read", "chapters": [3]},
+        {"at": 1, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 1.0},
+        {"at": 2, "device": "phone", "do": "sync"},
+        {"at": 3, "device": "desktop", "do": "sync"},
+        {"at": 10, "device": "phone", "do": "remove"},
+        {"at": 11, "device": "phone", "do": "sync"},
+        {"at": 12, "device": "phone", "do": "add"},
+        {"at": 13, "device": "phone", "do": "sync"},
+        {"at": 14, "device": "desktop", "do": "sync"},
+        {"at": 20, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 21, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.7},
+        {"at": 22, "device": "phone", "do": "sync"},
+        {"at": 30, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 1.0},
+        {"at": 31, "device": "phone", "do": "sync"},
+        {"at": 32, "device": "desktop", "do": "sync"},
+        {"do": "expect", "place": {"3": 1.0}}
+      ]
+    },
+    {
       "name": "place-before-a-page-of-the-first-collection",
       "signedOut": ["phone"],
       "movesBefore": 8,
