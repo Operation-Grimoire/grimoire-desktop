@@ -1,16 +1,25 @@
 //! Library controls operate on the sidecar projection. Only mounted rows request images.
 use crate::State;
-use grimoire_core::{BookRef, Category, Command, ReaderState, Route, SavedBook};
+use grimoire_core::{
+    BookLockerFileTransfer, BookRef, Category, Command, ReaderState, Route, SavedBook,
+};
 use grimoire_i18n::I18n;
 use grimoire_theme::{
-    BODY, CAPTION, Colors, DISPLAY, META, TITLE, Theme,
-    components::{ActionButton, EmptyState, ModalDialog, PinInput, SearchInput, ShellAction, content_chrome_padding},
+    BODY, Colors, META, TITLE, Theme,
+    components::{
+        ActionButton, Badge, BadgeTone, BookCard, BookCover, CoverOverlayBadge, CoverThumb,
+        EmptyState, FilterChip, FiltersButton, IconButton, IconButtonKind, ListRow, ModalDialog,
+        PageHeader, PinInput, ProgressBar, SearchInput, SelectionBar, ShellAction, StatusBanner,
+        ToastTone,
+    },
     icons, radius, space,
 };
 use rune::{
-    Align, Color, Direction, El, Icon, ImageCache, Pixels, ScrollSpec, Side, SurfaceFit, TextEdit,
-    Tx, col, el, icon, row, text,
+    Color, Direction, El, Icon, ImageCache, Pixels, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el,
+    icon, row, text,
 };
+use rune_headless::Button as HeadlessButton;
+use rune_kit::{Menu, MenuItem, Placement, Popover};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -77,6 +86,7 @@ enum Panel {
     Remove,
     Pin,
     Import,
+    Overflow,
 }
 
 struct Pin {
@@ -112,14 +122,16 @@ pub(crate) struct Library {
     filters: HashSet<Filter>,
     sources: HashSet<String>,
     selecting: bool,
+    selection_menu: bool,
     selected: HashSet<BookRef>,
     panel: Panel,
     pin: Pin,
     category_name: TextEdit,
     editing: Option<i64>,
+    editing_name: TextEdit,
+    category_menu: Option<i64>,
     deleting: Option<i64>,
-    hide: Option<i64>,
-    undo: Vec<BookRef>,
+    hide: Option<(i64, bool)>,
     picker: Option<Picker>,
     // The CLI scenes have no engine or network.
     samples: HashMap<String, Pixels>,
@@ -136,9 +148,12 @@ impl Library {
     }
     fn close(&mut self) {
         self.panel = Panel::Closed;
+        self.selection_menu = false;
         self.pin = Pin::default();
         self.category_name = TextEdit::new("");
         self.editing = None;
+        self.editing_name = TextEdit::new("");
+        self.category_menu = None;
         self.deleting = None;
         self.hide = None;
         self.picker = None;
@@ -146,6 +161,7 @@ impl Library {
 
     fn finish_selection(&mut self) {
         self.selecting = false;
+        self.selection_menu = false;
         self.selected.clear();
         self.close();
     }
@@ -154,19 +170,22 @@ impl Library {
         self.finish_selection();
         self.tab = Tab::All;
         self.sources.clear();
-        self.undo.clear();
     }
 
     pub(crate) fn receive(&mut self, m: &ReaderState, route: Route) {
         if route != Route::Library {
-            self.undo.clear();
             if self.selecting || self.panel != Panel::Closed {
                 self.finish_selection();
             }
             return;
         }
-        if self.panel == Panel::Pin && m.hidden_shelves_unlocked {
-            self.close();
+        if m.hidden_shelves_unlocked {
+            if self.panel == Panel::Pin {
+                self.close();
+            } else if self.hide.is_some() {
+                self.hide = None;
+                self.pin = Pin::default();
+            }
         }
         let access = Access::new(m);
         if !access.has_tab(self.tab) {
@@ -231,7 +250,7 @@ fn identity(b: &SavedBook) -> String {
     format!("{}:{}", b.source_id, b.novel_url)
 }
 
-fn in_locker(m: &ReaderState, b: &SavedBook) -> bool {
+fn locker_file<'a>(m: &'a ReaderState, b: &SavedBook) -> Option<&'a grimoire_core::BookLockerFile> {
     m.cloud
         .as_ref()
         .filter(|c| c.email.is_some())
@@ -243,7 +262,16 @@ fn in_locker(m: &ReaderState, b: &SavedBook) -> bool {
                 locker.files.get(&identity(b))
             }
         })
-        .is_some_and(|file| file.in_cloud)
+}
+
+fn in_locker(m: &ReaderState, b: &SavedBook) -> bool {
+    locker_file(m, b).is_some_and(|file| file.in_cloud)
+}
+
+/// A book whose only copy is in the Book Locker: `Some(downloading)` while it is being fetched.
+fn cloud_only(m: &ReaderState, b: &SavedBook) -> Option<bool> {
+    let file = locker_file(m, b).filter(|file| file.in_cloud && !file.local)?;
+    Some(file.transfer == Some(BookLockerFileTransfer::Downloading))
 }
 
 fn total(b: &SavedBook) -> i64 {
@@ -381,83 +409,58 @@ fn project<'a>(s: &State, m: &'a ReaderState) -> Results<'a> {
     }
 }
 
-macro_rules! glyph {
-    ($name:ident, $path:literal) => {
-        static $name: Icon = Icon { name: stringify!($name), view: 24., body: concat!(
-            r#"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=""#,
-            $path, r#""/>"#) };
-    }
-}
-glyph!(GRID, "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z");
-glyph!(LIST, "M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13");
-glyph!(FILTER, "M3 5h18M6 12h12M9 19h6");
-glyph!(SORT_UP, "M3 6h9m-9 6h7m-7 6h5m9 1V4m-4 4 4-4 4 4");
-glyph!(SORT_DOWN, "M3 6h9m-9 6h7m-7 6h5m9-14v15m-4-4 4 4 4-4");
-glyph!(CHECK, "M5 12l5 5L20 7");
-glyph!(SELECT, "M12 4H4v16h16V10M8 11l4 4L21 4");
-glyph!(CLOSE, "M6 6l12 12M6 18 18 6");
-glyph!(LOCK, "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2");
-glyph!(UNLOCK, "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0m-4 8v2");
-glyph!(
-    CLOUD,
-    "M6 18h12a4.5 4.5 0 0 0 0-9 6 6 0 0 0-11.5 0A4.5 4.5 0 0 0 6 18Z"
-);
-glyph!(NEXT, "M9 5l7 7-7 7");
-glyph!(ADD, "M12 4v16M4 12h16");
-
-fn control(c: &Colors, label: String, active: bool) -> El {
-    row()
-        .h(34.)
-        .px(10.)
-        .gap(6.)
-        .center()
+fn popup_row<M>(
+    c: &Colors,
+    key: &str,
+    label: String,
+    glyph: Option<&'static Icon>,
+    selected: bool,
+    disabled: bool,
+    action: impl rune::IntoPressHandler<M>,
+) -> El {
+    let mut face = row()
+        .w_full()
+        .h(32.)
+        .px(8.)
+        .gap(8.)
+        .center_y()
         .radius(radius::CONTROL)
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .fill(if active {
-            c.accent_soft
+        .fill(if selected {
+            c.row_active
         } else {
             Color::TRANSPARENT
         })
         .hover_fill(c.row_hover)
-        .focus_ring(2., 1., c.accent)
-}
-
-/// A checkbox with its label, as Manage categories shows "Default" and "Hidden": a box that shows a tick when on.
-fn choice(c: &Colors, label: String, on: bool) -> El {
-    let mut tick = el()
-        .size(16., 16.)
-        .radius(4.)
-        .center()
-        .fill(c.bg_surface)
-        .border(1., c.control_border_hover);
-    if on {
-        tick = tick
-            .fill(c.accent)
-            .border(1., c.accent)
-            .child(icon(&CHECK, 13.).color(c.accent_fg));
+        .focus_ring(2., 1., c.focus_ring);
+    if let Some(glyph) = glyph {
+        face = face.child(
+            icon(glyph, 16.)
+                .mirror_in_rtl()
+                .color(if selected { c.accent } else { c.text_secondary })
+                .a11y_hidden(),
+        );
     }
-    control(c, label.clone(), false)
-        .role("checkbox")
-        .checked(on)
-        .child(tick)
-        .child(
-            text(label)
-                .font(META)
-                .color(if on { c.text_primary } else { c.text_secondary }),
-        )
-}
-
-fn tool(c: &Colors, label: String, glyph: &'static Icon, active: bool, wide: bool) -> El {
-    let color = if active { c.accent } else { c.text_secondary };
-    let face =
-        control(c, label.clone(), active).child(icon(glyph, 17.).mirror_in_rtl().color(color));
-    if wide {
-        face.child(text(label).font(BODY).color(color).truncate())
-    } else {
-        face.w(34.).px(0.)
+    face = face.child(
+        text(label.clone())
+            .font(BODY)
+            .color(c.text_primary)
+            .grow(1.)
+            .min_w(0.)
+            .truncate(),
+    );
+    if selected && glyph.is_none() {
+        face = face.child(icon(&icons::CHECK, 14.).color(c.accent).a11y_hidden());
     }
+    if disabled {
+        face = face.opacity(0.5);
+    }
+    HeadlessButton::new(face)
+        .label(label)
+        .pressed(selected)
+        .disabled(disabled)
+        .on_press(action)
+        .build()
+        .key(key.to_owned())
 }
 
 fn count(i: &I18n, key: &str, n: usize) -> String {
@@ -476,133 +479,214 @@ fn top(_: &mut State, tx: &mut Tx) {
     tx.scroll_to_instant(SCROLL, 0., 0.);
 }
 
-fn toolbar(s: &State, m: &ReaderState, t: &Theme, width: f32, populated: bool) -> El {
-    let (l, i, c) = (&s.library, &s.i18n, &t.colors);
-    let (chrome_left, chrome_right) = content_chrome_padding();
-    let mut bar = row()
-        .key("library-toolbar")
-        .w_full()
-        .h(74.)
-        .pl(space::PAGE + chrome_left)
-        .pr(space::PAGE + chrome_right)
-        .gap(6.)
-        .center_y()
-        .window_drag()
-        .child(
-            text(i.t("library.title"))
-                .font(DISPLAY)
-                .color(c.text_primary)
-                .max_w(155.)
-                .truncate(),
-        )
-        .child(el().w(6.))
-        .child(
-            el().grow(1.).min_w(0.).child(
-                SearchInput::field(&s.search, &i.t("library.searchPlaceholder"))
-                    .on_edit(|s: &mut State| &mut s.search)
-                    .on_change(top)
-                    .build(&t.kit)
-                    .key("library-search")
-                    .w_full(),
-            ),
-        );
-    if populated {
-        let sort = SORTS.iter().find(|(v, _)| *v == l.sort).unwrap().1;
-        let wide = width >= 915.;
-        bar = bar
-            .child(
-                tool(
-                    c,
-                    i.t(sort),
-                    if l.ascending { &SORT_UP } else { &SORT_DOWN },
-                    l.panel == Panel::Sort,
-                    wide,
-                )
-                .key("library-sort")
-                .label(i.t("library.sortBy"))
-                .max_w(150.)
-                .on_press(|s: &mut State| s.library.panel = Panel::Sort),
-            )
-            .child(
-                tool(
-                    c,
-                    i.t("library.filters"),
-                    &FILTER,
-                    l.panel == Panel::Filters,
-                    wide,
-                )
-                .key("library-filters")
-                .max_w(110.)
-                .on_press(|s: &mut State| s.library.panel = Panel::Filters),
-            )
-            .child(
-                row()
-                    .gap(2.)
-                    .radius(8.)
-                    .fill(c.control_bg)
-                    .padding(2.)
-                    .children(
-                        [
-                            (false, "library.switchToGrid", &GRID),
-                            (true, "library.switchToList", &LIST),
-                        ]
-                        .map(|(list, key, glyph)| {
-                            tool(c, i.t(key), glyph, list == l.list, false)
-                                .key(if list { "library-list" } else { "library-grid" })
-                                .on_press(move |s: &mut State, tx: &mut Tx| {
-                                    s.library.list = list;
-                                    top(s, tx);
-                                })
-                        }),
-                    ),
-            )
-            .child(
-                tool(c, i.t("library.selectMultiple"), &SELECT, false, false)
-                    .key("library-select")
-                    .on_press(|s: &mut State| s.library.selecting = true),
-            );
-    }
-    let label = i.t("chapterList.importBook");
-    bar.child(
-        if width >= 650. {
-            ActionButton::Primary
-                .build(c, label, choose_book)
-                .max_w(155.)
-        } else {
-            tool(c, label, &ADD, true, false).on_press(choose_book)
-        }
-        .key("library-import")
-        .disabled(m.busy),
-    )
+fn active_filters(s: &State, r: &Results) -> usize {
+    s.library.filters.len()
+        + r.sources
+            .iter()
+            .filter(|(id, _)| s.library.sources.contains(*id))
+            .count()
 }
 
-fn tabs(s: &State, m: &ReaderState, results: &Results, c: &Colors, width: f32) -> El {
+fn view_toggle(s: &State, i: &I18n, c: &Colors) -> El {
+    let item = |list: bool, key: &'static str, label: String, glyph: &'static Icon| {
+        let active = s.library.list == list;
+        let face = el()
+            .size(30., 28.)
+            .center()
+            .radius(radius::CONTROL)
+            .fill(if active {
+                c.bg_elevated
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(if active { c.bg_elevated } else { c.row_hover })
+            .focus_ring(2., -2., c.focus_ring)
+            .child(
+                icon(glyph, 16.)
+                    .color(if active { c.accent } else { c.text_secondary })
+                    .a11y_hidden(),
+            );
+        let mut button = HeadlessButton::new(face)
+            .label(label)
+            .pressed(active)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.library.list = list;
+                top(s, tx);
+            })
+            .build();
+        if active {
+            button = button.box_shadow(rune::Shadow {
+                y: 1.,
+                blur: 2.,
+                spread: 0.,
+                color: Color::BLACK.alpha(0.18),
+                ..Default::default()
+            });
+        }
+        button.key(key)
+    };
+    row()
+        .h(32.)
+        .padding(2.)
+        .gap(2.)
+        .center_y()
+        .radius(radius::SURFACE)
+        .fill(c.bg_surface)
+        .child(item(
+            false,
+            "library-grid",
+            i.t("library.switchToGrid"),
+            &icons::GRID,
+        ))
+        .child(item(
+            true,
+            "library-list",
+            i.t("library.switchToList"),
+            &icons::LIST,
+        ))
+}
+
+fn header(s: &State, m: &ReaderState, r: &Results, t: &Theme, width: f32) -> El {
+    let (l, i, c) = (&s.library, &s.i18n, &t.colors);
+    let populated = !r.sources.is_empty();
+    let wide = width >= 900.;
+    let mut actions = row().gap(6.).center_y();
+    if populated {
+        let sort_key = SORTS.iter().find(|(v, _)| *v == l.sort).unwrap().1;
+        let sort_label = i.t(sort_key);
+        let sort_hint = format!("{}: {}", i.t("library.sortBy"), sort_label);
+        let sort_glyph = if l.ascending {
+            &icons::SORT_UP
+        } else {
+            &icons::SORT_DOWN
+        };
+        let sort = if wide {
+            ActionButton::Control
+                .md()
+                .leading_icon(sort_glyph)
+                .trailing_icon(&icons::CHEVRON_DOWN)
+                .key("library-sort")
+                .build(c, sort_label, |s: &mut State| s.library.panel = Panel::Sort)
+                .label(sort_hint)
+                .max_w(170.)
+        } else {
+            IconButton::new(sort_glyph, i.t("library.sortBy"))
+                .variant(IconButtonKind::Control)
+                .tooltip(sort_hint)
+                .key("library-sort")
+                .build(c, |s: &mut State| s.library.panel = Panel::Sort)
+        };
+        actions = actions.child(sort);
+        let mut filters = FiltersButton::new(i.t("library.filters"))
+            .count(active_filters(s, r))
+            .key("library-filters");
+        if !wide {
+            filters = filters.hide_label();
+        }
+        actions = actions.child(filters.build(c, |s: &mut State| s.library.panel = Panel::Filters));
+        if wide {
+            actions = actions.child(view_toggle(s, i, c));
+            actions = actions.child(
+                IconButton::new(&icons::SELECT, i.t("library.selectMultiple"))
+                    .variant(IconButtonKind::Control)
+                    .key("library-select")
+                    .build(c, |s: &mut State| s.library.selecting = true),
+            );
+            actions = actions.child(
+                ActionButton::Secondary
+                    .md()
+                    .leading_icon(&icons::PLUS)
+                    .key("library-import")
+                    .build(c, i.t("chapterList.importBook"), choose_book)
+                    .disabled(m.busy)
+                    .max_w(160.),
+            );
+        }
+    }
+    let search = SearchInput::field(&s.search, &i.t("library.searchPlaceholder"))
+        .width(Some(220.))
+        .on_edit(|s: &mut State| &mut s.search)
+        .on_change(top)
+        .build(&t.kit)
+        .key("library-search");
+    let mut page = PageHeader::new(i.t("library.title"))
+        .key("library-toolbar")
+        .search(search);
+    if populated {
+        page = page.actions(actions);
+    }
+    if populated || m.has_hidden_shelves || m.hidden_shelves_unlocked {
+        page = page.overflow(
+            IconButton::new(&icons::MORE_HORIZONTAL, i.t("library.moreActions"))
+                .variant(if wide {
+                    IconButtonKind::Ghost
+                } else {
+                    IconButtonKind::Control
+                })
+                .key("library-overflow")
+                .build(c, |s: &mut State| {
+                    s.library.panel = if s.library.panel == Panel::Overflow {
+                        Panel::Closed
+                    } else {
+                        Panel::Overflow
+                    };
+                }),
+        );
+    }
+    page.build(c)
+}
+
+fn tabs(s: &State, m: &ReaderState, results: &Results, c: &Colors, width: f32) -> Option<El> {
+    if results.sources.is_empty() {
+        return None;
+    }
     let i = &s.i18n;
     let tab = |value: Tab, name: String, hidden: bool| {
         let active = value == s.library.tab;
         let n = results.counts.get(&value).copied().unwrap_or(0);
-        let fg = if active { c.accent } else { c.text_secondary };
-        let mut face = control(c, name.clone(), active)
-            .key(format!("library-tab-{value:?}"))
-            .max_w(220.);
+        let fg = if active {
+            c.text_primary
+        } else {
+            c.text_secondary
+        };
+        let mut face = row()
+            .h(32.)
+            .px(10.)
+            .gap(6.)
+            .center_y()
+            .radius(radius::CONTROL)
+            .fill(if active {
+                c.row_active
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(if active { c.row_active } else { c.row_hover })
+            .focus_ring(2., 1., c.focus_ring);
         if hidden {
-            face = face.child(icon(&LOCK, 14.).color(fg));
+            face = face.child(icon(&icons::EYE_OFF, 14.).color(c.text_muted).a11y_hidden());
         }
-        face.child(text(name).font(BODY).color(fg).truncate().shrink())
-            .child(text(n.to_string()).font(META).color(fg))
+        face = face
+            .child(text(name.clone()).font(META).color(fg).truncate().shrink())
+            .child(text(n.to_string()).font(META).color(c.text_muted));
+        let label = format!("{name} ({n})");
+        HeadlessButton::new(face)
+            .label(label)
+            .pressed(active)
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.library.tab = value;
                 top(s, tx);
             })
+            .build()
+            .key(format!("library-tab-{value:?}"))
     };
     let strip = row()
         .key("library-tabs")
         .scroll_x()
         .grow(1.)
         .min_w(0.)
-        .h(42.)
+        .h(40.)
         .center_y()
-        .gap(4.)
+        .gap(2.)
         .child(tab(Tab::All, i.t("library.all"), false))
         .children(
             results
@@ -615,39 +699,55 @@ fn tabs(s: &State, m: &ReaderState, results: &Results, c: &Colors, width: f32) -
         .w_full()
         .center_y()
         .px(space::PAGE)
+        .pt(8.)
         .gap(8.)
-        .pb(10.)
         .child(strip)
         .child(
-            tool(c, i.t("library.manageCategories"), &LIST, false, false)
+            ActionButton::Ghost
+                .md()
                 .key("manage-categories")
-                .on_press(|s: &mut State| s.library.panel = Panel::Categories),
+                .build(c, i.t("library.manageCategories"), |s: &mut State| {
+                    s.library.panel = Panel::Categories
+                })
+                .max_w(190.),
         );
     if m.has_hidden_shelves || m.hidden_shelves_unlocked {
         let open = m.hidden_shelves_unlocked;
-        bar = bar.child(
-            tool(
-                c,
-                i.t(if open { "hidden.lock" } else { "hidden.unlock" }),
-                if open { &UNLOCK } else { &LOCK },
-                open,
-                width >= 690.,
-            )
-            .key("library-lock")
-            .max_w(235.)
-            .disabled(m.busy)
-            .on_press(move |s: &mut State| {
-                if open {
-                    s.library.finish_selection();
-                    s.library.tab = Tab::All;
-                    s.send(Command::LockHiddenShelves);
+        let label = i.t(if open { "hidden.lock" } else { "hidden.unlock" });
+        let glyph = if open { &icons::UNLOCK } else { &icons::LOCK };
+        let toggle = move |s: &mut State| {
+            if open {
+                s.library.finish_selection();
+                s.library.tab = Tab::All;
+                s.send(Command::LockHiddenShelves);
+            } else {
+                s.library.panel = Panel::Pin;
+            }
+        };
+        let lock = if width >= 820. {
+            ActionButton::Control
+                .md()
+                .selected(open)
+                .leading_icon(glyph)
+                .key("library-lock")
+                .build(c, label.clone(), toggle)
+                .disabled(m.busy)
+                .max_w(230.)
+        } else {
+            IconButton::new(glyph, label.clone())
+                .variant(if open {
+                    IconButtonKind::Control
                 } else {
-                    s.library.panel = Panel::Pin;
-                }
-            }),
-        );
+                    IconButtonKind::Ghost
+                })
+                .tooltip(label)
+                .key("library-lock")
+                .disabled(m.busy)
+                .build(c, toggle)
+        };
+        bar = bar.child(lock);
     }
-    bar
+    Some(bar)
 }
 
 fn clear(s: &mut State, tx: &mut Tx) {
@@ -655,185 +755,232 @@ fn clear(s: &mut State, tx: &mut Tx) {
     top(s, tx);
 }
 
-fn filter_controls(s: &State, r: &Results, c: &Colors, chips: bool) -> El {
-    let (l, i) = (&s.library, &s.i18n);
-    let prefix = if chips { "library-chip" } else { "library" };
-    let option = |name: String, active: bool| {
-        let mut face = control(c, name.clone(), active).max_w(266.).child(
-            text(name)
-                .font(BODY)
-                .color(if active { c.accent } else { c.text_primary })
-                .shrink()
+fn popup_header(i: &I18n, c: &Colors, title: String) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .child(
+            text(title)
+                .font(TITLE)
+                .color(c.text_primary)
+                .grow(1.)
+                .min_w(0.)
                 .truncate(),
-        );
-        if chips {
-            face = face
-                .radius(17.)
-                .h(30.)
-                .child(icon(&CLOSE, 14.).color(c.accent));
-        } else {
-            face = face
-                .role("checkbox")
-                .checked(active)
-                .border(1., c.border_hairline);
-            if active {
-                face = face.child(icon(&CHECK, 14.).color(c.accent));
-            }
-        }
-        face
-    };
-    let mut body = if chips {
-        row()
-            .key("library-chips")
-            .h(34.)
-            .center_y()
-            .gap(6.)
-            .scroll_x()
-            .grow(1.)
-            .min_w(0.)
+        )
+        .child(
+            IconButton::new(&icons::CLOSE, i.t("common.close"))
+                .variant(IconButtonKind::Ghost)
+                .size(grimoire_theme::components::ActionSize::Sm)
+                .key("library-popup-close")
+                .build(c, |s: &mut State| s.library.close()),
+        )
+}
+
+fn filter_chip_label(i: &I18n, filter: Filter) -> String {
+    if filter == Filter::Started && i.locale() == "en" {
+        // The existing translated catalogs call this reading state "Reading".
+        "Started".into()
     } else {
-        row().w_full().flex_wrap().gap(6.)
-    };
-    for (filter, key) in FILTERS {
-        let active = l.filters.contains(&filter);
-        if active || !chips {
-            body = body.child(
-                option(
-                    if filter == Filter::Started && i.locale() == "en" {
-                        // The existing translated catalogs call this reading state "Reading".
-                        "Started".into()
-                    } else {
-                        i.t(key)
-                    },
-                    active,
-                )
-                .key(format!("{prefix}-filter-{filter:?}"))
-                .on_press(move |s: &mut State, tx: &mut Tx| {
+        i.t(FILTERS.iter().find(|(f, _)| *f == filter).unwrap().1)
+    }
+}
+
+fn filters_popup(s: &State, r: &Results, c: &Colors) -> El {
+    let (l, i) = (&s.library, &s.i18n);
+    let mut filter_chips = row().w_full().flex_wrap().gap(6.);
+    for (filter, _) in FILTERS {
+        filter_chips = filter_chips.child(
+            FilterChip::new(filter_chip_label(i, filter))
+                .active(l.filters.contains(&filter))
+                .key(format!("library-filter-{filter:?}"))
+                .build(c, move |s: &mut State, tx: &mut Tx| {
                     toggle(&mut s.library.filters, filter);
                     top(s, tx);
                 }),
-            );
-        }
+        );
     }
-    if !chips {
-        body = col().w_full().gap(10.).child(body).child(
+    let mut source_chips = row().w_full().flex_wrap().gap(6.);
+    for &(id, ref name) in &r.sources {
+        let id = id.to_owned();
+        source_chips = source_chips.child(
+            FilterChip::new(name.clone())
+                .active(l.sources.contains(&id))
+                .key(format!("library-source-{id}"))
+                .build(c, move |s: &mut State, tx: &mut Tx| {
+                    toggle(&mut s.library.sources, id.clone());
+                    top(s, tx);
+                }),
+        );
+    }
+    let active = active_filters(s, r);
+    col()
+        .key("library-popup")
+        .w_full()
+        .gap(12.)
+        .child(popup_header(i, c, i.t("library.filters")))
+        .child(filter_chips)
+        .child(
             text(i.t("library.source"))
                 .font(TITLE)
                 .color(c.text_primary),
-        );
-    }
-    for &(id, ref name) in &r.sources {
-        let active = l.sources.contains(id);
-        if active || !chips {
-            let id = id.to_owned();
-            body = body.child(
-                option(name.clone(), active)
-                    .key(format!("{prefix}-source-{id}"))
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        toggle(&mut s.library.sources, id.clone());
-                        top(s, tx);
-                    }),
-            );
-        }
-    }
-    body
+        )
+        .child(source_chips)
+        .child(
+            row().w_full().justify_end().child(
+                ActionButton::Secondary
+                    .sm()
+                    .key("library-reset-filters")
+                    .build(c, i.t("common.clearFilters"), clear)
+                    .disabled(active == 0),
+            ),
+        )
 }
 
-fn popup(s: &State, r: &Results, c: &Colors) -> El {
+fn sort_popup(s: &State, c: &Colors) -> El {
     let (l, i) = (&s.library, &s.i18n);
-    let (trigger, heading, mut content) = match l.panel {
-        Panel::Filters => (
-            "library-filters",
-            "library.filters",
-            filter_controls(s, r, c, false),
-        ),
-        Panel::Sort => {
-            let mut options = col().gap(4.);
-            for (sort, key) in SORTS {
-                let label = i.t(key);
-                options = options.child(
-                    control(c, label.clone(), l.sort == sort)
-                        .key(format!("library-sort-{sort:?}"))
-                        .child(text(label).font(BODY).color(c.text_primary))
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            s.library.sort = sort;
-                            s.library.panel = Panel::Closed;
-                            top(s, tx);
-                        }),
-                );
-            }
-            options = options.child(el().h(1.).fill(c.border_hairline)).children(
-                [
-                    (true, "library.ascending", &SORT_UP),
-                    (false, "library.descending", &SORT_DOWN),
-                ]
-                .map(|(asc, key, glyph)| {
-                    tool(c, i.t(key), glyph, l.ascending == asc, true)
-                        .key(key)
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            s.library.ascending = asc;
-                            s.library.panel = Panel::Closed;
-                            top(s, tx);
-                        })
-                }),
-            );
-            ("library-sort", "library.sortBy", options)
-        }
-        Panel::Move => {
-            let targets = std::iter::once((None, i.t("library.uncategorized"))).chain(
-                r.categories
-                    .iter()
-                    .map(|cat| (Some(cat.id), cat.name.clone())),
-            );
-            let choices = col().gap(4.).children(targets.map(|(id, label)| {
-                ActionButton::Ghost
-                    .build(c, label, move |s: &mut State| bulk(s, Bulk::Move(id)))
-                    .key(format!("library-move-{id:?}"))
-            }));
-            ("library-move", "library.category", choices)
-        }
-        _ => unreachable!(),
-    };
-    if l.panel == Panel::Filters {
-        content = content.child(
-            ActionButton::Secondary
-                .build(c, i.t("common.clearFilters"), clear)
-                .key("library-reset-filters"),
-        );
+    let mut options = col()
+        .w_full()
+        .gap(2.)
+        .child(popup_header(i, c, i.t("library.sortBy")));
+    for (sort, key) in SORTS {
+        options = options.child(popup_row(
+            c,
+            &format!("library-sort-{sort:?}"),
+            i.t(key),
+            None,
+            l.sort == sort,
+            false,
+            move |s: &mut State, tx: &mut Tx| {
+                s.library.sort = sort;
+                s.library.panel = Panel::Closed;
+                top(s, tx);
+            },
+        ));
     }
-    col()
-        .key("library-popup")
-        .w(318.)
-        .max_h(410.)
-        .padding(14.)
-        .gap(10.)
-        .radius(12.)
-        .border(1., c.border_strong)
-        .fill(c.bg_elevated)
-        .anchored_fit(trigger, Side::Bottom, Align::End, 6.)
-        .modal(true, |s: &mut State| s.library.close())
-        .child(
-            row()
-                .center_y()
-                .child(
-                    text(i.t(heading))
-                        .font(TITLE)
-                        .color(c.text_primary)
-                        .grow(1.),
-                )
-                .child(
-                    tool(c, i.t("common.close"), &CLOSE, false, false)
-                        .key("library-popup-close")
-                        .on_press(|s: &mut State| s.library.close()),
-                ),
-        )
-        .child(
-            col()
-                .shrink()
-                .min_h(0.)
-                .scroll(ScrollSpec::default())
-                .child(content),
-        )
+    options = options.child(el().h(1.).w_full().fill(c.border_hairline));
+    for (asc, key, glyph) in [
+        (true, "library.ascending", &icons::SORT_UP),
+        (false, "library.descending", &icons::SORT_DOWN),
+    ] {
+        options = options.child(popup_row(
+            c,
+            key,
+            i.t(key),
+            Some(glyph),
+            l.ascending == asc,
+            false,
+            move |s: &mut State, tx: &mut Tx| {
+                s.library.ascending = asc;
+                s.library.panel = Panel::Closed;
+                top(s, tx);
+            },
+        ));
+    }
+    options
+}
+
+fn move_popup(s: &State, r: &Results, c: &Colors) -> El {
+    let i = &s.i18n;
+    let targets = std::iter::once((None, i.t("library.uncategorized"))).chain(
+        r.categories
+            .iter()
+            .map(|cat| (Some(cat.id), cat.name.clone())),
+    );
+    let mut options = col()
+        .w_full()
+        .gap(2.)
+        .child(popup_header(i, c, i.t("library.category")));
+    for (id, label) in targets {
+        options = options.child(popup_row(
+            c,
+            &format!("library-move-{id:?}"),
+            label,
+            None,
+            false,
+            false,
+            move |s: &mut State| bulk(s, Bulk::Move(id)),
+        ));
+    }
+    options
+}
+
+fn overflow_popup(s: &State, m: &ReaderState, r: &Results, c: &Colors, width: f32) -> El {
+    let (l, i) = (&s.library, &s.i18n);
+    let populated = !r.sources.is_empty();
+    let mut items = col()
+        .key("library-overflow-menu")
+        .w_full()
+        .gap(2.)
+        .child(popup_header(i, c, i.t("library.moreActions")));
+    items = items.child(popup_row(
+        c,
+        "library-overflow-import",
+        i.t("chapterList.importBook"),
+        Some(&icons::PLUS),
+        false,
+        m.busy,
+        move |s: &mut State, tx: &mut Tx| {
+            s.library.panel = Panel::Closed;
+            choose_book(s, tx);
+        },
+    ));
+    if populated {
+        items = items.child(popup_row(
+            c,
+            "library-overflow-select",
+            i.t("library.selectMultiple"),
+            Some(&icons::SELECT),
+            false,
+            false,
+            |s: &mut State| {
+                s.library.panel = Panel::Closed;
+                s.library.selecting = true;
+            },
+        ));
+        if width < 900. {
+            let list = !l.list;
+            items = items.child(popup_row(
+                c,
+                "library-overflow-view",
+                i.t(if list {
+                    "library.switchToList"
+                } else {
+                    "library.switchToGrid"
+                }),
+                Some(if list { &icons::LIST } else { &icons::GRID }),
+                false,
+                false,
+                move |s: &mut State, tx: &mut Tx| {
+                    s.library.panel = Panel::Closed;
+                    s.library.list = list;
+                    top(s, tx);
+                },
+            ));
+        }
+    }
+    if m.has_hidden_shelves || m.hidden_shelves_unlocked {
+        let open = m.hidden_shelves_unlocked;
+        items = items.child(popup_row(
+            c,
+            "library-overflow-lock",
+            i.t(if open { "hidden.lock" } else { "hidden.unlock" }),
+            Some(if open { &icons::UNLOCK } else { &icons::LOCK }),
+            open,
+            m.busy,
+            move |s: &mut State| {
+                if open {
+                    s.library.panel = Panel::Closed;
+                    s.library.finish_selection();
+                    s.library.tab = Tab::All;
+                    s.send(Command::LockHiddenShelves);
+                } else {
+                    s.library.panel = Panel::Pin;
+                }
+            },
+        ));
+    }
+    items
 }
 
 #[derive(Clone, Copy)]
@@ -870,107 +1017,208 @@ fn bulk(s: &mut State, action: Bulk) {
         return;
     };
     let result = project(s, m);
-    if let Some(command) = bulk_command(m, &result.selected, action) {
-        s.library.finish_selection();
-        if let Command::RemoveFromLibrary { books } = &command {
-            s.library.undo.clone_from(books);
-        }
+    let Some(command) = bulk_command(m, &result.selected, action) else {
+        return;
+    };
+    let n = result.selected.len().to_string();
+    let i = &s.i18n;
+    let message = match action {
+        Bulk::Read(true) => Some(i.t_args("library.markedRead", &[("count", &n)])),
+        Bulk::Read(false) => Some(i.t_args("library.markedUnread", &[("count", &n)])),
+        Bulk::Move(None) => Some(i.t_args("library.movedUncategorized", &[("count", &n)])),
+        Bulk::Move(Some(id)) => m
+            .categories
+            .iter()
+            .find(|c| c.id == id)
+            .map(|cat| i.t_args("library.movedTo", &[("count", &n), ("name", &cat.name)])),
+        Bulk::Download => Some(i.t_args("library.queuedDownloads", &[("count", &n)])),
+        Bulk::Remove => Some(i.t_args("library.removedBooks", &[("count", &n)])),
+    };
+    let undo_label = i.t("common.undo");
+    s.library.finish_selection();
+    if let Command::RemoveFromLibrary { books } = &command {
+        let books = books.clone();
         s.send(command);
+        if let Some(message) = message {
+            s.toast_action(message, ToastTone::Info, undo_label, move |s| {
+                s.send(Command::RestoreToLibrary {
+                    books: books.clone(),
+                });
+            });
+        }
+    } else {
+        s.send(command);
+        if let Some(message) = message {
+            s.toast_success(message);
+        }
     }
 }
 
 fn selection_bar(s: &State, m: &ReaderState, r: &Results, c: &Colors) -> El {
     let i = &s.i18n;
     let disabled = r.selected.is_empty() || m.busy;
-    let mut actions = row()
-        .gap(4.)
-        .center_y()
-        .flex_wrap()
-        .child(
-            ActionButton::Secondary
+    let width = rune::memo::layout_size("content").map_or(960., |size| size[0]);
+    let wide = width >= 900.;
+    let mut actions: Vec<El> = Vec::new();
+    if wide {
+        actions.push(
+            ActionButton::Ghost
+                .md()
                 .build(c, i.t("library.category"), |s: &mut State| {
                     s.library.panel = Panel::Move
                 })
                 .key("library-move")
-                .disabled(disabled),
-        )
-        .children(
-            [(true, "library.markRead"), (false, "library.markUnread")].map(|(read, key)| {
+                .disabled(disabled || m.categories.is_empty()),
+        );
+        for (read, key) in [(true, "library.markRead"), (false, "library.markUnread")] {
+            actions.push(
                 ActionButton::Ghost
+                    .md()
                     .build(c, i.t(key), move |s: &mut State| bulk(s, Bulk::Read(read)))
                     .key(key)
-                    .disabled(disabled)
-            }),
-        );
-    if r.selected.iter().any(|b| downloadable(m, b)) {
-        actions = actions.child(
-            ActionButton::Ghost
-                .build(c, i.t("common.download"), |s: &mut State| {
-                    bulk(s, Bulk::Download)
+                    .disabled(disabled),
+            );
+        }
+        if r.selected.iter().any(|b| downloadable(m, b)) {
+            actions.push(
+                ActionButton::Ghost
+                    .md()
+                    .build(c, i.t("common.download"), |s: &mut State| {
+                        bulk(s, Bulk::Download)
+                    })
+                    .key("library-download")
+                    .disabled(disabled || m.offline)
+                    .help(i.t(if m.offline {
+                        "library.goOnlineToDownload"
+                    } else {
+                        "library.queueAllChapters"
+                    })),
+            );
+        }
+        actions.push(
+            ActionButton::Danger
+                .md()
+                .build(c, i.t("common.remove"), |s: &mut State| {
+                    s.library.panel = Panel::Remove
                 })
-                .key("library-download")
-                .disabled(disabled || m.offline)
-                .help(i.t(if m.offline {
-                    "library.goOnlineToDownload"
-                } else {
-                    "library.queueAllChapters"
-                })),
+                .key("library-remove")
+                .disabled(disabled),
+        );
+    } else {
+        actions.push(
+            IconButton::new(&icons::MORE_HORIZONTAL, i.t("library.moreActions"))
+                .variant(IconButtonKind::Control)
+                .key("library-selection-overflow")
+                .disabled(disabled)
+                .build(c, |s: &mut State| {
+                    s.library.selection_menu = !s.library.selection_menu;
+                }),
         );
     }
-    let actions = actions.child(
-        ActionButton::Danger
-            .build(c, i.t("common.remove"), |s: &mut State| {
-                s.library.panel = Panel::Remove
-            })
-            .key("library-remove")
-            .disabled(disabled),
-    );
-    let (chrome_left, chrome_right) = content_chrome_padding();
-    row()
+    let mut bar = SelectionBar::new()
         .key("library-selection")
-        .label(i.t("library.selectionRegion"))
-        .w_full()
-        .pl(space::PAGE + chrome_left)
-        .pr(space::PAGE + chrome_right)
-        .py(14.)
-        .window_drag()
-        .center_y()
-        .gap(8.)
-        .flex_wrap()
-        .justify_between()
-        .child(
-            row()
-                .gap(8.)
-                .center_y()
-                .child(
-                    tool(c, i.t("library.exitSelection"), &CLOSE, false, false)
-                        .key("library-exit")
-                        .on_press(|s: &mut State| s.library.finish_selection()),
-                )
-                .child(
-                    text(count(i, "common.selectedCount", r.selected.len()))
-                        .font(TITLE)
-                        .color(c.text_primary),
-                )
-                .child(
-                    ActionButton::Secondary
-                        .build(
-                            c,
-                            count(i, "library.selectVisible", r.visible.len()),
-                            |s: &mut State| {
-                                if let Some(m) = &s.startup.state {
-                                    s.library.selected = project(s, m)
-                                        .visible
-                                        .into_iter()
-                                        .map(|idx| BookRef::from(&m.library[idx]))
-                                        .collect();
-                                }
-                            },
-                        )
-                        .key("library-select-visible"),
-                ),
+        .title(count(i, "common.selectedCount", r.selected.len()))
+        .leading(
+            IconButton::new(&icons::CLOSE, i.t("library.exitSelection"))
+                .variant(IconButtonKind::Ghost)
+                .key("library-exit")
+                .build(c, |s: &mut State| s.library.finish_selection()),
         )
-        .child(actions)
+        .action(
+            ActionButton::Ghost
+                .md()
+                .build(
+                    c,
+                    count(i, "library.selectVisible", r.visible.len()),
+                    |s: &mut State| {
+                        if let Some(m) = &s.startup.state {
+                            s.library.selected = project(s, m)
+                                .visible
+                                .into_iter()
+                                .map(|idx| BookRef::from(&m.library[idx]))
+                                .collect();
+                        }
+                    },
+                )
+                .key("library-select-visible"),
+        );
+    for action in actions {
+        bar = bar.trailing(action);
+    }
+    bar.build(c)
+}
+
+fn selection_popup(s: &State, m: &ReaderState, r: &Results, c: &Colors) -> El {
+    let i = &s.i18n;
+    let disabled = r.selected.is_empty() || m.busy;
+    let mut items = col()
+        .key("library-selection-menu")
+        .w_full()
+        .gap(2.)
+        .child(popup_header(i, c, i.t("library.selectionRegion")));
+    items = items
+        .child(popup_row(
+            c,
+            "library-move",
+            i.t("library.category"),
+            None,
+            false,
+            disabled || m.categories.is_empty(),
+            |s: &mut State| {
+                s.library.selection_menu = false;
+                s.library.panel = Panel::Move;
+            },
+        ))
+        .child(popup_row(
+            c,
+            "library-mark-read",
+            i.t("library.markRead"),
+            None,
+            false,
+            disabled,
+            |s: &mut State| {
+                s.library.selection_menu = false;
+                bulk(s, Bulk::Read(true))
+            },
+        ))
+        .child(popup_row(
+            c,
+            "library-mark-unread",
+            i.t("library.markUnread"),
+            None,
+            false,
+            disabled,
+            |s: &mut State| {
+                s.library.selection_menu = false;
+                bulk(s, Bulk::Read(false))
+            },
+        ));
+    if r.selected.iter().any(|b| downloadable(m, b)) {
+        items = items.child(popup_row(
+            c,
+            "library-download",
+            i.t("common.download"),
+            None,
+            false,
+            disabled || m.offline,
+            |s: &mut State| {
+                s.library.selection_menu = false;
+                bulk(s, Bulk::Download)
+            },
+        ));
+    }
+    items.child(popup_row(
+        c,
+        "library-remove",
+        i.t("common.remove"),
+        None,
+        false,
+        disabled,
+        |s: &mut State| {
+            s.library.selection_menu = false;
+            s.library.panel = Panel::Remove
+        },
+    ))
 }
 
 // Imported EPUB jackets arrive inline, already bounded to 96 KiB by DesktopBookImport.
@@ -1043,104 +1291,135 @@ fn cover_pixels(s: &State, url: &str) -> Option<Pixels> {
     Some(image.pixels().clone())
 }
 
-fn cover(s: &State, b: &SavedBook, c: &Colors, w: f32, h: f32) -> El {
-    let mut art = el()
-        .size(w, h)
-        .clip_rounded(if s.library.list { 5. } else { 10. })
-        .fill(c.bg_surface)
-        .border(1., c.border_hairline)
-        .center()
-        .child(icon(&icons::BOOK, w * 0.55).color(c.accent));
-    if let Some(pixels) = b
-        .novel
+fn cover_pixels_of(s: &State, b: &SavedBook) -> Option<Pixels> {
+    b.novel
         .thumbnail_url
         .as_deref()
         .filter(|v| !v.is_empty())
         .and_then(|url| cover_pixels(s, url))
+}
+
+fn book_cover(s: &State, b: &SavedBook, c: &Colors, w: f32, h: f32, radius: f32) -> El {
+    let mut cover = BookCover::new(w, h).radius(radius);
+    if let Some(pixels) = cover_pixels_of(s, b) {
+        cover = cover.content(el().size(w, h).pixels_fit(&pixels, SurfaceFit::Fill));
+    }
+    cover.build(c)
+}
+
+fn thumb(s: &State, b: &SavedBook, c: &Colors) -> El {
+    let content = cover_pixels_of(s, b)
+        .map(|pixels| el().size(36., 48.).pixels_fit(&pixels, SurfaceFit::Fill));
+    CoverThumb::new(content).build(c)
+}
+
+fn book_format(i: &I18n, m: &ReaderState, b: &SavedBook) -> Option<String> {
+    if b.source_id == "0" {
+        Some(i.t(if b.novel_url.starts_with("txt:") {
+            "library.typeTxt"
+        } else {
+            "library.typeEpub"
+        }))
+    } else if m
+        .sources
+        .iter()
+        .any(|s| s.source_id == b.source_id && s.epub == Some(true))
     {
-        art = art.child(
-            el().absolute(0., 0.)
-                .size(w, h)
-                .pixels_fit(&pixels, SurfaceFit::Fill),
+        Some(i.t("library.typeEpub"))
+    } else {
+        None
+    }
+}
+
+fn badge_number(n: i64) -> String {
+    if n > 999 {
+        "999+".into()
+    } else {
+        n.to_string()
+    }
+}
+
+fn card_badges(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors) -> (Vec<El>, Vec<El>) {
+    let i = &s.i18n;
+    let mut start = Vec::new();
+    if b.unread_count > 0 {
+        start.push(
+            CoverOverlayBadge::new(badge_number(b.unread_count))
+                .accent(true)
+                .build(c)
+                .help(i.t("library.filterUnread")),
         );
     }
-    art
-}
-
-fn badges(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors) -> El {
-    let mut strip = row().gap(3.).center_y();
-    let badge = |key: &str, number: i64, glyph: Option<&'static Icon>, bg: Color, fg: Color| {
-        let mut tag = row()
-            .radius(5.)
-            .gap(3.)
-            .px(5.)
-            .h(21.)
-            .fill(bg)
-            .center()
-            .help(s.i18n.t(key));
-        if let Some(glyph) = glyph {
-            tag = tag.child(icon(glyph, 14.).color(fg));
-        }
-        if number > 0 {
-            tag = tag.child(
-                text(if number > 999 {
-                    "999+".into()
-                } else {
-                    number.to_string()
-                })
-                .font(CAPTION)
-                .color(fg),
-            );
-        }
-        tag
-    };
-    if b.unread_count > 0 {
-        strip = strip.child(badge(
-            "library.filterUnread",
-            b.unread_count,
-            None,
-            c.accent,
-            c.accent_fg,
-        ));
-    }
     if b.downloaded_count > 0 {
-        strip = strip.child(badge(
-            "library.filterDownloaded",
-            b.downloaded_count,
-            Some(&icons::DOWNLOADS),
-            c.bg_elevated,
-            c.text_primary,
-        ));
+        start.push(
+            CoverOverlayBadge::new(badge_number(b.downloaded_count))
+                .icon(&icons::DOWNLOADS)
+                .build(c)
+                .help(i.t("library.filterDownloaded")),
+        );
     }
-    if in_locker(m, b) {
-        strip = strip.child(badge(
-            "bookLocker.title",
-            0,
-            Some(&CLOUD),
-            c.bg_elevated,
-            c.accent,
-        ));
+    if let Some(format) = book_format(i, m, b) {
+        start.push(CoverOverlayBadge::new(format).build(c));
     }
-    strip
+    if let Some(downloading) = cloud_only(m, b) {
+        start.push(
+            CoverOverlayBadge::new(i.t(if downloading {
+                "bookLocker.badgeDownloading"
+            } else {
+                "bookLocker.badge"
+            }))
+            .build(c)
+            .help(i.t("bookLocker.title")),
+        );
+    }
+    let mut end = Vec::new();
+    if let Some(rating) = b.user_rating.filter(|r| *r > 0) {
+        end.push(
+            CoverOverlayBadge::new(rating.to_string())
+                .icon(&icons::STAR_FILLED)
+                .build(c)
+                .help(i.t("library.yourRating")),
+        );
+    }
+    if b.locked_count > 0 {
+        end.push(
+            CoverOverlayBadge::new(badge_number(b.locked_count))
+                .icon(&icons::LOCK)
+                .build(c)
+                .help(i.t("detail.filterLocked")),
+        );
+    }
+    (start, end)
 }
 
-fn checkbox(c: &Colors, selected: bool) -> El {
+fn select_marker(c: &Colors, selected: bool) -> El {
     let face = el()
         .size(20., 20.)
-        .radius(5.)
+        .radius(radius::CONTROL)
         .center()
-        .fill(c.bg_surface)
-        .border(1., c.control_border_hover);
+        .fill(if selected {
+            c.accent
+        } else {
+            Color::BLACK.alpha(0.55)
+        })
+        .border(
+            1.,
+            if selected {
+                c.accent
+            } else {
+                Color::srgb(0xffffff).alpha(0.6)
+            },
+        );
     if selected {
-        face.fill(c.accent)
-            .child(icon(&CHECK, 16.).color(c.accent_fg))
+        face.child(icon(&icons::CHECK, 14.).color(c.accent_fg).a11y_hidden())
     } else {
         face
     }
 }
 
-const LIST_HEIGHT: f32 = 90.;
+const LIST_HEIGHT: f32 = 76.;
 const GAP: f32 = 16.;
+const CARD_MIN: f32 = 158.;
 
 fn resume(key: &BookRef) -> Command {
     Command::ResumeSaved {
@@ -1149,125 +1428,8 @@ fn resume(key: &BookRef) -> Command {
     }
 }
 
-fn tile(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) -> El {
-    let l = &s.library;
-    let id = BookRef::from(b);
-    let selected = l.selecting && l.selected.contains(&id);
-    let title = text(b.novel.title.clone())
-        .font(TITLE)
-        .dir(Direction::Auto)
-        .color(c.text_primary)
-        .truncate();
-    let byline = b
-        .novel
-        .author
-        .clone()
-        .filter(|a| !a.is_empty())
-        .unwrap_or_else(|| source_label(m, &s.i18n, &b.source_id));
-    let author = text(byline)
-        .dir(Direction::Auto)
-        .font(META)
-        .color(c.text_secondary)
-        .truncate();
-    let tags = badges(s, m, b, c);
-    let mut face = if l.list {
-        let mut line = row()
-            .w_full()
-            .h(LIST_HEIGHT - 6.)
-            .px(10.)
-            .gap(14.)
-            .center_y();
-        if l.selecting {
-            line = line.child(checkbox(c, selected));
-        }
-        line = line
-            .child(cover(s, b, c, 48., 66.))
-            .child(col().min_w(0.).grow(1.).gap(4.).child(title).child(author))
-            .child(tags);
-        if width > 650. && total(b) > 0 {
-            let fraction = (b.read_count as f32 / total(b) as f32).clamp(0., 1.);
-            let progress = s.i18n.t_args(
-                "library.readProgress",
-                &[
-                    ("read", &b.read_count.to_string()),
-                    ("total", &total(b).to_string()),
-                    ("percent", &format!("{:.0}", 100. * fraction)),
-                ],
-            );
-            line = line.child(
-                col()
-                    .w(166.)
-                    .gap(6.)
-                    .child(text(progress).font(META).truncate().color(c.text_secondary))
-                    .child(
-                        row()
-                            .h(4.)
-                            .radius(2.)
-                            .fill(c.control_bg_hover)
-                            .child(el().size(166. * fraction, 4.).radius(2.).fill(c.accent)),
-                    ),
-            );
-        }
-        if !l.selecting {
-            line = line.child(icon(&NEXT, 16.).mirror_in_rtl().color(c.text_muted));
-        }
-        line
-    } else {
-        let h = (width * 1.32).round();
-        let mut overlay = col()
-            .absolute(0., 0.)
-            .size(width, h)
-            .padding(8.)
-            .items_start()
-            .child(tags);
-        if l.selecting {
-            overlay = overlay.child(el().grow(1.)).child(checkbox(c, selected));
-        }
-        col()
-            .w(width)
-            .gap(7.)
-            .child(cover(s, b, c, width, h).child(overlay))
-            .child(col().gap(2.).px(2.).child(title).child(author))
-    };
-    if !l.selecting && b.started {
-        let key = id.clone();
-        let name = s.i18n.t("library.resumeReading");
-        face = face.child(
-            control(c, name, false)
-                .size(34., 34.)
-                .px(0.)
-                .fill(c.bg_surface)
-                .hover_fill(c.bg_surface_hover)
-                .border(1., c.text_secondary)
-                .focus_ring(3., 2., c.text_primary)
-                .child(icon(&NEXT, 18.).mirror_in_rtl().color(c.text_primary))
-                .absolute(
-                    6.,
-                    if l.list {
-                        18.
-                    } else {
-                        (width * 1.32).round() - 42.
-                    },
-                )
-                .key(format!("resume-{}", identity(b)))
-                .on_press(move |s: &mut State| s.send(resume(&key))),
-        );
-    }
-    face = face
-        .key(format!("library-book-{}", identity(b)))
-        .label(b.novel.title.clone())
-        .radius(radius::SURFACE)
-        .hover_fill(c.row_hover)
-        .focus_ring(2., 1., c.accent);
-    if selected {
-        face = face.fill(c.accent_soft).border(2., c.accent);
-    }
-    if l.selecting {
-        face = face.role("checkbox").checked(selected);
-    } else {
-        face = face.role("button");
-    }
-    face.on_press(move |s: &mut State| {
+fn open_book_handler(id: BookRef) -> impl Fn(&mut State) + 'static {
+    move |s: &mut State| {
         if s.library.selecting {
             toggle(&mut s.library.selected, id.clone());
         } else {
@@ -1276,7 +1438,184 @@ fn tile(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) -> El
                 novel_url: id.novel_url.clone(),
             });
         }
-    })
+    }
+}
+
+fn card_grid(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) -> El {
+    let l = &s.library;
+    let i = &s.i18n;
+    let id = BookRef::from(b);
+    let selected = l.selecting && l.selected.contains(&id);
+    let cover_h = (width * 1.5).round();
+    let cover = book_cover(s, b, c, width, cover_h, radius::SURFACE);
+    let mut card = BookCard::new(b.novel.title.clone(), cover)
+        .width(width)
+        .key(format!("library-book-{}", identity(b)))
+        .selected(selected);
+    if l.selecting {
+        card = card.badge(select_marker(c, selected));
+    } else {
+        let (start, end) = card_badges(s, m, b, c);
+        for badge in start {
+            card = card.badge(badge);
+        }
+        for badge in end {
+            card = card.end_badge(badge);
+        }
+    }
+    if total(b) > 0 && b.read_count > 0 {
+        card = card.progress(b.read_count as f32 / total(b) as f32);
+    }
+    if !l.selecting && b.started && total(b) > 0 {
+        let key = id.clone();
+        card = card.quick_play(
+            i.t_args("cover.resume", &[("title", &b.novel.title)]),
+            move |s: &mut State| s.send(resume(&key)),
+        );
+    }
+    card.build(c, open_book_handler(id))
+}
+
+fn fixed_column(width: f32, content: Option<El>) -> El {
+    let mut col_el = row().w(width).justify_end().center_y();
+    if let Some(content) = content {
+        col_el = col_el.child(content);
+    }
+    col_el
+}
+
+fn card_list(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) -> El {
+    let l = &s.library;
+    let i = &s.i18n;
+    let id = BookRef::from(b);
+    let selected = l.selecting && l.selected.contains(&id);
+    let byline = b
+        .novel
+        .author
+        .clone()
+        .filter(|a| !a.is_empty())
+        .unwrap_or_else(|| source_label(m, i, &b.source_id));
+    let mut line = ListRow::new(b.novel.title.clone())
+        .key(format!("library-book-{}", identity(b)))
+        .subtitle(byline)
+        .height(LIST_HEIGHT - 4.)
+        .divider(true)
+        .selected(selected);
+    if l.selecting {
+        line = line.leading(select_marker(c, selected));
+    }
+    line = line.leading(thumb(s, b, c));
+    let narrow = width < 760.;
+    let very_narrow = width < 620.;
+
+    let mut status = row().gap(4.).center_y();
+    let mut has_status = false;
+    if let Some(format) = book_format(i, m, b) {
+        status = status.child(Badge::new(format).build(c));
+        has_status = true;
+    }
+    if let Some(downloading) = cloud_only(m, b) {
+        status = status.child(
+            Badge::new(i.t(if downloading {
+                "bookLocker.badgeDownloading"
+            } else {
+                "bookLocker.badge"
+            }))
+            .tone(BadgeTone::Neutral)
+            .build(c),
+        );
+        has_status = true;
+    }
+    if b.locked_count > 0 {
+        status = status.child(
+            row()
+                .gap(3.)
+                .center_y()
+                .child(icon(&icons::LOCK, 12.).color(c.text_muted).a11y_hidden())
+                .child(
+                    text(badge_number(b.locked_count))
+                        .font(META)
+                        .color(c.text_muted),
+                ),
+        );
+        has_status = true;
+    }
+    if !narrow {
+        line = line.trailing(fixed_column(92., has_status.then_some(status)));
+    }
+
+    let rating = b.user_rating.filter(|r| *r > 0).map(|r| {
+        row()
+            .gap(3.)
+            .center_y()
+            .child(
+                icon(&icons::STAR_FILLED, 12.)
+                    .color(c.premium_gold)
+                    .a11y_hidden(),
+            )
+            .child(text(r.to_string()).font(META).color(c.text_secondary))
+    });
+    line = line.trailing(fixed_column(40., rating));
+
+    if !narrow {
+        let downloads = (b.downloaded_count > 0).then(|| {
+            row()
+                .gap(3.)
+                .center_y()
+                .child(
+                    icon(&icons::DOWNLOADS, 12.)
+                        .color(c.text_muted)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(badge_number(b.downloaded_count))
+                        .font(META)
+                        .color(c.text_secondary),
+                )
+        });
+        line = line.trailing(fixed_column(64., downloads));
+    }
+    if !very_narrow {
+        let progress = (total(b) > 0).then(|| {
+            let total = total(b);
+            let fraction = (b.read_count as f32 / total as f32).clamp(0., 1.);
+            col()
+                .w_full()
+                .gap(4.)
+                .child(
+                    text(format!("{} / {}", b.read_count, total))
+                        .font(META)
+                        .color(c.text_secondary),
+                )
+                .child(ProgressBar::determinate(fraction).height(3.).build(c))
+        });
+        line = line.trailing(fixed_column(104., progress));
+        let percent = (total(b) > 0).then(|| {
+            text(format!(
+                "{}%",
+                (100. * b.read_count as f32 / total(b) as f32).round()
+            ))
+            .font(META)
+            .color(c.text_secondary)
+        });
+        line = line.trailing(fixed_column(40., percent));
+    }
+    let unread = (b.unread_count > 0).then(|| {
+        text(badge_number(b.unread_count))
+            .font(META)
+            .color(c.accent)
+    });
+    line = line.trailing(fixed_column(44., unread));
+    line = line.trailing(fixed_column(
+        16.,
+        (!l.selecting).then(|| {
+            icon(&icons::CHEVRON_RIGHT, 16.)
+                .mirror_in_rtl()
+                .color(c.text_muted)
+                .a11y_hidden()
+        }),
+    ));
+    line.build_button(c, open_book_handler(id))
 }
 
 fn viewport(s: &State, visible: Vec<usize>, c: Colors, width: f32) -> El {
@@ -1285,13 +1624,14 @@ fn viewport(s: &State, visible: Vec<usize>, c: Colors, width: f32) -> El {
     let columns = if list {
         1
     } else {
-        (((space + GAP) / (150. + GAP)) as usize).max(1)
+        (((space + GAP) / (CARD_MIN + GAP)) as usize).max(1)
     };
     let tile_width = ((space + GAP) / columns as f32 - GAP).floor();
+    let cover_h = (tile_width * 1.5).round();
     let height = if list {
         LIST_HEIGHT
     } else {
-        (tile_width * 1.32).round() + 7. + 20. + 2. + 16. + GAP
+        cover_h + 8. + 32. + GAP
     };
     let indices = Rc::new(visible);
     let keys = indices.clone();
@@ -1318,11 +1658,18 @@ fn viewport(s: &State, visible: Vec<usize>, c: Colors, width: f32) -> El {
                 row().w_full().h(height).gap(GAP).items_start().children(
                     indices[start..(start + columns).min(indices.len())]
                         .iter()
-                        .map(|&idx| tile(s, m, &m.library[idx], &c, tile_width)),
+                        .map(|&idx| {
+                            let b = &m.library[idx];
+                            if list {
+                                card_list(s, m, b, &c, width)
+                            } else {
+                                card_grid(s, m, b, &c, tile_width)
+                            }
+                        }),
                 )
             },
         )
-        .virtual_overscan(0.45, 0.12);
+        .virtual_overscan(0.35, 0.12);
     let mut viewport = col()
         .key(SCROLL)
         .grow(1.)
@@ -1340,19 +1687,26 @@ fn viewport(s: &State, visible: Vec<usize>, c: Colors, width: f32) -> El {
 
 fn empty(s: &State, r: &Results, c: &Colors) -> El {
     let i = &s.i18n;
-    let empty_library = r.sources.is_empty();
-    let empty_tab = !r.counts.contains_key(&s.library.tab);
-    let (title, detail, actions) = if empty_library {
-        (
-            i.t("library.emptyTitle"),
-            i.t("library.emptyHint"),
-            ActionButton::Primary
-                .build(c, i.t("library.browseSources"), |s: &mut State| {
-                    s.dispatch(ShellAction::Navigate(Route::Browse))
-                })
-                .key("browse-sources"),
-        )
+    if r.sources.is_empty() {
+        let browse = ActionButton::Primary
+            .md()
+            .build(c, i.t("library.browseSources"), |s: &mut State| {
+                s.dispatch(ShellAction::Navigate(Route::Browse))
+            })
+            .key("browse-sources");
+        let import = ActionButton::Secondary
+            .md()
+            .leading_icon(&icons::PLUS)
+            .key("library-empty-import")
+            .build(c, i.t("chapterList.importBook"), choose_book);
+        EmptyState::new(&icons::LIBRARY, c, i.t("library.emptyTitle"))
+            .detail(i.t("library.emptyHint"))
+            .actions(browse)
+            .secondary(import)
+            .build(c)
+            .key("library-empty")
     } else {
+        let empty_tab = !r.counts.contains_key(&s.library.tab);
         let category = match s.library.tab {
             Tab::Category(id) => r
                 .categories
@@ -1363,39 +1717,34 @@ fn empty(s: &State, r: &Results, c: &Colors) -> El {
             Tab::Uncategorized => i.t("library.uncategorized"),
             Tab::All => i.t("library.all"),
         };
-        (
-            if empty_tab {
-                format!("{category} · 0")
-            } else {
-                i.t("library.noMatches")
-            },
-            if empty_tab {
-                i.t("library.emptyHint")
-            } else {
-                String::new()
-            },
-            ActionButton::Secondary
-                .build(c, i.t("library.resetView"), |s: &mut State| {
-                    s.search = TextEdit::new("");
-                    s.library.tab = Tab::All;
-                    s.library.clear_filters();
-                })
-                .key("library-reset"),
-        )
-    };
-    EmptyState {
-        title,
-        detail: (!detail.trim().is_empty()).then_some(detail),
-        actions,
-        illustration: icon(&icons::BOOK, 96.).color(c.accent),
-        secondary: None,
+        let title = if empty_tab {
+            category
+        } else {
+            i.t("library.noMatches")
+        };
+        let detail = if empty_tab {
+            i.t("library.noMatches")
+        } else {
+            String::new()
+        };
+        let reset = ActionButton::Primary
+            .md()
+            .build(c, i.t("library.resetView"), |s: &mut State| {
+                s.search = TextEdit::new("");
+                s.library.tab = Tab::All;
+                s.library.clear_filters();
+            })
+            .key("library-reset");
+        EmptyState::new(&icons::SEARCH_X, c, title)
+            .detail(detail)
+            .actions(reset)
+            .build(c)
+            .key("library-empty")
     }
-    .build(c)
-    .key("library-empty")
 }
 
 pub(super) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
-    let (l, i, c) = (&s.library, &s.i18n, &t.colors);
+    let (l, c) = (&s.library, &t.colors);
     let width = rune::memo::layout_size("content").map_or(531., |size| size[0].max(320.));
     let r = project(s, m);
     let mut page = col()
@@ -1411,69 +1760,24 @@ pub(super) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         .child(if l.selecting {
             selection_bar(s, m, &r, c)
         } else {
-            toolbar(s, m, t, width, !r.sources.is_empty())
+            header(s, m, &r, t, width)
         });
-    page = page.child(tabs(s, m, &r, c, width));
-    if !l.undo.is_empty()
-        && !m.busy
-        && l.undo.iter().all(|key| {
-            !m.library
-                .iter()
-                .any(|b| b.favorite && BookRef::from(b) == *key)
-        })
-    {
-        page = page.child(
-            row()
-                .px(space::PAGE)
-                .gap(10.)
-                .center_y()
-                .child(text(i.t("library.removed")).color(c.text_primary))
-                .child(
-                    ActionButton::Secondary
-                        .build(c, i.t("common.undo"), |s: &mut State| {
-                            let books = std::mem::take(&mut s.library.undo);
-                            s.send(Command::RestoreToLibrary { books });
-                        })
-                        .key("undo-removal"),
-                )
-                .child(
-                    ActionButton::Ghost.build(c, i.t("common.close"), |s: &mut State| {
-                        s.library.undo.clear()
-                    }),
-                ),
-        );
+    if let Some(tabs) = tabs(s, m, &r, c, width) {
+        page = page.child(tabs);
     }
-    if !l.filters.is_empty() || r.sources.iter().any(|(id, _)| l.sources.contains(*id)) {
-        page = page.child(
-            row()
-                .px(space::PAGE)
-                .pb(10.)
-                .center_y()
-                .gap(8.)
-                .child(filter_controls(s, &r, c, true))
-                .child(
-                    ActionButton::Ghost
-                        .build(c, i.t("common.clearFilters"), clear)
-                        .key("library-clear"),
-                ),
-        );
-    }
-    let overlay =
-        matches!(l.panel, Panel::Sort | Panel::Filters | Panel::Move).then(|| popup(s, &r, c));
     let content = if r.visible.is_empty() {
         empty(s, &r, c)
     } else {
         viewport(s, r.visible, *c, width)
     };
-    // Rune paints siblings in tree order, including anchored popovers.
-    page.child(content).children(overlay)
+    page.child(content)
 }
 
 fn submit_pin(s: &mut State, _: &mut Tx) {
     let Some(m) = s.startup.state.as_ref() else {
         return;
     };
-    if m.busy || m.hidden_shelves_unlocked {
+    if m.busy || (m.hidden_shelves_unlocked && s.library.hide.is_none()) {
         return;
     }
     let create = !m.hidden_shelf_pin_configured;
@@ -1493,10 +1797,11 @@ fn submit_pin(s: &mut State, _: &mut Tx) {
         pin.error = Some(s.i18n.t("hidden.pinMismatch"));
         return;
     }
+    let target = s.library.hide;
     let command = Command::UnlockHiddenShelves {
         pin: digits.clone().into(),
-        category_id: s.library.hide,
-        category_hidden: s.library.hide.map(|_| true),
+        category_id: target.map(|(id, _)| id),
+        category_hidden: target.map(|(_, hidden)| hidden),
         create,
     };
     *pin = Pin {
@@ -1534,7 +1839,7 @@ fn dialog(s: &State, t: &Theme, title: String, body: El, confirm: El) -> ModalDi
                 .gap(8.)
                 .child(el().grow(1.))
                 .child(
-                    ActionButton::Ghost
+                    ActionButton::Secondary
                         .build(&t.colors, s.i18n.t("common.cancel"), dismiss)
                         .key("library-cancel"),
                 )
@@ -1542,18 +1847,53 @@ fn dialog(s: &State, t: &Theme, title: String, body: El, confirm: El) -> ModalDi
         )
 }
 
+fn category_name_taken(m: &ReaderState, name: &str, except: Option<i64>) -> bool {
+    let wanted = name.trim().to_lowercase();
+    m.categories
+        .iter()
+        .any(|cat| Some(cat.id) != except && cat.name.trim().to_lowercase() == wanted)
+}
+
 fn save_category(s: &mut State, _: &mut Tx) {
     let name = s.library.category_name.text.trim().to_owned();
     if name.is_empty() {
         return;
     }
-    let cmd = match s.library.editing.take() {
-        Some(id) => Command::RenameCategory { id, name },
-        None => Command::CreateCategory { name },
-    };
+    if s.startup
+        .state
+        .as_ref()
+        .is_some_and(|m| category_name_taken(m, &name, None))
+    {
+        let message = s.i18n.t_args("library.categoryExists", &[("name", &name)]);
+        s.toast_error(message);
+        return;
+    }
     s.library.category_name = TextEdit::new("");
-    s.send(cmd);
+    s.send(Command::CreateCategory { name });
 }
+
+fn save_rename(s: &mut State, _: &mut Tx) {
+    let Some(id) = s.library.editing else {
+        return;
+    };
+    let name = s.library.editing_name.text.trim().to_owned();
+    if name.is_empty() {
+        return;
+    }
+    if s.startup
+        .state
+        .as_ref()
+        .is_some_and(|m| category_name_taken(m, &name, Some(id)))
+    {
+        let message = s.i18n.t_args("library.categoryExists", &[("name", &name)]);
+        s.toast_error(message);
+        return;
+    }
+    s.library.editing = None;
+    s.library.editing_name = TextEdit::new("");
+    s.send(Command::RenameCategory { id, name });
+}
+
 fn move_category(s: &mut State, id: i64, up: bool) {
     let Some(model) = s.startup.state.as_ref() else {
         return;
@@ -1570,6 +1910,7 @@ fn move_category(s: &mut State, id: i64, up: bool) {
     ids.swap(index, neighbor);
     s.send(Command::ReorderCategories { ids });
 }
+
 /// Deleting a hidden category shows its books: on every synced device too, when signed in.
 fn delete_category_message(cat: &grimoire_core::Category, m: &ReaderState) -> &'static str {
     if !cat.is_hidden {
@@ -1580,6 +1921,362 @@ fn delete_category_message(cat: &grimoire_core::Category, m: &ReaderState) -> &'
         "library.deleteHiddenCategoryMessageLocal"
     }
 }
+
+const CLOUD_SITE: &str = "cloud.grimoireapp.org";
+const CLOUD_URL: &str = "https://cloud.grimoireapp.org";
+
+fn pin_recovery_hint(i: &I18n, c: &Colors, m: &ReaderState, create: bool) -> Option<El> {
+    let synced = m.cloud.as_ref().is_some_and(|a| {
+        a.email.is_some()
+            && a.account_mismatch.is_none()
+            && a.sync_status != grimoire_core::SyncStatus::Off
+    });
+    let recover = synced && (create || m.hidden_shelf_pin_synced == Some(true));
+    if !create && !recover {
+        return None;
+    }
+    if !recover {
+        return Some(
+            text(i.t("library.pinCreateHint"))
+                .key("pin-recovery-hint")
+                .font(META)
+                .color(c.text_secondary)
+                .wrap(),
+        );
+    }
+    let key = if create {
+        "library.pinCreateHintSynced"
+    } else {
+        "hidden.pinForgotSynced"
+    };
+    let template = i.t_args(key, &[("site", "\u{1}")]);
+    let (before, after) = template.split_once('\u{1}').unwrap_or((&template, ""));
+    let link_face = text(CLOUD_SITE)
+        .font(META)
+        .color(c.accent)
+        .dir(Direction::Ltr);
+    let link = HeadlessButton::new(
+        el().radius(4.)
+            .px(2.)
+            .focus_ring(2., 1., c.focus_ring)
+            .child(link_face),
+    )
+    .label(CLOUD_SITE)
+    .on_press(|_: &mut State, tx: &mut Tx| {
+        let _ = tx.open_url(CLOUD_URL);
+    })
+    .build()
+    .key("pin-recovery-link");
+    let mut line = row()
+        .key("pin-recovery-hint")
+        .w_full()
+        .gap(4.)
+        .flex_wrap()
+        .center_y();
+    if !before.is_empty() {
+        line = line.child(text(before.to_owned()).font(META).color(c.text_secondary));
+    }
+    line = line.child(link);
+    if !after.is_empty() {
+        line = line.child(text(after.to_owned()).font(META).color(c.text_secondary));
+    }
+    Some(line)
+}
+
+fn pin_error(s: &State, m: &ReaderState) -> Option<String> {
+    let pin = &s.library.pin;
+    let i = &s.i18n;
+    pin.error.clone().or_else(|| {
+        if pin.submitted && !m.busy {
+            m.error
+                .as_deref()
+                .map(|message| s.action_failure(message))
+                .or_else(|| s.failure.clone())
+                .or_else(|| s.error.then(|| i.t("errors.actionFailed")))
+        } else {
+            None
+        }
+    })
+}
+
+fn pin_fields(s: &State, m: &ReaderState, t: &Theme, prefix: &str, autofocus: bool) -> El {
+    let (i, c, pin) = (&s.i18n, &t.colors, &s.library.pin);
+    let create = !m.hidden_shelf_pin_configured;
+    let mut body = col().w_full().gap(10.);
+    let mut first = PinInput::field(
+        &pin.first,
+        &i.t(if create {
+            "hidden.pinRange"
+        } else {
+            "hidden.pin"
+        }),
+        if create { 8 } else { 12 },
+    );
+    if autofocus {
+        first = first.autofocus();
+    }
+    body = body.child(
+        first
+            .on_edit(|s: &mut State| &mut s.library.pin.first)
+            .on_submit(submit_pin)
+            .build(&t.kit)
+            .w_full()
+            .key(format!("{prefix}-pin")),
+    );
+    if !create
+        && pin.first.text.is_empty()
+        && s.library.hide.is_none()
+        && let Some(button) = super::settings::biometric_button(s, c)
+    {
+        body = body.child(button);
+    }
+    if create {
+        body = body.child(
+            PinInput::field(&pin.confirm, &i.t("hidden.confirmPin"), 8)
+                .on_edit(|s: &mut State| &mut s.library.pin.confirm)
+                .on_submit(submit_pin)
+                .build(&t.kit)
+                .w_full()
+                .key(format!("{prefix}-pin-confirm")),
+        );
+    }
+    if let Some(hint) = pin_recovery_hint(i, c, m, create) {
+        body = body.child(hint);
+    }
+    if let Some(error) = pin_error(s, m) {
+        body = body.child(
+            StatusBanner::danger()
+                .key("library-pin-error")
+                .message(error)
+                .build(c, &t.kit),
+        );
+    }
+    body
+}
+
+fn pin_dialog(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
+    let i = &s.i18n;
+    let c = &t.colors;
+    let create = !m.hidden_shelf_pin_configured;
+    let title = i.t(if create {
+        "hidden.setPinTitle"
+    } else {
+        "hidden.unlock"
+    });
+    dialog(
+        s,
+        t,
+        title,
+        pin_fields(s, m, t, "library", true),
+        ActionButton::Primary
+            .build(
+                c,
+                i.t(if create {
+                    "hidden.setPinAndUnlock"
+                } else {
+                    "hidden.unlockAction"
+                }),
+                submit_pin,
+            )
+            .disabled(m.busy),
+    )
+}
+
+fn category_menu(
+    key: String,
+    s: &State,
+    cat: &grimoire_core::Category,
+    idx: usize,
+    total: usize,
+) -> Menu {
+    let i = &s.i18n;
+    let (id, name, hidden, default) = (cat.id, cat.name.clone(), cat.is_hidden, cat.is_default);
+    let mut menu = Menu::new(key)
+        .label(i.t_args("common.actionsFor", &[("name", &name)]))
+        .open(s.library.category_menu == Some(id))
+        .placement(Placement::BottomEnd)
+        .on_close(|s: &mut State| s.library.category_menu = None);
+    let rename_name = name.clone();
+    menu = menu.item(
+        MenuItem::new(i.t("library.rename"))
+            .key(format!("category-rename-{id}"))
+            .on_select(move |s: &mut State| {
+                s.library.category_menu = None;
+                s.library.editing = Some(id);
+                s.library.editing_name = TextEdit::new(rename_name.clone());
+            }),
+    );
+    menu = menu
+        .item(
+            MenuItem::new(i.t("library.moveUp"))
+                .key(format!("category-up-{id}"))
+                .aria_disabled(idx == 0)
+                .on_select(move |s: &mut State| {
+                    if idx > 0 {
+                        s.library.category_menu = None;
+                        move_category(s, id, true);
+                    }
+                }),
+        )
+        .item(
+            MenuItem::new(i.t("library.moveDown"))
+                .key(format!("category-down-{id}"))
+                .aria_disabled(idx + 1 == total)
+                .on_select(move |s: &mut State| {
+                    if idx + 1 < total {
+                        s.library.category_menu = None;
+                        move_category(s, id, false);
+                    }
+                }),
+        );
+    if !hidden {
+        menu = menu.item(
+            MenuItem::new(i.t("library.default"))
+                .key(format!("category-default-{id}"))
+                .checked(default)
+                .on_select(move |s: &mut State| {
+                    if s.startup.state.as_ref().is_some_and(|m| m.busy) {
+                        return;
+                    }
+                    s.library.category_menu = None;
+                    s.send(Command::SetDefaultCategory {
+                        id: (!default).then_some(id),
+                    });
+                }),
+        );
+    }
+    menu = menu
+        .item(
+            MenuItem::new(i.t("library.hidden"))
+                .key(format!("category-hide-{id}"))
+                .checked(hidden)
+                .on_select(move |s: &mut State| {
+                    let Some(model) = s.startup.state.as_ref() else {
+                        return;
+                    };
+                    if model.busy {
+                        return;
+                    }
+                    s.library.category_menu = None;
+                    if model.hidden_shelves_unlocked {
+                        s.send(Command::SetCategoryHidden {
+                            id,
+                            hidden: !hidden,
+                        });
+                    } else {
+                        s.library.hide = Some((id, !hidden));
+                        s.library.pin = Pin::default();
+                    }
+                }),
+        )
+        .separator()
+        .item(
+            MenuItem::new(i.t("common.delete"))
+                .key(format!("category-delete-{id}"))
+                .danger(true)
+                .on_select(move |s: &mut State| {
+                    s.library.category_menu = None;
+                    s.library.deleting = Some(id);
+                }),
+        );
+    menu
+}
+
+fn category_edit_row(s: &State, t: &Theme, id: i64) -> El {
+    let (i, c, l) = (&s.i18n, &t.colors, &s.library);
+    row()
+        .key(format!("category-row-{id}"))
+        .w_full()
+        .min_h(36.)
+        .px(8.)
+        .gap(8.)
+        .center_y()
+        .radius(radius::CONTROL)
+        .hover_fill(c.row_hover)
+        .child(
+            SearchInput::text(&l.editing_name, &i.t("library.newCategory"))
+                .autofocus()
+                .on_edit(|s: &mut State| &mut s.library.editing_name)
+                .on_submit(save_rename)
+                .build(&t.kit)
+                .grow(1.)
+                .min_w(0.)
+                .key(format!("category-rename-{id}")),
+        )
+        .child(
+            ActionButton::Primary
+                .sm()
+                .build(c, i.t("common.save"), save_rename)
+                .key(format!("category-rename-save-{id}")),
+        )
+        .child(
+            ActionButton::Ghost
+                .sm()
+                .build(c, i.t("common.cancel"), |s: &mut State| {
+                    s.library.editing = None;
+                    s.library.editing_name = TextEdit::new("");
+                })
+                .key(format!("category-rename-cancel-{id}")),
+        )
+}
+
+fn category_row(
+    s: &State,
+    t: &Theme,
+    cat: &grimoire_core::Category,
+    idx: usize,
+    total: usize,
+) -> El {
+    let (i, c) = (&s.i18n, &t.colors);
+    let (id, name, hidden, default) = (cat.id, cat.name.clone(), cat.is_hidden, cat.is_default);
+    let trigger = IconButton::new(
+        &icons::MORE,
+        i.t_args("common.actionsFor", &[("name", &name)]),
+    )
+    .variant(IconButtonKind::Ghost)
+    .size(grimoire_theme::components::ActionSize::Sm)
+    .key(format!("category-menu-trigger-{id}"))
+    .build(c, move |s: &mut State| {
+        s.library.category_menu = if s.library.category_menu == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+    });
+    let menu = category_menu(format!("category-menu-{id}"), s, cat, idx, total)
+        .trigger(trigger)
+        .build_trigger(&t.kit);
+    let mut line = row()
+        .key(format!("category-row-{id}"))
+        .w_full()
+        .min_h(36.)
+        .px(8.)
+        .gap(8.)
+        .center_y()
+        .radius(radius::CONTROL)
+        .hover_fill(c.row_hover)
+        .child(
+            text(name.clone())
+                .font(BODY)
+                .color(c.text_primary)
+                .dir(Direction::Auto)
+                .grow(1.)
+                .min_w(0.)
+                .truncate(),
+        );
+    if default {
+        line = line.child(Badge::new(i.t("library.default")).build(c));
+    }
+    if hidden {
+        line = line.child(
+            Badge::new(i.t("library.hidden"))
+                .tone(BadgeTone::Neutral)
+                .build(c),
+        );
+    }
+    line.child(menu)
+}
+
 fn categories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
     let (i, c, l) = (&s.i18n, &t.colors, &s.library);
     if let Some(cat) = m.categories.iter().find(|cat| Some(cat.id) == l.deleting) {
@@ -1600,11 +2297,74 @@ fn categories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
                 .disabled(m.busy),
         );
     }
-    let mut body = col().gap(12.).child(
+    if let Some((cat_id, target_hidden)) = l.hide {
+        let cat = m.categories.iter().find(|cat| cat.id == cat_id);
+        let name = cat.map(|cat| cat.name.clone()).unwrap_or_default();
+        let create = !m.hidden_shelf_pin_configured;
+        let heading = if create {
+            i.t_args("library.setPinToHide", &[("name", &name)])
+        } else if target_hidden {
+            i.t_args("library.enterPinToHide", &[("name", &name)])
+        } else {
+            i.t_args("library.enterPinToUnhide", &[("name", &name)])
+        };
+        let clear = |s: &mut State| {
+            s.library.hide = None;
+            s.library.pin = Pin::default();
+        };
+        let body = col()
+            .w_full()
+            .gap(12.)
+            .child(
+                text(heading)
+                    .font(TITLE)
+                    .color(c.text_primary)
+                    .wrap()
+                    .key("category-pin-title"),
+            )
+            .child(pin_fields(s, m, t, "category", true))
+            .child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .gap(8.)
+                    .child(
+                        ActionButton::Secondary
+                            .build(c, i.t("common.cancel"), clear)
+                            .key("category-pin-cancel"),
+                    )
+                    .child(
+                        ActionButton::Primary
+                            .build(
+                                c,
+                                i.t(if create {
+                                    "library.setPinHide"
+                                } else {
+                                    "hidden.unlock"
+                                }),
+                                submit_pin,
+                            )
+                            .disabled(m.busy)
+                            .key("category-pin-submit"),
+                    ),
+            );
+        return ModalDialog::new("category-editor", i.t("library.manageCategories"))
+            .open(true)
+            .width(520.)
+            .body_scrollable(true)
+            .body_padded(true)
+            .fit()
+            .close_label(i.t("common.close"))
+            .on_close(dismiss)
+            .child(body);
+    }
+    let mut body = col().w_full().gap(4.);
+    body = body.child(
         row()
+            .w_full()
             .gap(8.)
             .child(
-                SearchInput::field(&l.category_name, &i.t("library.newCategory"))
+                SearchInput::text(&l.category_name, &i.t("library.newCategory"))
                     .on_edit(|s: &mut State| &mut s.library.category_name)
                     .on_submit(save_category)
                     .build(&t.kit)
@@ -1614,201 +2374,39 @@ fn categories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
             )
             .child(
                 ActionButton::Primary
-                    .build(
-                        c,
-                        i.t(if l.editing.is_some() {
-                            "common.save"
-                        } else {
-                            "library.add"
-                        }),
-                        save_category,
-                    )
+                    .sm()
+                    .build(c, i.t("library.add"), save_category)
                     .disabled(m.busy || l.category_name.text.trim().is_empty())
                     .key("category-save"),
             ),
     );
+    if !m.categories.is_empty() {
+        body = body.child(el().h(4.));
+    }
     for (idx, cat) in m.categories.iter().enumerate() {
-        let (id, name, hidden, default) = (cat.id, cat.name.clone(), cat.is_hidden, cat.is_default);
-        let mut line = row()
-            .center_y()
-            .flex_wrap()
-            .gap(4.)
-            .child(
-                text(name.clone())
-                    .font(BODY)
-                    .color(c.text_primary)
-                    .grow(1.)
-                    .min_w(100.)
-                    .truncate(),
-            )
-            .child(
-                tool(c, i.t("library.moveUp"), &SORT_UP, false, false)
-                    .disabled(m.busy || idx == 0)
-                    .on_press(move |s: &mut State| move_category(s, id, true)),
-            )
-            .child(
-                tool(c, i.t("library.moveDown"), &SORT_DOWN, false, false)
-                    .disabled(m.busy || idx + 1 == m.categories.len())
-                    .on_press(move |s: &mut State| move_category(s, id, false)),
-            );
-        line = line
-            .child(
-                choice(c, i.t("library.default"), default)
-                    .key(format!("category-default-{id}"))
-                    .disabled(hidden || m.busy)
-                    .on_press(move |s: &mut State| {
-                        s.send(Command::SetDefaultCategory {
-                            id: (!default).then_some(id),
-                        })
-                    }),
-            )
-            .child(
-                choice(c, i.t("library.hidden"), hidden)
-                    .key(format!("category-hide-{id}"))
-                    .disabled(m.busy)
-                    .on_press(move |s: &mut State| {
-                        if s.startup
-                            .state
-                            .as_ref()
-                            .is_some_and(|m| m.hidden_shelves_unlocked)
-                        {
-                            s.send(Command::SetCategoryHidden {
-                                id,
-                                hidden: !hidden,
-                            });
-                        } else {
-                            s.library.hide = Some(id);
-                            s.library.panel = Panel::Pin;
-                        }
-                    }),
-            )
-            .child(
-                ActionButton::Ghost.build(c, i.t("library.rename"), move |s: &mut State| {
-                    s.library.editing = Some(id);
-                    s.library.category_name = TextEdit::new(name.clone());
-                }),
-            )
-            .child(
-                ActionButton::Ghost.build(c, i.t("common.delete"), move |s: &mut State| {
-                    s.library.deleting = Some(id)
-                }),
-            );
-        body = body.child(line);
+        if l.editing == Some(cat.id) {
+            body = body.child(category_edit_row(s, t, cat.id));
+        } else {
+            body = body.child(category_row(s, t, cat, idx, m.categories.len()));
+        }
     }
     if let Some(error) = s.failure.as_ref() {
-        body = body.child(text(error.clone()).role("alert").color(c.danger).wrap());
+        body = body.child(
+            StatusBanner::danger()
+                .key("category-error")
+                .message(error.clone())
+                .build(c, &t.kit),
+        );
     }
     ModalDialog::new("category-editor", i.t("library.manageCategories"))
         .open(true)
-        .width(680.)
+        .width(520.)
         .body_scrollable(true)
         .body_padded(true)
         .fit()
         .close_label(i.t("common.close"))
         .on_close(dismiss)
         .child(body)
-}
-
-fn pin_dialog(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
-    let (i, c, pin) = (&s.i18n, &t.colors, &s.library.pin);
-    let create = !m.hidden_shelf_pin_configured;
-    let title = i.t(if create {
-        "hidden.setPinTitle"
-    } else {
-        "hidden.unlock"
-    });
-    let mut body = col().gap(10.).child(
-        PinInput::field(
-            &pin.first,
-            &i.t(if create {
-                "hidden.pinRange"
-            } else {
-                "hidden.pin"
-            }),
-            if create { 8 } else { 12 },
-        )
-        .autofocus()
-        .on_edit(|s: &mut State| &mut s.library.pin.first)
-        .on_submit(submit_pin)
-        .build(&t.kit)
-        .w_full()
-        .key("library-pin"),
-    );
-    if !create
-        && pin.first.text.is_empty()
-        && s.library.hide.is_none()
-        && let Some(button) = super::settings::biometric_button(s, c)
-    {
-        body = body.child(button);
-    }
-    if create {
-        body = body.child(
-            PinInput::field(&pin.confirm, &i.t("hidden.confirmPin"), 8)
-                .on_edit(|s: &mut State| &mut s.library.pin.confirm)
-                .on_submit(submit_pin)
-                .build(&t.kit)
-                .w_full()
-                .key("library-pin-confirm"),
-        );
-    }
-    let synced = m.cloud.as_ref().is_some_and(|a| {
-        a.email.is_some()
-            && a.account_mismatch.is_none()
-            && a.sync_status != grimoire_core::SyncStatus::Off
-    });
-    if create || (synced && m.hidden_shelf_pin_synced == Some(true)) {
-        let key = if !synced {
-            "library.pinCreateHint"
-        } else if create {
-            "library.pinCreateHintSynced"
-        } else {
-            "hidden.pinForgotSynced"
-        };
-        body = body.child(
-            text(i.t_args(key, &[("site", "cloud.grimoireapp.org")]))
-                .font(BODY)
-                .color(c.text_secondary)
-                .wrap(),
-        );
-    }
-    let error = pin.error.clone().or_else(|| {
-        if pin.submitted && !m.busy {
-            m.error
-                .as_deref()
-                .map(|message| s.action_failure(message))
-                .or_else(|| s.failure.clone())
-                .or_else(|| s.error.then(|| i.t("errors.actionFailed")))
-        } else {
-            None
-        }
-    });
-    if let Some(error) = error {
-        body = body.child(
-            text(error)
-                .key("library-pin-error")
-                .font(BODY)
-                .role("alert")
-                .color(c.danger)
-                .wrap(),
-        );
-    }
-    dialog(
-        s,
-        t,
-        title,
-        body,
-        ActionButton::Primary
-            .build(
-                c,
-                i.t(if create {
-                    "hidden.setPinAndUnlock"
-                } else {
-                    "hidden.unlockAction"
-                }),
-                submit_pin,
-            )
-            .disabled(m.busy),
-    )
 }
 
 fn removal(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
@@ -1966,7 +2564,12 @@ fn import_dialog(s: &State, picker: &Picker, t: &Theme) -> ModalDialog {
                 .key("library-path"),
         );
     if picker.error {
-        body = body.child(text(i.t("errors.actionFailed")).font(BODY).color(c.danger));
+        body = body.child(
+            StatusBanner::danger()
+                .key("library-path-error")
+                .message(i.t("errors.actionFailed"))
+                .build(c, &t.kit),
+        );
     }
     let entries = col().w_full().virtual_rows(
         picker.entries.len(),
@@ -2006,6 +2609,83 @@ fn import_dialog(s: &State, picker: &Picker, t: &Theme) -> ModalDialog {
 pub(super) fn dialogs(s: &State, m: &ReaderState, t: &Theme) -> Vec<El> {
     let (i, c) = (&s.i18n, &t.colors);
     let mut layer = Vec::new();
+    if m.book_import_preview.is_none() {
+        let panel = s.library.panel;
+        if matches!(
+            panel,
+            Panel::Filters | Panel::Sort | Panel::Move | Panel::Overflow
+        ) {
+            let r = project(s, m);
+            let close = |s: &mut State| s.library.close();
+            match panel {
+                Panel::Filters => {
+                    Popover::new("library-filters")
+                        .content_key("library-popup")
+                        .anchor_key("library-filters")
+                        .open(true)
+                        .placement(Placement::BottomEnd)
+                        .padding(14.)
+                        .width(340.)
+                        .on_close(close)
+                        .child(filters_popup(s, &r, c))
+                        .build_overlay(&t.kit, &mut layer);
+                }
+                Panel::Sort => {
+                    Popover::new("library-sort-menu")
+                        .content_key("library-sort-popup")
+                        .anchor_key("library-sort")
+                        .open(true)
+                        .placement(Placement::BottomEnd)
+                        .padding(4.)
+                        .width(240.)
+                        .on_close(close)
+                        .child(sort_popup(s, c))
+                        .build_overlay(&t.kit, &mut layer);
+                }
+                Panel::Move => {
+                    Popover::new("library-move-menu")
+                        .content_key("library-move-popup")
+                        .anchor_key("library-move")
+                        .open(true)
+                        .placement(Placement::BottomEnd)
+                        .padding(4.)
+                        .width(240.)
+                        .on_close(close)
+                        .child(move_popup(s, &r, c))
+                        .build_overlay(&t.kit, &mut layer);
+                }
+                Panel::Overflow => {
+                    let width = rune::memo::layout_size("content").map_or(960., |size| size[0]);
+                    Popover::new("library-overflow-menu")
+                        .content_key("library-overflow-popup")
+                        .anchor_key("library-overflow")
+                        .open(true)
+                        .placement(Placement::BottomEnd)
+                        .padding(4.)
+                        .width(240.)
+                        .on_close(close)
+                        .child(overflow_popup(s, m, &r, c, width))
+                        .build_overlay(&t.kit, &mut layer);
+                }
+                _ => {}
+            }
+            return layer;
+        }
+        if s.library.selecting && s.library.selection_menu && s.library.panel == Panel::Closed {
+            let r = project(s, m);
+            Popover::new("library-selection-menu")
+                .content_key("library-selection-popup")
+                .anchor_key("library-selection-overflow")
+                .open(true)
+                .placement(Placement::BottomEnd)
+                .padding(4.)
+                .width(250.)
+                .on_close(|s: &mut State| s.library.selection_menu = false)
+                .child(selection_popup(s, m, &r, c))
+                .build_overlay(&t.kit, &mut layer);
+            return layer;
+        }
+    }
     let modal = if let Some(b) = &m.book_import_preview {
         let mut lines = vec![b.title.clone()];
         if let Some(author) = &b.author {
@@ -2050,6 +2730,23 @@ pub(super) fn dialogs(s: &State, m: &ReaderState, t: &Theme) -> Vec<El> {
         }
     };
     modal.build(&t.kit, &mut layer);
+    if s.library.panel == Panel::Categories
+        && let Some(open_id) = s.library.category_menu
+        && let Some((idx, cat)) = m
+            .categories
+            .iter()
+            .enumerate()
+            .find(|(_, cat)| cat.id == open_id)
+    {
+        category_menu(
+            format!("category-menu-{open_id}"),
+            s,
+            cat,
+            idx,
+            m.categories.len(),
+        )
+        .build_overlay(&t.kit, &mut layer);
+    }
     layer
 }
 
@@ -2414,21 +3111,20 @@ mod tests {
                     rect(key);
                 }
             } else {
-                for key in [
-                    "library-search",
-                    "library-sort",
-                    "library-filters",
-                    "library-select",
-                    "library-import",
-                ] {
+                for key in ["library-search", "library-sort", "library-filters"] {
                     rect(key);
                 }
-            }
-            if scene == "library-grid" {
-                rect("library-chips");
+                if scene == "library-grid" {
+                    for key in ["library-select", "library-import"] {
+                        rect(key);
+                    }
+                }
+                if scene == "library-ar" {
+                    rect("library-overflow");
+                }
             }
             if scene == "library-1500-scroll" {
-                assert!(books.len() <= 20 && nodes.len() < 500);
+                assert!(books.len() <= 24 && nodes.len() < 800);
                 assert!(books.contains(&"1:volume-750"));
                 assert!(!books.contains(&"1:volume-0"));
             } else if scene != "library-list" {
@@ -2476,7 +3172,7 @@ mod tests {
     }
 
     #[test]
-    fn manage_categories_shows_hidden_as_a_checkbox_like_default() {
+    fn manage_categories_shows_hidden_as_a_badge_and_an_overflow_menu() {
         let mut rt = desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
         rt.update(|s, _| {
             editor_scene(s, false);
@@ -2487,6 +3183,13 @@ mod tests {
         rt.frame(0.);
         let id = rt.state.startup.state.as_ref().unwrap().categories[0].id;
         let elements = rt.elements();
+        assert!(
+            elements.iter().any(|e| e.text.as_deref() == Some("Hidden")),
+            "a hidden category carries a Hidden badge"
+        );
+        rt.click(&format!("category-menu-trigger-{id}"));
+        rt.frame(0.);
+        let elements = rt.elements();
         let find = |key: String| {
             elements
                 .iter()
@@ -2495,20 +3198,31 @@ mod tests {
         };
         for key in [
             format!("category-hide-{id}"),
-            format!("category-default-{id}"),
+            format!("category-rename-{id}"),
+            format!("category-up-{id}"),
+            format!("category-delete-{id}"),
         ] {
-            let control = find(key.clone());
-            assert_eq!(control.role, "checkbox", "{key}");
+            find(key);
         }
-        let hide = find(format!("category-hide-{id}"));
-        let default = find(format!("category-default-{id}"));
-        assert_eq!(hide.accessible_name.as_deref(), Some("Hidden"));
-        assert!(!hide.disabled);
         // A hidden category cannot be the default one.
-        assert!(default.disabled);
-        // The two read as one row of the same kind of control.
-        assert_eq!(hide.rect[3], default.rect[3]);
-        assert_eq!(hide.rect[1], default.rect[1]);
+        assert!(
+            elements
+                .iter()
+                .all(|e| e.key.as_deref() != Some(&format!("category-default-{id}"))),
+            "hidden categories have no Default action"
+        );
+        rt.click(&format!("category-hide-{id}"));
+        rt.frame(0.);
+        assert!(
+            rt.find(&format!("category-hide-{id}")).is_none(),
+            "choosing an action closes the menu"
+        );
+        // Rename edits the row in place.
+        rt.click(&format!("category-menu-trigger-{id}"));
+        rt.frame(0.);
+        rt.click(&format!("category-rename-{id}"));
+        rt.frame(0.);
+        assert!(rt.find(&format!("category-rename-{id}")).is_some());
     }
 
     #[test]
@@ -2625,7 +3339,8 @@ mod tests {
         rt.frame(0.);
         rt.frame(0.);
         assert!(rt.find("library-book-1:volume-0").is_some());
-        rt.update(|_, tx| tx.scroll_to_instant(SCROLL, 0., 32_875.));
+        // Five columns of 2:3 cards: 500pt rows put volume 750 near the top of the view.
+        rt.update(|_, tx| tx.scroll_to_instant(SCROLL, 0., 50_700.));
         rt.frame(0.);
         let elements = rt.elements();
         let mounted = elements
@@ -2640,7 +3355,7 @@ mod tests {
             "Scrolled grid · {} nodes, {mounted} mounted books",
             elements.len()
         );
-        assert!((6..=48).contains(&mounted));
+        assert!((6..=60).contains(&mounted));
         assert!(elements.len() < 800);
         assert!(rt.find("library-book-1:volume-0").is_none());
         assert!(rt.find("library-book-1:volume-750").is_some());
@@ -2704,8 +3419,10 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.library.panel == Panel::Closed);
         rt.click("library-tab-Category(1)");
-        rt.click("library-select");
-        rt.click("library-book-1:volume-0");
+        rt.click("library-overflow");
+        rt.frame(0.);
+        rt.click("library-overflow-select");
+        rt.click("library-book-1:volume-0-open");
         assert_eq!(rt.state.library.selected.len(), 1);
         rt.update(|s, _| {
             let mut next = s.startup.clone();
@@ -2724,8 +3441,9 @@ mod tests {
         let mut rt = desktop().headless_runtime((1280., 800.), Env::new(true, 1.));
         rt.update(|s, _| grid_scene(s));
         rt.frame(0.);
-        rt.click("library-clear");
         rt.click("library-filters");
+        rt.frame(0.);
+        rt.click("library-reset-filters");
         rt.click("library-source-1");
         rt.click("library-source-2");
         assert_eq!(rt.state.library.sources.len(), 2);
