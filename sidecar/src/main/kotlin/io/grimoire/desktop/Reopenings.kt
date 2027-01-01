@@ -141,8 +141,22 @@ internal object OutsideLibrary {
 
     private fun name(key: NovelKey) = "$PREFIX${key.sourceId}:${key.url}"
 
-    /** The book at [key] leaves the library. Openings made outside it before, and not weighed yet, keep their earlier time. */
+    /**
+     * The book at [key] leaves the library. Openings made outside it before, and not weighed yet, keep their earlier time.
+     * So do those in the library that were made signed out and have not had their say.
+     */
     fun left(sql: SyncSql, key: NovelKey) {
+        val noting = DesktopLibraryMirror.PREFIX
+        val signedOut = sql.query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND substr(name, 1, ${noting.length}) = '$noting' LIMIT 1",
+        ) { true }.isEmpty()
+        if (signedOut || SignIns.has(sql, key.sourceId, key.url)) {
+            val all = sql.query("SELECT value FROM settings WHERE name = ?", listOf(DesktopLibraryMirror.SIGNED_OUT_AT)) { it.text(0)?.toLongOrNull() }.firstOrNull()
+            if (all != null) sql.execute(
+                "INSERT OR IGNORE INTO settings (name, value) VALUES (?, ?)",
+                listOf(name(key), minOf(all, SignIns.unsentAt(sql, key)?.minus(1) ?: all).toString()),
+            )
+        }
         sql.execute(
             "INSERT OR IGNORE INTO settings (name, value) SELECT ?, CAST(COALESCE(MAX(opened_at), 0) AS TEXT) FROM opened_history " +
                 "WHERE source_id = ? AND novel_url = ?",
@@ -150,6 +164,16 @@ internal object OutsideLibrary {
         )
         RetainedPlaces.keep(sql, key)
     }
+
+    /**
+     * The book at [key] left before the opening of the chapter at [url] in the library was collected: the account has not
+     * heard of it, so it has its say as those made outside do.
+     */
+    fun unsent(sql: SyncSql, key: NovelKey, url: String) = sql.execute(
+        "UPDATE settings SET value = CAST(MIN(CAST(value AS INTEGER), COALESCE((SELECT MAX(opened_at) - 1 FROM opened_history " +
+            "WHERE source_id = ? AND novel_url = ? AND chapter_url = ?), CAST(value AS INTEGER))) AS TEXT) WHERE name = ?",
+        listOf(key.sourceId, key.url, url, name(key)),
+    )
 
     /** The book at [key] comes into the library; [firstTime] when it was never in it. */
     fun entered(sql: SyncSql, key: NovelKey, firstTime: Boolean) {
@@ -211,8 +235,11 @@ internal object WeighedClaims {
     fun clear(sql: SyncSql) = sql.execute("DELETE FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'")
 }
 
-/** A place in the chapter at [url], with the last opening of the chapter when it was kept, and the last [note] of sync until then. */
-internal class KeptPlace(val url: String, val fraction: Double, val openedAt: Long?, val title: String?, val note: Long)
+/**
+ * A place in the chapter at [url], with the last opening of the chapter when it was kept, and the last [note] of sync until
+ * then. [movedAt]: when the reader came to it, if sync had not collected that yet. The chapter can have been open since long before.
+ */
+internal class KeptPlace(val url: String, val fraction: Double, val openedAt: Long?, val title: String?, val note: Long, val movedAt: Long? = null)
 
 /** Places of a book as they were once, in `settings` under [prefix]. */
 internal sealed class KeptPlaces(private val prefix: String) {
@@ -224,10 +251,12 @@ internal sealed class KeptPlaces(private val prefix: String) {
         // Counts on when notes are taken out.
         val note = sql.query("SELECT seq FROM sqlite_sequence WHERE name = 'sync_changes'") { it.long(0)!! }.firstOrNull() ?: 0L
         val now = sql.query(
-            """SELECT p.chapter_url, p.fraction, h.opened_at, h.chapter_title FROM chapter_progress p LEFT JOIN opened_history h
+            """SELECT p.chapter_url, p.fraction, h.opened_at, h.chapter_title, (SELECT MAX(c.at) FROM sync_changes c
+               WHERE c.kind = 'chapter' AND c.field = 'progress' AND c.source_id = p.source_id AND c.novel_url = p.novel_url
+               AND c.chapter_url = p.chapter_url) FROM chapter_progress p LEFT JOIN opened_history h
                ON h.source_id = p.source_id AND h.novel_url = p.novel_url AND h.chapter_url = p.chapter_url
                WHERE p.source_id = ? AND p.novel_url = ?""", listOf(key.sourceId, key.url),
-        ) { KeptPlace(it.text(0)!!, it.double(1)!!, it.long(2), it.text(3), note) }.filter { only == null || it.url in only }
+        ) { KeptPlace(it.text(0)!!, it.double(1)!!, it.long(2), it.text(3), note, it.long(4)) }.filter { only == null || it.url in only }
             .map { place -> before[place.url]?.takeIf { it.fraction == place.fraction } ?: place }
         val urls = now.mapTo(HashSet()) { it.url }
         write(sql, key, now + before.values.filter { it.url !in urls })
@@ -242,7 +271,7 @@ internal sealed class KeptPlaces(private val prefix: String) {
             "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)",
             listOf(
                 name(key),
-                JSONArray(all.map { JSONArray(listOf(it.url, it.fraction, it.openedAt ?: JSONObject.NULL, it.title ?: JSONObject.NULL, it.note)) }).toString(),
+                JSONArray(all.map { JSONArray(listOf(it.url, it.fraction, it.openedAt ?: JSONObject.NULL, it.title ?: JSONObject.NULL, it.note, it.movedAt ?: JSONObject.NULL)) }).toString(),
             ),
         )
     }
@@ -252,7 +281,8 @@ internal sealed class KeptPlaces(private val prefix: String) {
         return runCatching {
             JSONArray(stored).map { entry ->
                 val row = entry as JSONArray
-                KeptPlace(row.getString(0), row.getDouble(1), if (row.isNull(2)) null else row.getLong(2), if (row.isNull(3)) null else row.getString(3), row.optLong(4))
+                KeptPlace(row.getString(0), row.getDouble(1), if (row.isNull(2)) null else row.getLong(2), if (row.isNull(3)) null else row.getString(3), row.optLong(4),
+                    if (row.isNull(5)) null else row.getLong(5))
             }
         }.getOrDefault(emptyList())
     }
