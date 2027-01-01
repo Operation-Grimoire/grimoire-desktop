@@ -186,18 +186,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - uses: ./.github/actions/sccache
       - uses: swatinem/rust-cache@v2
         with:
-          cache-targets: false
           workspaces: src-tauri -> target
       - name: Cargo clippy & test
         working-directory: src-tauri
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test
-      - name: sccache statistics
-        if: always() && env.RUSTC_WRAPPER == 'sccache'
-        # Statistics only: a cache service outage must not fail a green job.
-        continue-on-error: true
-        run: sccache --show-stats
