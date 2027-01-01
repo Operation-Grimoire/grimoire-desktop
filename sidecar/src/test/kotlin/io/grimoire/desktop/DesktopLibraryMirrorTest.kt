@@ -353,7 +353,7 @@ class DesktopLibraryMirrorTest {
         a.uninstall()
         assertEquals(before, a.triggers())
         assertEquals(emptyList<String>(), a.notes())
-        assertNull(a.categoryId(category))
+        assertTrue("the same account gets it under the same id again", a.categoryId(category) != null)
         change()
         assertEquals(emptyList<String>(), a.notes())
     }
@@ -737,15 +737,15 @@ class DesktopLibraryMirrorTest {
                 entered(1, base = 2).copy(rating = Choice.Set(3), snapshot = snapshot(1).copy(sourceName = "Source")),
                 // Chapter 3 is read on both sides, and only this device knows when.
                 state(1, 3).copy(firstReadAt = T + 5),
-                // Chapter 4: read there, marked unread here with an earlier first read.
-                state(1, 4).copy(read = ReadIntent(false, ReadCause.BULK), firstReadAt = T - 5),
+                // Chapter 4: read there, and nobody knows when it became unread here. Only its earlier first read is said.
+                state(1, 4).copy(firstReadAt = T - 5),
                 state(1, 6).copy(read = read(ReadCause.BULK)),
                 entered(2, base = 2).copy(category = Choice.Set(a.categoryId(mine)!!), overrides = SyncOverrides(author = "Me")),
             ),
             a.sent().filterNot { it is SyncEdit.PutCategory },
         )
         assertEquals(listOf("1|1|1|3|Theirs|Them", "2|1|$mine|7|null|Me"), a.novels())
-        assertEquals(listOf("1/1|1|$T", "1/2|0|$T", "1/3|1|${T + 5}", "1/4|0|${T - 5}", "1/5|0|null", "1/6|1|null"), a.chapters())
+        assertEquals(listOf("1/1|1|$T", "1/2|0|$T", "1/3|1|${T + 5}", "1/4|1|${T - 5}", "1/5|0|null", "1/6|1|null"), a.chapters())
         a.assertQuiet()
     }
 

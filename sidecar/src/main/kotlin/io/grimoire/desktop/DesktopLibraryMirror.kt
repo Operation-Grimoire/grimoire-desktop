@@ -9,7 +9,6 @@ import io.grimoire.reading.sync.queueAt
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
-import io.grimoire.desktop.SourceChapters.Companion.isMarked
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.place.PlaceArrival
@@ -52,6 +51,7 @@ import io.grimoire.reading.sync.SyncSqlDatabase
 import io.grimoire.reading.sync.SyncSqlRow
 import io.grimoire.reading.sync.SyncTransaction
 import io.grimoire.reading.sync.queue
+import io.grimoire.reading.sync.syncState
 import kotlinx.coroutines.runBlocking
 import java.security.SecureRandom
 import java.util.Random
@@ -176,7 +176,7 @@ class DesktopLibraryMirror(
     private val resumes = linkedMapOf<String, Pair<SyncTransaction, SyncRecord.Resume>>()
 
     private suspend fun projectResumes(sql: SyncSql) {
-        for ((sync, record) in resumes.values) Pass(sql, sync, emptySet()).show(record)
+        for ((sync, record) in resumes.values) Pass(sql, sync, emptyMap()).show(record)
         resumes.clear()
     }
 
@@ -214,6 +214,8 @@ class DesktopLibraryMirror(
             }
             return
         }
+        // One deleted while signed out comes back from the account, as on Android: nobody told it.
+        sql.execute("DELETE FROM sync_category_rows WHERE local_id NOT IN (SELECT id FROM categories)")
         sql.execute("$NOTE SELECT '$CATEGORY', '$CHANGED', $NOW, NULL, NULL, NULL, id FROM categories ORDER BY id")
         sql.execute(
             "$NOTE SELECT '$NOVEL', '$ENTERED', $NOW, source_id, novel_url, NULL, NULL FROM books " +
@@ -247,22 +249,35 @@ class DesktopLibraryMirror(
         )
     }
 
-    /** Stops noting changes and forgets the notes and the category ids. For a computer that leaves sync. */
+    /**
+     * Stops noting changes and forgets the notes. For a computer that leaves sync. Each category keeps its sync id: with a
+     * new one, the same account would get it a second time at the next sign-in.
+     */
     fun uninstall(sql: SyncSql) {
         // What had not gone yet has its say at the next sign-in, as what is read while signed out: noted before the notes
         // go. A reopening that waits keeps waiting.
-        SignIns.clear(sql)
+        val state = sql.syncState()
+        // Signed out already, or this sign-in never heard all the account has: what was kept at the sign-out before is still
+        // what the account was known to have.
+        val complete = state != null && !SignIns.unfinished(sql)
+        if (complete) {
+            SignIns.clear(sql)
+            LastKnown.clear(sql)
+            val now = state!!.time(clock, anchor())
+            LastKnown.remember(sql, state.account, maxOf(now, state.floor?.let { it.wallMillis + 1 } ?: now))
+        } else SignIns.giveUp(sql)
+        if (state != null) LastKnown.rememberCategories(sql)
+        if (state != null) LastKnown.rememberUnsent(sql) { at -> Hlc(state.time(at).coerceAtLeast(0), 0, state.deviceId) }
         SignIns.rememberUnsent(sql)
         Pending.clear(sql)
         triggers(sql).keys.forEach { sql.execute("DROP TRIGGER $it") }
         sql.execute("DELETE FROM sync_changes")
-        sql.execute("DELETE FROM sync_category_rows")
         sql.execute("DELETE FROM sync_read_requests")
         sql.execute("DELETE FROM sync_held_places")
         sql.execute("DELETE FROM kept_places")
         NumberWriters.forget(sql)
         // What History holds now was weighed while signed in. At the next sign-in only later openings have a say.
-        sql.execute(
+        if (complete) sql.execute(
             "INSERT OR REPLACE INTO settings (name, value) SELECT '$SIGNED_OUT_AT', CAST(COALESCE(MAX(opened_at), 0) AS TEXT) FROM opened_history",
         )
     }
@@ -296,10 +311,10 @@ class DesktopLibraryMirror(
         if (releaseHeldPlaces(sql, sync, open(), notes = false, guards = exchanges)) written = true
         privatePlaces.clear()
         val settled = settled(sync)
-        val taken = if (before == 0L) emptyList() else notes(sql).filter { settled || !it.waits }
+        val taken = if (before == 0L) emptyList() else booksFirst(notes(sql).filter { settled || !it.waits })
         // A chapter whose note waits is weighed with its novel now, and again once its note's turn comes.
         val notedResumes = taken.filter { it.kind == RESUME }.mapNotNullTo(HashSet()) { it.novel }
-        val pass = Pass(sql, sync, taken.mapNotNullTo(HashSet()) { it.chapter }, notedResumes = notedResumes)
+        val pass = Pass(sql, sync, taken.mapNotNull { note -> note.chapter?.let { it to note.fields } }.toMap(), notedResumes = notedResumes)
         for (note in taken) pass.take(note)
         // What waits for the account's own records stays until a pull has brought them.
         if (before != 0L) sql.execute("DELETE FROM sync_changes WHERE id <= ? AND field != '$NUMBERS'${if (settled) "" else " AND field != '$BACKFILL'"}", listOf(before))
@@ -309,6 +324,18 @@ class DesktopLibraryMirror(
             pass.reconcile()
             reconciling = true
         }
+    }
+
+    /** What was read of a book before it came in goes with its own times, and comes before what was done in it since: see [Pass.sayBefore]. */
+    private fun booksFirst(notes: List<Note>): Collection<Note> {
+        val entering = notes.filter { it.entersBook }.associateBy { it.novel }
+        if (entering.isEmpty()) return notes
+        val ordered = LinkedHashSet<Note>()
+        for (note in notes) {
+            if (note.chapter != null) entering[note.novel]?.let { ordered += it }
+            ordered += note
+        }
+        return ordered
     }
 
     /** How many notes wait. */
@@ -332,7 +359,7 @@ class DesktopLibraryMirror(
         if (sync.state() == null) return false
         val before = lastNote(sql)
         val later = ArrayList<Triple<ChapterKey, Long, String>>()
-        val pass = Pass(sql, sync, emptySet(), later)
+        val pass = Pass(sql, sync, emptyMap(), later)
         val settled = pass.settled()
         // Before sync is settled, a row noted only to fill a gap waits, as in [collect].
         val waits = " AND field != '$NUMBERS'" + if (settled) "" else " AND field != '$BACKFILL'"
@@ -341,7 +368,27 @@ class DesktopLibraryMirror(
                 "GROUP BY kind, source_id, novel_url, chapter_url, category_id ORDER BY last LIMIT ?",
             listOf(before, limit.toLong()),
         ) { listOf(it.text(0), it.long(1), it.text(2), it.text(3), it.long(4)) }
+        val taken = HashSet<List<Any?>>()
+        val entered = HashSet<ChapterKey>()
+        var noted = 0
         for (row in rows) {
+            if (row in taken) continue
+            // A book that comes in goes before its chapters. What was read in them before is noted below, and goes with the
+            // note that the chapter has already: in the next chunk.
+            if (row[0] == CHAPTER) {
+                val book = listOf(NOVEL, row[1], row[2], null, null)
+                val entering = notes(sql, before, book).filter { it.entersBook }
+                if (entering.isNotEmpty()) {
+                    entering.forEach { pass.take(it) }
+                    sql.execute("DELETE FROM sync_changes WHERE id <= ? AND $SAME_ROW$waits", listOf(before) + book)
+                    taken += book
+                }
+                while (noted < later.size) entered += later[noted++].first
+                if (ChapterKey(NovelKey(row[1] as Long, row[2] as String), row[3] as String) in entered) {
+                    if (pass.queued + 3 > limit) break
+                    continue
+                }
+            }
             notes(sql, before, row).forEach { pass.take(it) }
             sql.execute("DELETE FROM sync_changes WHERE id <= ? AND $SAME_ROW$waits", listOf(before) + row)
             // A novel queues at most its category, itself and where to resume it, and any other row one edit.
@@ -355,7 +402,8 @@ class DesktopLibraryMirror(
             sql.execute(
                 "INSERT INTO sync_changes (kind, field, at, source_id, novel_url, chapter_url) SELECT '$CHAPTER', ?, ?, ?, ?, ? " +
                     "WHERE NOT EXISTS (SELECT 1 FROM sync_changes WHERE kind = '$CHAPTER' AND source_id = ? AND novel_url = ? " +
-                    "AND chapter_url = ? AND field != '$BACKFILL')",
+                    // What was read before the book came in is told apart from what was done since.
+                    "AND chapter_url = ? AND field ${if (field == ENTERED) "= '$ENTERED'" else "!= '$BACKFILL'"})",
                 listOf<Any?>(field, at) + key + key,
             )
         }
@@ -384,7 +432,7 @@ class DesktopLibraryMirror(
         stored(sql, sync, record, null)
 
     override suspend fun stored(sql: SyncSql, sync: SyncTransaction, record: SyncRecord, previous: SyncRecord.ChapterState?) {
-        val pass = Pass(sql, sync, emptySet())
+        val pass = Pass(sql, sync, emptyMap())
         when (record) {
             is SyncRecord.Novel -> pass.show(record)
             is SyncRecord.Category -> pass.show(record)
@@ -412,7 +460,7 @@ class DesktopLibraryMirror(
      * both keep their rows.
      */
     override suspend fun removed(sql: SyncSql, sync: SyncTransaction, record: SyncRecord) {
-        val pass = Pass(sql, sync, emptySet())
+        val pass = Pass(sql, sync, emptyMap())
         when (record) {
             is SyncRecord.Novel -> pass.show(record.copy(inLibrary = false))
             is SyncRecord.Category -> pass.remove(record)
@@ -420,6 +468,7 @@ class DesktopLibraryMirror(
                 pass.libraryKey(record.novelId)?.let { if (!exchange(sql, it).incoming(record, removed = true)) return }
                 pass.retract(record.novelId, record.chapterUrl, record.chapterId)
                 pass.forgetRequest(record)
+                SourceChapters.forgetUnread(sql, record.chapterId)
                 pass.show(record.copy(read = false, firstReadAt = null, progress = null), previous = null, removing = true)
                 pass.takenBack(record)
             }
@@ -434,7 +483,7 @@ class DesktopLibraryMirror(
     }
 
     override suspend fun chapterAbsent(sql: SyncSql, sync: SyncTransaction, novelId: String, chapterId: String, chapterUrl: String) {
-        val pass = Pass(sql, sync, emptySet())
+        val pass = Pass(sql, sync, emptyMap())
         pass.libraryKey(novelId)?.let {
             if (!exchange(sql, it).allows(chapterUrl) || SyncIds.chapterId(novelId, chapterUrl) != chapterId) return
         }
@@ -443,7 +492,7 @@ class DesktopLibraryMirror(
     }
 
     override suspend fun reconcileChapter(sql: SyncSql, sync: SyncTransaction, record: SyncRecord.ChapterState) {
-        Pass(sql, sync, emptySet()).show(record, previous = record, replay = true)
+        Pass(sql, sync, emptyMap()).show(record, previous = record, replay = true)
     }
 
     /**
@@ -478,7 +527,7 @@ class DesktopLibraryMirror(
 
     /** Reconciles waiting local resumes against pulled read marks and remote resumes before pushing. */
     override suspend fun pulled(sql: SyncSql, sync: SyncTransaction) {
-        val pass = Pass(sql, sync, emptySet())
+        val pass = Pass(sql, sync, emptyMap())
         endPassed(sql)
         projectResumes(sql)
         // Before anything is weighed: what came under an old number is about a chapter here too.
@@ -488,6 +537,7 @@ class DesktopLibraryMirror(
         pass.sendOvertaken(pulledEditions.toSet())
         pulledEditions.clear()
         if (settled(sync)) {
+            pass.checkOpenMoves()
             pass.projectPending(afterPull = true)
             pass.weighOutsideOpenings()
             // Last, after the rule above weighed what waits: Continue follows the account where nothing of this computer's does.
@@ -504,9 +554,13 @@ class DesktopLibraryMirror(
         val (novelId, url) = when (edit) {
             is SyncEdit.PutChapterState -> edit.novelId to edit.chapterUrl
             is SyncEdit.PutChapterMarks -> edit.novelId to edit.chapters.first().chapterUrl
+            // Signed in again: whether the account's category is hidden by now is not known yet ([Pass.checkOpenMoves]).
+            is SyncEdit.PutNovel -> return edit.category != null && LastKnown.book(sql, edit.novelId) != null
             else -> return false
         }
-        val key = Pass(sql, sync, emptySet()).libraryKey(novelId) ?: return false
+        val key = Pass(sql, sync, emptyMap()).libraryKey(novelId) ?: return false
+        // At a sign-in the two rules for openings made apart need what both devices finished: nothing is sent unseen.
+        if (SignIns.has(sql, key.sourceId, key.url)) return true
         return sourceChapters(sql).has(key, url)
     }
 
@@ -531,6 +585,9 @@ class DesktopLibraryMirror(
         var markedAt: Long? = null
         var placedAt: Long? = null
 
+        /** The last note of a place. */
+        var placedId = 0L
+
         /** The address of the chapter opened last, of a [RESUME] note that names one. */
         var opened: String? = null
 
@@ -539,6 +596,9 @@ class DesktopLibraryMirror(
 
         /** Whether another chapter than [opened] was opened since the last collection. */
         var openedElsewhere = false
+
+        /** The book comes into sync. */
+        val entersBook get() = kind == NOVEL && (ENTERED in fields || MEMBERSHIP in fields)
 
         /** Only asks what sync lacks: it is weighed once sync holds what the account has. */
         val waits get() = fields == setOf(BACKFILL)
@@ -574,9 +634,13 @@ class DesktopLibraryMirror(
                 note.opened = row.text(5) ?: note.opened
                 note.openedId = maxOf(note.openedId, row.long(7)!!)
             }
-            note.at = maxOf(note.at, row.long(2)!!)
+            // That its book came in is no time of anything done in the chapter.
+            if (kind != CHAPTER || field != ENTERED) note.at = maxOf(note.at, row.long(2)!!)
             if (field == READ || field == ASKED) note.markedAt = maxOf(note.markedAt ?: 0L, row.long(2)!!)
-            if (field == PROGRESS) note.placedAt = maxOf(note.placedAt ?: 0L, row.long(2)!!)
+            if (field == PROGRESS) {
+                note.placedAt = maxOf(note.placedAt ?: 0L, row.long(2)!!)
+                note.placedId = maxOf(note.placedId, row.long(7)!!)
+            }
             notes[key] = note
         }
         return notes.values
@@ -654,12 +718,15 @@ class DesktopLibraryMirror(
      * a novel brings along are put there and not compared, each with the time of the novel's change.
      */
     private inner class Pass(
-        private val sql: SyncSql, private val sync: SyncTransaction, private val noted: Set<ChapterKey>,
+        private val sql: SyncSql, private val sync: SyncTransaction, private val noted: Map<ChapterKey, Set<String>>,
         private val later: MutableList<Triple<ChapterKey, Long, String>>? = null,
         private val notedResumes: Set<NovelKey> = emptySet(),
     ) {
         private val records = SyncRecords(sql)
         private var settledState: Boolean? = null
+
+        /** The books that came in in this pass. */
+        private val entered = HashSet<NovelKey>()
 
         /** See [DesktopLibraryMirror.settled]. */
         suspend fun settled(): Boolean = settledState ?: settled(sync).also { settledState = it }
@@ -765,8 +832,8 @@ class DesktopLibraryMirror(
                 val chapter = ChapterKey(key, url)
                 val row = chapterRow(chapter)
                 // Two old numbers of one document. The later of them is what the reader did last, of marks and of places.
-                val mark = lastMark(all)
-                val placed = lastPlace(all)
+                val mark = lastMark(sql, all)
+                val placed = lastPlace(sql, all)
                 val doubted = sources.isDoubted(key, url)
                 val before = known[url]?.takeUnless { doubted }
                 val marked = before?.mark ?: row.firstReadAt?.takeIf { row.read && !doubted }?.let { stampOf(it) }
@@ -798,10 +865,12 @@ class DesktopLibraryMirror(
         /** Another edition's chapter took the place of [previous]. That one was the last to say when its chapter was read here. */
         fun replaced(previous: SyncRecord.ChapterState, record: SyncRecord.ChapterState) {
             val key = libraryRow(record.novelId) ?: return
+            if (sources.hasNovel(key) && !isOfAnother(key, record.chapterUrl, previous.chapterTitle, previous.hlc) &&
+                !isOfAnother(key, record.chapterUrl, record.chapterTitle, record.hlc)) SourceChapters.noteChange(sql, previous, record)
             if (!sources.has(key, record.chapterUrl)) return
             if (isOfAnother(key, record.chapterUrl, record.chapterTitle, record.hlc) &&
                 !isOfAnother(key, record.chapterUrl, previous.chapterTitle, previous.hlc)) {
-                sources.decided(key, record.chapterUrl, SourceChapters.Decision.of(previous))
+                sources.decided(key, record.chapterUrl, SourceChapters.Decision.of(sql, previous))
             }
         }
 
@@ -882,18 +951,21 @@ class DesktopLibraryMirror(
             val all = replaces || !hasLastingAddress(url)
             val read = row.read && !private
             val fraction = row.progress ?: 0.0
-            val place = decision?.place
+            // Who only marked the chapter was not there then: the place is from when it was opened. The end of a finished one goes with its mark.
+            val place = decision?.place ?: if (stamp != null && !all && fraction > 0.0 && !(read && fraction >= 1.0)) stampOrUnknown(placedAt(row.key, fraction)) else null
             val edit = SyncEdit.PutChapterState(
                 id, novelId, url,
                 read = ReadIntent(read, ReadCause.EXPLICIT).takeIf { all || read || decision?.mark != null },
-                firstReadAt = row.firstReadAt?.takeIf { !private && it >= EARLIEST_FIRST_READ },
+                firstReadAt = knownFirstRead(row)?.takeIf { !private },
                 progress = ChapterProgress(fraction).takeIf { all || fraction > 0.0 || place != null },
                 chapterTitle = row.label.title, chapterNumber = row.label.number,
             )
             sync.dequeue(sync.queuedFor(RecordRef(RecordKind.CHAPTER_STATE, id), 0).filter { it.batch == null && it.rejection == null }.map { it.position })
             if (stamp != null) {
-                sync.queueAt(edit, stamp, clock.wallMillis())
                 val device = sync.state()?.deviceId
+                val earlier = place != null && !all && decision?.mark != null && place < decision.mark && edit.progress != null && edit.read != null
+                sync.queueAt(if (earlier) edit.copy(progress = null) else edit, stamp, clock.wallMillis())
+                if (earlier && device != null) sync.queueAt(edit.copy(read = null, firstReadAt = null), place!!.after(device), clock.wallMillis())
                 // Where the reader was later than they marked it, that place goes as of then.
                 if (place != null && device != null && place > stamp) {
                     sync.queueAt(edit.copy(read = null, firstReadAt = null), place.after(device), clock.wallMillis())
@@ -909,7 +981,7 @@ class DesktopLibraryMirror(
         ) { true }.isNotEmpty()
 
         suspend fun take(note: Note) = when {
-            note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at, note.markedAt, note.placedAt)
+            note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at, note.markedAt, note.placedAt, note.placedId)
             note.kind == RESUME && note.novel != null -> resumed(note.novel, note.opened, note.at, note.openedId, note.openedElsewhere, signIn = SignIns.has(sql, note.novel.sourceId, note.novel.url))
             note.novel != null -> novelChanged(note.novel, note.fields, note.at)
             note.category != null -> categoryChanged(note.category, note.at)
@@ -1215,17 +1287,31 @@ class DesktopLibraryMirror(
             // snapshots of the old library, unlike independent values at first sign-in.
             val returning = returning(sql, key)
             val entering = !returning && (MEMBERSHIP in fields || ENTERED in fields)
+            if (entering) entered += key
             // What the account has of it under old numbers was no reading of a book in the library until now.
             if ((MEMBERSHIP in fields || ENTERED in fields) && sources.hasMoved(key)) numbersToRead(sql, key)
+            // Signed in again: what the account had at the sign-out. What is still so was not set here since, and is not
+            // said: the account's own, which another device may have changed, is shown when it arrives.
+            val last = if (entering) LastKnown.book(sql, id) else null
+            val categoryNow = row.category?.let(::categoryIdOf)
+            val differs = if (last == null) emptySet() else setOfNotNull(
+                IN_CATEGORY.takeIf { categoryNow != last.category || (row.category != null && categoryNow == null) },
+                RATING.takeIf { row.rating != last.rating },
+                OVERRIDES.takeIf { row.overrides != last.overrides },
+            )
             // The user set it here: it changed, or the novel comes in with a value of its own.
-            fun mine(field: String, unset: Boolean) = field in asked || (entering && !unset)
+            fun mine(field: String, unset: Boolean) = field in asked || if (last != null) field in differs else entering && !unset
+            // Until the account's record is here, there is nothing to take from it, and what was unset here differs too.
+            val unseen = last != null && records.novel(id) == null
+            val takes = entering && !unseen
             var edit = nothing
             val installedSource = installedSourceName(key.sourceId)
             val sentCover = row.cover.takeUnless { key.sourceId == ANDROID_LOCAL_SOURCE_ID }
             // In the library here and not on the service: said with whatever else there is to say.
             if (!known.inLibrary) {
                 edit = edit.copy(
-                    membership = Membership(true, known.revision),
+                    // Put back while signed out, after a removal the account was known to have: that one does not count against it.
+                    membership = Membership(true, if (unseen) last!!.removal else known.revision),
                     // An imported book's cover is kept in the book here: another device has its own from the file.
                     // Never overwrite a non-empty source name that sync already knows.
                     snapshot = NovelSnapshot(row.title, row.author, sentCover, known.sourceName ?: installedSource),
@@ -1233,32 +1319,43 @@ class DesktopLibraryMirror(
             }
             val where = listOf(key.sourceId, key.url)
             val category = categoryRowOf(known.category)
-            if (row.category != category) {
+            if (row.category != category || (unseen && IN_CATEGORY in differs)) {
                 if (mine(IN_CATEGORY, row.category == null)) {
                     edit = edit.copy(category = row.category?.let { Choice.Set(categoryId(it, at)) } ?: Choice.Clear)
-                } else if (entering) {
+                } else if (takes) {
                     sql.execute("UPDATE books SET category_id = ? WHERE source_id = ? AND novel_url = ?", listOf(category) + where)
                     written = true
                 }
             }
-            if (row.rating != known.rating) {
+            if (row.rating != known.rating || (unseen && RATING in differs)) {
                 if (mine(RATING, row.rating == null)) {
                     edit = edit.copy(rating = row.rating?.let { Choice.Set(it) } ?: Choice.Clear)
-                } else if (entering) {
+                } else if (takes) {
                     sql.execute("UPDATE books SET user_rating = ? WHERE source_id = ? AND novel_url = ?", listOf(known.rating?.toLong()) + where)
                     written = true
                 }
             }
-            if (row.overrides != known.overrides) {
+            if (row.overrides != known.overrides || (unseen && OVERRIDES in differs)) {
                 if (mine(OVERRIDES, row.overrides == SyncOverrides())) {
                     edit = edit.copy(overrides = row.overrides)
-                } else if (entering) {
+                } else if (takes) {
                     sql.execute(
                         "UPDATE books SET override_title = ?, override_author = ? WHERE source_id = ? AND novel_url = ?",
                         listOf(known.overrides.title, known.overrides.author) + where,
                     )
                     written = true
                 }
+            }
+            // A move made while signed out has no time, but it came after the sign-out: a later move on another device stands.
+            // One into a hidden category keeps the time of the sign-in, so that the book does not stay in the open.
+            val signedOut = if (last == null || edit.category == null) null else sync.state()?.let { state ->
+                LastKnown.signedOutAt(sql, state.account)?.let { Hlc(it, 0, state.deviceId) }
+            }
+            val open = edit.category?.takeIf { signedOut != null && IN_CATEGORY !in asked && row.category?.let(::categoryRow)?.hidden != true }
+            if (open != null) {
+                sync.queueAt(nothing.copy(category = open), signedOut!!, clock.wallMillis())
+                queued++
+                edit = edit.copy(category = null)
             }
             if (edit != nothing) {
                 // Fill in a missing source name when another edit is already going out, without
@@ -1350,10 +1447,14 @@ class DesktopLibraryMirror(
             urls += renamed
             for (url in urls) {
                 val chapter = ChapterKey(key, url)
-                if (url !in list || chapter in noted) continue
-                val field = if (url in renamed) LABEL else NEW
+                if (url !in list || chapter in noted && !entering) continue
+                val field = if (url in renamed) LABEL else if (entering) ENTERED else NEW
                 if (later != null) {
                     later += Triple(chapter, at, field)
+                    continue
+                }
+                if (entering) {
+                    sayBefore(novelId, chapter, noted[chapter].orEmpty())
                     continue
                 }
                 chapterChanged(novelId, here[url] ?: unread(chapter), if (url in renamed) setOf(LABEL) else emptySet(), at)
@@ -1373,7 +1474,8 @@ class DesktopLibraryMirror(
                 create(row, at)
                 return
             }
-            val known = knownCategory(id)
+            // After a sign-out from this account only what differs from what it had is said: it can have another name there since.
+            val known = knownCategory(id) ?: LastKnown.categories(sql)[id]?.let { KnownCategory(it.name, it.order, it.hidden) }
             val nothing = SyncEdit.PutCategory(id)
             val edit = nothing.copy(
                 name = row.name.takeIf { it != known?.name },
@@ -1394,21 +1496,283 @@ class DesktopLibraryMirror(
             return id
         }
 
-        suspend fun chapterChanged(key: ChapterKey, fields: Set<String>, at: Long, markedAt: Long? = null, placedAt: Long? = null) {
+        suspend fun chapterChanged(
+            key: ChapterKey, fields: Set<String>, at: Long, markedAt: Long? = null, placedAt: Long? = null, placedId: Long = 0L,
+        ) {
             if (!synced(key.novel)) return
             if (novelRow(key.novel)?.inLibrary != true || key.url !in chapterList(key.novel)) return
             // What the reader did since the chapter came to its address is later than what it came with.
             if (NEW in fields && (markedAt != null || placedAt != null) && sources.decision(key.novel, key.url) != null) {
                 sources.decided(key.novel, key.url, SourceChapters.Decision(markedAt?.let { stampOf(it) }, placedAt?.let { stampOf(it) }, key.url))
             }
-            chapterChanged(syncNovelId(key.novel)!!, chapterRow(key), fields, at)
+            val novelId = syncNovelId(key.novel)!!
+            // A place from before the book was taken out, not collected until it came back, has the time it had then.
+            val before = if (PROGRESS in fields) placesBefore(key, chapterProgress(key)).filter { placedId <= it.note } else emptyList()
+            // Moved in since: also where that ends at the same place, it is a new one.
+            if (PROGRESS in fields) {
+                if (before.isEmpty()) forgetPlacesBefore(key)
+                forgetPlacesUnsent(key, placedId)
+            }
+            if (before.isNotEmpty() && ENTERED !in fields && NEW !in fields) {
+                val since = fields - PROGRESS - BACKFILL
+                sayBefore(novelId, key, since)
+                if (since.isNotEmpty()) chapterChanged(novelId, chapterRow(key), since, at, markedAt, exact = key.novel in entered)
+                return
+            }
+            if (ENTERED in fields) {
+                // That it came to another address since is no news of it either.
+                val since = (fields - ENTERED - BACKFILL - NEW).let { if (before.isEmpty()) it else it - PROGRESS }
+                sayBefore(novelId, key, since)
+                if (since.isNotEmpty()) chapterChanged(novelId, chapterRow(key), since, at, markedAt, placedAt, exact = true)
+                return
+            }
+            // Something read here that the account does not have, as an earlier version left it, goes with its own time too.
+            if (BACKFILL in fields && settled() && records.chapterState(SyncIds.chapterId(novelId, key.url)) == null &&
+                waiting(RecordRef(RecordKind.CHAPTER_STATE, SyncIds.chapterId(novelId, key.url))).isEmpty()) {
+                sayBefore(novelId, key, fields - BACKFILL)
+            }
+            chapterChanged(novelId, chapterRow(key), fields, at, markedAt, placedAt, exact = key.novel in entered)
         }
+
+        private val openedAt = HashMap<NovelKey, Map<String, Long>>()
+
+        /** When the chapter at [key] was opened last, or null when nobody knows. */
+        private fun openedAt(key: ChapterKey): Long? = openedAt.getOrPut(key.novel) { openings(key.novel).toMap() }[key.url]?.takeIf { it <= latestKnown() }
+
+        /** A time after this was noted while the clock ran ahead: nobody knows when that was. */
+        private fun latestKnown(): Long = clock.wallMillis() + Hlc.MAX_AHEAD_MILLIS
+
+        /** The first read of a chapter, as sync takes it. One dated ahead of the clock is not known: cut to now, it would be made up. */
+        private fun knownFirstRead(row: ChapterRow): Long? = row.firstReadAt?.takeIf { it in EARLIEST_FIRST_READ..latestKnown() }
+
+        private val placesBefore = HashMap<NovelKey, Map<String, List<KeptPlace>>>()
+
+        /** The address here of the chapter that [kept] is a place in. */
+        private fun urlOf(key: NovelKey, kept: KeptPlace): String? = urlOf(sources, key, kept)
+
+        private val placesUnsent = HashMap<NovelKey, Map<String, List<KeptPlace>>>()
+
+        /** The [place] in the chapter at [key] as it was when this computer signed out, or none when it had gone to the account or changed since. */
+        private fun placesUnsent(key: ChapterKey, place: Double?): List<KeptPlace> = placesUnsent.getOrPut(key.novel) {
+            UnsentPlaces.of(sql, key.novel).mapNotNull { kept -> urlOf(key.novel, kept)?.let { it to kept } }.groupBy({ it.first }, { it.second })
+        }[key.url].orEmpty().filter { place != null && samePlace(it.fraction, place) }
+
+        /** The reader moved in the chapter, as the note [placedId] says. */
+        private fun forgetPlacesUnsent(key: ChapterKey, placedId: Long) {
+            placesUnsent(key, null)
+            val all = placesUnsent.getValue(key.novel)
+            val gone = all[key.url]?.filter { it.note < placedId }?.ifEmpty { null } ?: return
+            UnsentPlaces.forget(sql, key.novel, gone.mapTo(HashSet()) { it.url })
+            placesUnsent[key.novel] = all + (key.url to all.getValue(key.url) - gone.toSet())
+        }
+
+        private fun forgetPlacesBefore(key: ChapterKey) {
+            placesBefore(key, null)
+            val all = placesBefore.getValue(key.novel)
+            val gone = all[key.url] ?: return
+            RetainedPlaces.forget(sql, key.novel, gone.mapTo(HashSet()) { it.url })
+            placesBefore[key.novel] = all - key.url
+        }
+
+        /** Whether something shows that the chapter of [row], which is unread, was marked so. One that was only opened has a state too: it says nothing. */
+        private fun isMarkedUnread(row: ChapterRow): Boolean = row.firstReadAt != null || sql.query(
+            "SELECT 1 FROM reading_states WHERE source_id = ? AND novel_url = ? AND chapter_url = ? AND json_extract(state, '$.value.status') = 'UNREAD'",
+            listOf(row.key.novel.sourceId, row.key.novel.url, row.key.url),
+        ) { true }.isNotEmpty()
+
+        /**
+         * When the reader was last at the [place] in the chapter at [key]: as it was opened last. In a book that was taken out
+         * of the library and came back, a place that is as it was then is from before that, however often it was opened since.
+         * So is one that had not gone at a sign-out.
+         */
+        private fun placedAt(key: ChapterKey, place: Double?): Long? {
+            val before = placesBefore(key, place) + placesUnsent(key, place)
+            return if (before.isEmpty()) openedAt(key) else before.minOf { it.openedAt ?: 0L }.takeIf { it in 1..latestKnown() }
+        }
+
+        /** The [place] in the chapter at [key] as it was when its book was last taken out of the library, or none when it changed since. */
+        private fun placesBefore(key: ChapterKey, place: Double?): List<KeptPlace> = allBefore(key).filter { place != null && samePlace(it.fraction, place) }
+
+        private fun allBefore(key: ChapterKey): List<KeptPlace> =
+            placesBefore.getOrPut(key.novel) {
+                RetainedPlaces.of(sql, key.novel).mapNotNull { kept ->
+                    urlOf(key.novel, kept)?.let { it to kept }
+                }.groupBy({ it.first }, { it.second })
+            }[key.url].orEmpty()
+
+        /** Whether the reader moved to the [place] after the book was taken out, and the account still has the one from then, [there]. */
+        private fun movedOutside(key: ChapterKey, place: Double?, there: Double): Boolean = allBefore(key).let { before ->
+            place != null && before.none { samePlace(it.fraction, place) } && before.any { samePlace(it.fraction, there) }
+        }
+
+        /** A stamp at this computer's wall time [at]. Without one what it stamps only fills gaps: every real time beats it. */
+        private suspend fun stampOrUnknown(at: Long?): Hlc? = sync.state()?.let { state ->
+            val unknown = Hlc(UNKNOWN_TIME, 0, state.deviceId)
+            if (at == null) unknown else checkNotNull(stampOf(minOf(at, clock.wallMillis()))).let { if (it > unknown) it else unknown }
+        }
+
+        private val lastKnown = HashMap<String, Map<String, SyncRecord.ChapterState>>()
+
+        /**
+         * What the account was known to have of the book when this computer signed out of it, by the address of each chapter
+         * here. Under no address: what it had of any other chapter.
+         */
+        private fun lastKnown(key: NovelKey, novelId: String): Map<String, SyncRecord.ChapterState> = lastKnown.getOrPut(novelId) {
+            val all = LastKnown.chapters(sql, novelId) ?: return@getOrPut emptyMap()
+            val named = byChapter(key, all)
+            val known = named.mapValues { (_, all) ->
+                val last = all.maxBy { it.hlc }
+                last.copy(read = lastMark(sql, all)?.read ?: last.read, progress = lastPlace(sql, all)?.first?.progress ?: last.progress)
+            }
+            // Of any other chapter it knew nothing, unless one of its records names none here: nobody can say which that is.
+            if (named.values.sumOf { it.size } < all.size) known else known + ("" to LastKnown.nothing(novelId))
+        }
+
+        private val unsentMarks = HashMap<String, Map<String, SyncRecord.ChapterState>>()
+
+        /** The marks of the book that had not gone when this computer signed out, by the address of each chapter here. */
+        private fun unsentMarks(key: NovelKey, novelId: String): Map<String, SyncRecord.ChapterState> = unsentMarks.getOrPut(novelId) {
+            byChapter(key, LastKnown.unsent(sql, novelId)).mapValues { (_, all) -> all.maxBy { it.hlc } }
+        }
+
+        private fun byChapter(key: NovelKey, all: List<SyncRecord.ChapterState>): Map<String, List<SyncRecord.ChapterState>> = all.mapNotNull { record ->
+            val url = if (sources.isEarlier(key, record.chapterUrl)) sources.chapterOf(key, record) else record.chapterUrl
+            url?.takeUnless { isOfAnother(key, it, record.chapterTitle, record.hlc) }?.let { it to record }
+        }.groupBy({ it.first }, { it.second })
+
+        /**
+         * Says what was read of the chapter at [key] before its book came into sync, at a sign-in among others, with the time
+         * it was really done, as after a long time offline: the service keeps the newest. What has no known time only fills
+         * gaps ([UNKNOWN_TIME]). [since] names what was noted of the chapter after that: it goes with its own note.
+         *
+         * - A place has the time of the chapter's last opening; the end of a finished chapter, that of its first finish.
+         *   A place of 0 is one only against another that the account had at the sign-out, in a chapter opened since: any
+         *   other chapter at its start may only have been opened, or never been read here.
+         *   In a book that comes back, a place moved outside the library is later than the one the account had then.
+         * - "Finished" has the time of the first finish. "Unread" has none, and is not said.
+         * - After a sign-out from this same account only what differs from what it was known to have is said. It changed after
+         *   the sign-out, so its time is not before that, and "unread" is said too, if the reader marked it: a chapter without
+         *   a row of its own may only have come back with its book. What had not gone by then has its own time, and is what a
+         *   later mark is told by. Of a chapter that is not certain here it is queued too, to be held: after this sign-in
+         *   nobody knows any more what differs, or since when.
+         */
+        private suspend fun sayBefore(novelId: String, key: ChapterKey, since: Set<String>) {
+            val url = key.url
+            val book = key.novel
+            if (SyncLimits.url(url) == null || !ImportedBookIdentity.syncsChapter(book, url) || sources.isDoubted(book, url)) return
+            val guard = exchange(sql, book)
+            val state = sync.state() ?: return
+            val signedOutAt = LastKnown.signedOutAt(sql, state.account)
+            val unsure = !guard.allows(url)
+            if (unsure && (signedOutAt == null || !guard.waits(url))) return
+            val id = SyncIds.chapterId(novelId, url)
+            val row = chapterRow(key)
+            val offered = records.chapterState(id)
+            val record = offered?.takeIf(guard::accepts)
+            if (offered != null && record == null && !unsure) return
+            if (isOfAnother(book, url, record?.chapterTitle, record?.hlc)) return chapterChanged(novelId, row, emptySet(), clock.wallMillis())
+            // A pull that stopped halfway can be hiding what the account says of this chapter.
+            if (record == null && state.scanDirty) return later(CHAPTER, book, url)
+            val (queued, _) = queued(RecordRef(RecordKind.CHAPTER_STATE, id), weighing = true, novelId = novelId)
+            val waiting = queued.filterIsInstance<SyncEdit.PutChapterState>()
+            val markSince = READ in since || ASKED in since || RESTART in since || waiting.any { it.read != null }
+            val placeSince = PROGRESS in since || waiting.any { it.progress != null }
+            val settled = settled()
+            // Once all the account has is here, what it was known to have and has no more counts for nothing.
+            val last = if (signedOutAt == null || settled && offered == null) null else lastKnown(book, novelId).let { it[url] ?: it[""]?.copy(chapterUrl = url) }
+            val decision = sources.decision(book, url)
+            val finishedAt = knownFirstRead(row)
+            val place = row.progress
+            val finished = stampOrUnknown(finishedAt)
+            val unsent = unsentMarks(book, novelId)[url]
+            val placedAt = placedAt(key, place)
+            val opened = stampOrUnknown(placedAt)
+            val signedOut = signedOutAt?.let { Hlc(it, 0, state.deviceId) }
+
+            val mark = when {
+                markSince || record?.read == row.read -> null
+                unsent != null && unsent.read == row.read -> unsent.hlc
+                unsent == null && last?.read == row.read -> null
+                // It was marked the other way after the sign-out, also when the account never heard of the mark in between.
+                unsent != null || last != null ->
+                    if (row.read || isMarkedUnread(row)) listOfNotNull(unsent?.hlc, signedOut, finished.takeIf { row.read }).max() else null
+                row.read -> Hlc.newest(finished, decision?.mark)
+                else -> decision?.mark
+            }
+            val unsentPlace = placesUnsent(key, place).isNotEmpty()
+            val reopened = if (unsentPlace) stampOrUnknown(openedAt(key)) else opened
+            val backAtStart = place == 0.0 && (last?.progress?.fraction ?: 0.0) > 0.0 && signedOut != null && reopened!! > signedOut
+            // The account still has the place from when the book was taken out: the reader moved on from that, whenever they opened the chapter.
+            val movedOn = lastPlace(sql, listOfNotNull(record) + saidByNumber(book, novelId, url))
+                ?.takeIf { (_, there) -> movedOutside(key, place, there) }?.first?.hlc?.after(state.deviceId)
+            val placed = when {
+                placeSince || record != null && samePlace(record.progress?.fraction ?: 0.0, place) -> null
+                last != null -> when {
+                    place == null || samePlace(last.progress?.fraction ?: 0.0, place) -> null
+                    place == 0.0 -> opened.takeIf { backAtStart }
+                    // Marking it unread set the place too.
+                    mark != null && !row.read -> Hlc.newest(mark, opened)
+                    unsentPlace -> opened
+                    else -> Hlc.newest(signedOut, opened)
+                }
+                place == null || place <= 0.0 -> decision?.place
+                row.read && place >= 1.0 -> listOfNotNull(finished, decision?.place, movedOn).max()
+                else -> listOfNotNull(opened, decision?.place, movedOn).max()
+            }
+            fun own(stamp: Hlc) = if (stamp.deviceId == state.deviceId) stamp else stamp.after(state.deviceId)
+            suspend fun say(stamp: Hlc, marks: Boolean, places: Boolean) {
+                sync.queueAt(
+                    SyncEdit.PutChapterState(
+                        id, novelId, url,
+                        read = if (marks) ReadIntent(row.read, if (last != null || unsent != null) ReadCause.EXPLICIT else ReadCause.BULK) else null,
+                        // The service keeps the earliest, and a place alone must not clear the one here.
+                        firstReadAt = finishedAt?.takeIf { marks && row.read || finished!! <= stamp },
+                        progress = if (places) ChapterProgress(place ?: 0.0) else null,
+                        chapterTitle = row.label.title, chapterNumber = row.label.number,
+                    ),
+                    own(stamp), clock.wallMillis(),
+                )
+                this.queued++
+            }
+            when {
+                mark != null && mark == placed -> say(mark, marks = true, places = true)
+                mark != null || placed != null -> {
+                    mark?.let { say(it, marks = true, places = false) }
+                    placed?.let { say(it, marks = false, places = true) }
+                }
+                // Nothing of the mark is said, as it is the same or nobody knows when it became unread: only when it was finished first.
+                finishedAt != null && !markSince && last?.read != true && last?.firstReadAt == null && earliest(finishedAt, record?.firstReadAt) != record?.firstReadAt ->
+                    say(finished!!, marks = false, places = false)
+            }
+            // What arrives of the chapter under another address is weighed against these times.
+            if ((mark != null || placed != null) && sources.has(book, url)) {
+                fun dated(stamp: Hlc?) = stamp?.takeIf { it.wallMillis > UNKNOWN_TIME }
+                sources.decided(book, url, SourceChapters.Decision(dated(mark), dated(placed), url))
+            }
+            // What the account has and nobody here has said anything against.
+            if (record != null && mark == null && !markSince && (row.read != record.read || row.firstReadAt == null && record.firstReadAt != null)) {
+                writeReadState(key, record.read, earliest(record.firstReadAt, finishedAt))
+            }
+            if (row.progress == null || row.progress == 0.0 && placed == null && mark == null && !markSince && !placeSince) {
+                record?.progress?.let { if (!samePlace(it.fraction, row.progress)) writeChapterProgress(key, it.fraction) }
+            }
+            // Should the account have lost it, or lack the name of the chapter, the first complete pull tells.
+            val read = row.read || row.firstReadAt != null || (place ?: 0.0) > 0.0
+            if (!settled && last != null && read || record != null && record.chapterTitle == null && record.chapterNumber == null && !row.label.isEmpty) {
+                later(CHAPTER, book, url)
+            }
+        }
+
+        private fun samePlace(there: Double, here: Double?): Boolean = kotlin.math.abs((normalizeProgressFraction(there) ?: 0.0) - (here ?: 0.0)) < 1e-6
 
         /**
          * [fields] names nothing that changed for a chapter that only came into sync, with its book or
-         * as a new chapter: one nobody has read here takes what sync knows.
+         * as a new chapter: one nobody has read here takes what sync knows. It was marked at [markedAt] and the reader
+         * was there at [placedAt]: see [queueChapter], also for [exact].
          */
-        private suspend fun chapterChanged(novelId: String, row: ChapterRow, fields: Set<String>, at: Long) {
+        private suspend fun chapterChanged(
+            novelId: String, row: ChapterRow, fields: Set<String>, at: Long, markedAt: Long? = null, placedAt: Long? = null, exact: Boolean = false,
+        ) {
             if (SyncLimits.url(row.key.url) == null || !ImportedBookIdentity.syncsChapter(row.key.novel, row.key.url)) return
             val id = SyncIds.chapterId(novelId, row.key.url)
             val bookKey = row.key.novel
@@ -1423,9 +1787,9 @@ class DesktopLibraryMirror(
                         ReadIntent(row.read, ReadCause.EXPLICIT) else null
                     val place = row.progress?.takeIf { PROGRESS in fields }?.let(::ChapterProgress)
                     if (intent != null || place != null) {
-                        queue(SyncEdit.PutChapterState(id, novelId, url, intent,
-                            row.firstReadAt?.takeIf { intent?.read == true && it >= EARLIEST_FIRST_READ },
-                            place, row.label.title, row.label.number), at)
+                        queueChapter(SyncEdit.PutChapterState(id, novelId, url, intent,
+                            knownFirstRead(row)?.takeIf { intent?.read == true },
+                            place, row.label.title, row.label.number), at, markedAt, placedAt, exact, null)
                         if (intent != null) forgetRequest(row.key)
                     }
                 }
@@ -1485,24 +1849,32 @@ class DesktopLibraryMirror(
             val deferRead = !settled && !known && !changed && (row.read || row.firstReadAt != null) &&
                 sync.state()?.scanDirty == true
             if (!settled && (deferRead || gap != null || unlabelled)) later(CHAPTER, row.key.novel, row.key.url)
+            // It came here as the reader left it, later than the account heard of it: unread though nobody knows when it was
+            // read, or back at the start. Neither shows in its row.
+            fun isLater(stamp: Hlc?) = came && stamp != null && (record == null || stamp > record.hlc)
+            val takenBack = !row.read && row.firstReadAt == null && isLater(decision?.mark) && isMarkedUnread(row)
+            val backAtStart = row.progress == 0.0 && isLater(decision?.place) &&
+                ((fraction ?: 0.0) > 0.0 || saidByNumber(bookKey, novelId, url).any { (it.progress?.fraction ?: 0.0) > 0.0 })
             val shown = if (!changed && !row.read && row.firstReadAt == null) false
             else row.read || (NEW in fields && !changed && read)
-            val readIntent = if (deferRead) null else if (!changed && !row.read && row.firstReadAt == null) {
+            val readIntent = if (deferRead) null else if (!changed && !takenBack && !row.read && row.firstReadAt == null) {
                 if (read || firstReadAt != null) writeReadState(row.key, read, firstReadAt)
                 null
             } else {
                 // A chapter that moved to a URL sync knows as read, from a device that has the new list, is read
                 // here too. That it was unread under its old URL is no news about the new one.
                 if (shown != row.read) writeReadState(row.key, true, row.firstReadAt)
-                ReadIntent(shown, if (changed) ReadCause.EXPLICIT else ReadCause.BULK).takeIf { restart || shown != read }
+                // Marked between a sign-in and the first look at the book: the account can have it otherwise, and has not said so yet.
+                val unheard = !settled && changed && record == null
+                ReadIntent(shown, if (changed) ReadCause.EXPLICIT else ReadCause.BULK).takeIf { restart || unheard || shown != read }
             }
             val earliest = firstReadAt
             val sendFirstReadAt = if (deferRead || !changed && !row.read && row.firstReadAt == null) null else {
                 // The service keeps the earliest first read, and refuses one before the app existed.
-                row.firstReadAt?.takeIf { it >= EARLIEST_FIRST_READ && (earliest == null || it < earliest) }
+                knownFirstRead(row)?.takeIf { earliest == null || it < earliest }
             }
             // A chapter that came here, or replaces another edition's record, says all there is to say.
-            val mark = row.read || row.firstReadAt != null || (row.progress ?: 0.0) > 0.0
+            val mark = row.read || row.firstReadAt != null || (row.progress ?: 0.0) > 0.0 || takenBack || backAtStart
             if (ofAnother || came && mark) {
                 val stamp = if (ofAnother) null else (decision?.mark ?: decision?.place)
                     ?.let { newest -> sync.state()?.let { newest.after(it.deviceId) } }
@@ -1522,7 +1894,7 @@ class DesktopLibraryMirror(
                 // would stamp the record with this edit's time and seem newer than the unread request.
                 val includeRead = readIntent == null && (READ in fields || ASKED in fields) && request(row.key)?.first == shown
                 val effectiveRead = if (includeRead) ReadIntent(shown, ReadCause.EXPLICIT) else readIntent
-                queue(
+                queueChapter(
                     SyncEdit.PutChapterState(
                         id, novelId, row.key.url,
                         read = effectiveRead,
@@ -1531,11 +1903,39 @@ class DesktopLibraryMirror(
                         chapterTitle = row.label.title,
                         chapterNumber = row.label.number,
                     ),
-                    at,
+                    at, markedAt, placedAt, exact, offered?.hlc,
                 )
                 // The edit now carries the mark with its time to the service, where an older mark loses.
                 if (effectiveRead != null) forgetRequest(row.key)
             }
+        }
+
+        /**
+         * Queues what the reader did in a chapter: its mark with the time of that, and its place with the time of that. They go
+         * together when they were one act: made at the same time, or the end of a chapter that was read to there.
+         *
+         * The queue never gives an earlier stamp than the last one it gave. Where that would make a time up it is given here
+         * instead: for the earlier of the two, and, if [exact], for all that was done in a book before its own edit was queued.
+         * It is later than [known], what the account had when the reader did it.
+         */
+        private suspend fun queueChapter(edit: SyncEdit.PutChapterState, at: Long, markedAt: Long?, placedAt: Long?, exact: Boolean, known: Hlc?) {
+            val marks = edit.read != null || edit.firstReadAt != null
+            val marked = (markedAt ?: at).takeIf { marks }
+            val placed = (placedAt ?: at).takeIf { edit.progress != null }
+            suspend fun put(part: SyncEdit.PutChapterState, time: Long, exactly: Boolean) {
+                val stamp = if (exactly) stampOf(minOf(time, clock.wallMillis())) else null
+                if (stamp == null) return queue(part, time)
+                val before = (records.queuedChapters(edit.novelId, setOf(edit.chapterUrl)).map { it.second } + listOfNotNull(known.takeUnless { exact })).maxOrNull()
+                sync.queueAt(part, if (before != null && before >= stamp) before.after(stamp.deviceId) else stamp, clock.wallMillis())
+                queued++
+            }
+            val atEnd = edit.read?.read == true && (edit.progress?.fraction ?: 0.0) >= 1.0
+            if (marked == null || placed == null || kotlin.math.abs(marked - placed) <= (if (atEnd) ONE_ACT else 0L)) {
+                return put(edit, listOfNotNull(marked, placed).maxOrNull() ?: at, exact)
+            }
+            val parts = listOf(marked to edit.copy(progress = null), placed to edit.copy(read = null, firstReadAt = null)).sortedBy { it.first }
+            put(parts[0].second, parts[0].first, true)
+            put(parts[1].second, parts[1].first, exact)
         }
 
         /** The reader opened the chapter at [url] of the book at [key]. */
@@ -1565,7 +1965,8 @@ class DesktopLibraryMirror(
          * While a claim of this computer's still waits, or was refused, another opening replaces it.
          *
          * Without a [url] the novel enters sync, at sign-in among others. What was opened last while nothing was
-         * noted is sent with its own time when the account knows of no place, or an older one of another chapter.
+         * noted is sent with its own time when the account knows of no place, or an older one of another chapter. Nobody
+         * knows when an opening dated ahead of the clock was made: it only fills the gap ([UNKNOWN_TIME]).
          * [outside]: openings later than it were made while the book was out of the library ([OutsideLibrary]).
          */
         private suspend fun resume(
@@ -1607,10 +2008,11 @@ class DesktopLibraryMirror(
                     if (all == null) null else minOf(all, unsent?.minus(1) ?: all, outside ?: all)
                 }
             } else null
-            val chapter = (url ?: openings(key).firstOrNull { it.first in list }?.takeIf { signedOutAt == null || it.second > signedOutAt }
-                ?.let { (opened, time) ->
-                // A time ahead of the clock is never sent.
-                openedAt = minOf(time, clock.wallMillis())
+            // The newest with a known time. One dated ahead of the clock counts only when there is no other, as made nobody knows when.
+            val newest = if (url != null) null else openings(key).filter { it.first in list }.let { all -> all.firstOrNull { it.second <= latestKnown() } ?: all.firstOrNull() }
+            val undated = newest != null && newest.second > latestKnown()
+            val chapter = (url ?: newest?.takeIf { signedOutAt == null || it.second > signedOutAt }?.let { (opened, time) ->
+                openedAt = if (undated) UNKNOWN_TIME else minOf(time, clock.wallMillis())
                 opened
             })?.takeIf { SyncLimits.url(it) != null && ImportedBookIdentity.syncsChapter(key, it) } ?: return
             if (!exchange(sql, key).allows(chapter)) return
@@ -1620,12 +2022,13 @@ class DesktopLibraryMirror(
             val own = account != null && account.chapterId == id && Label(account.chapterTitle, account.chapterNumber) == label &&
                 !isOfAnother(key, chapter, account.chapterTitle, account.hlc)
             if (url == null) {
-                if (accountAt != null && (own || openedAt <= accountAt)) return
+                // An opening of the same chapter, made signed out or outside the library, has its time too: what yet another device says must not come between.
+                if (accountAt != null && (undated || own && openedAt <= accountAt)) return
             } else if (waiting != null) {
                 if (waiting.chapterId == id && Label(waiting.chapterTitle, waiting.chapterNumber) == label && !openedElsewhere) return
             }
             var knownRead = knownRead(key, novelId, chapter, openedId)
-            if (url == null && account != null) {
+            if (url == null && account != null && !own) {
                 // Read on another device, as this one learns only now: opening it was no reread, as when merely offline.
                 val record = records.chapterState(id)?.takeIf(exchange(sql, key)::accepts)
                 val device = sync.state()?.deviceId.orEmpty()
@@ -1635,7 +2038,22 @@ class DesktopLibraryMirror(
                 val deviceId = sync.state()?.deviceId ?: return
                 val stamp = stampOf(openedAt) ?: return
                 val decision = ResumeRule.resolve(conflict(key, novelId, orderedChapters(key), deviceId, id, stamp, knownRead, account))
-                if (decision == ResumeDecision.TAKE_ARRIVING) return
+                // The other device opened a chapter later that this one had finished, and could not know it: this one is further on.
+                if (signIn && decision == ResumeDecision.KEEP_WAITING_FRESH) {
+                    queue(SyncEdit.PutResume(novelId, id, chapterTitle = label.title, chapterNumber = label.number, knownRead = knownRead), clock.wallMillis())
+                    return
+                }
+                if (decision == ResumeDecision.TAKE_ARRIVING || openedAt <= accountAt!!) return
+            }
+            if (url == null && own) {
+                // A finished chapter is read again only by who knew that it was: here the account can say so for the first time.
+                val row = chapterRow(ChapterKey(key, chapter))
+                val finished = row.read || records.chapterState(id)?.takeIf(exchange(sql, key)::accepts)?.read == true
+                val knew = openedKnownRead(key, chapter)
+                if (finished && !(knew && isNewReread(row.read, row.firstReadAt, openedAt, accountAt!!))) {
+                    Reopenings.note(sql, novelId, Reopenings.Reopening(chapter, openedAt, knew, sync.state()?.account))
+                    return
+                }
             }
             if (url != null && waiting == null && own && !openedElsewhere) {
                 val row = chapterRow(ChapterKey(key, chapter))
@@ -1649,9 +2067,9 @@ class DesktopLibraryMirror(
             val edit = SyncEdit.PutResume(
                 novelId, id, chapterTitle = label.title, chapterNumber = label.number, knownRead = knownRead,
             )
-            if (url == null && accountAt != null) {
-                // Its own time, not one raised above what arrived since: it was opened then.
-                sync.queueAt(edit, stampOf(openedAt) ?: return, openedAt)
+            if (url == null) {
+                // Its own time, not one raised above what arrived or was queued since: it was opened then.
+                sync.queueAt(edit, stampOrUnknown(openedAt.takeUnless { undated }) ?: return, openedAt)
                 queued++
             } else {
                 queue(edit, openedAt)
@@ -1712,7 +2130,7 @@ class DesktopLibraryMirror(
                 order(waitingChapterId)?.let { finishedByNumber(key, novelId, chapters[it].url, deviceId) } != null) && waitingRead(waitingChapterId) != false
             // The newest of what the account says of the other chapter, also under its old numbers.
             val said = arriving?.let { place ->
-                order(place.chapterId)?.let { saidByNumber(key, novelId, chapters[it].url) }.orEmpty().filter { it.isMarked } +
+                order(place.chapterId)?.let { saidByNumber(key, novelId, chapters[it].url) }.orEmpty().mapNotNull { marked(sql, it) } +
                     listOfNotNull(records.chapterState(place.chapterId)?.takeIf(exchange(sql, key)::accepts))
             }.orEmpty().maxByOrNull { it.hlc }
             val finishWaitingHere = arriving != null && said?.read != true && waitingRead(arriving.chapterId) == true
@@ -1752,6 +2170,8 @@ class DesktopLibraryMirror(
          */
         suspend fun followAccount(novelIds: Set<String>) {
             val state = sync.state() ?: return
+            // The account had it at the sign-out and has it no more: it was deleted on another device meanwhile.
+            for ((id, category) in LastKnown.categories(sql)) if (records.category(id) == null && waiting(category.ref).isEmpty()) remove(category)
             sql.query(
                 "SELECT source_id, novel_url, at FROM sync_changes WHERE kind = '$RESUME' AND field = '$BACKFILL' AND chapter_url IS NULL",
             ) { Triple(it.long(0)!!, it.text(1)!!, it.long(2)!!) }.forEach { (source, url, at) ->
@@ -1781,6 +2201,7 @@ class DesktopLibraryMirror(
             if (repair) sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, '1')", listOf(repaired))
             // Signed-out reading had its say once; from now on a book put back has none but what was opened while it was out.
             SignIns.clear(sql)
+            LastKnown.clear(sql)
         }
 
         /**
@@ -2040,7 +2461,7 @@ class DesktopLibraryMirror(
                     if (url !in list || row.key in noted || hasPrivatePlace(row.key)) continue
                     if (records.chapterState(SyncIds.chapterId(id, url)) == null &&
                         sql.query("SELECT 1 FROM sync_retractions WHERE novel_id=? AND chapter_url=?", listOf(id,url)) { true }.isEmpty()) {
-                        chapterChanged(id, row, emptySet(), clock.wallMillis())
+                        sayBefore(id, row.key, emptySet())
                     }
                 }
             }
@@ -2074,6 +2495,43 @@ class DesktopLibraryMirror(
         }
 
         // ---- From sync to the app ----
+
+        /**
+         * After the first complete pull, before anything is sent: a move made while signed out ([novelChanged]) does not bring
+         * a book into the open out of a hidden category that another device put it in, or hid, meanwhile. Only out of the one
+         * it was known to be hidden in. The same for a move into a category that was hidden then and is not any more. What
+         * else the edit says still goes.
+         */
+        suspend fun checkOpenMoves() {
+            val state = sync.state() ?: return
+            val signedOut = LastKnown.signedOutAt(sql, state.account)?.let { Hlc(it, 0, state.deviceId) } ?: return
+            val moved = sql.query(
+                "SELECT DISTINCT n.id, n.categoryId FROM sync_outbox o JOIN sync_novels n ON n.id = o.record " +
+                    "JOIN sync_categories c ON c.id = n.categoryId AND c.hidden = 1 WHERE o.kind = 'NOVEL'",
+            ) { it.text(0)!! to it.text(1)!! }
+            if (moved.isEmpty()) return
+            val before = LastKnown.categories(sql)
+            for ((novelId, category) in moved) {
+                val last = LastKnown.book(sql, novelId) ?: continue
+                if (last.category == category && before[category]?.hidden == true) continue
+                // Shown again here, and the account has not heard yet.
+                if (knownCategory(category)?.hidden != true) continue
+                var withdrawn = false
+                for (row in sync.queuedFor(RecordRef(RecordKind.NOVEL, novelId), 0)) {
+                    val edit = row.edit as? SyncEdit.PutNovel ?: continue
+                    val choice = edit.category ?: continue
+                    if (row.batch != null || row.rejection != null) continue
+                    val target = (choice as? Choice.Set)?.value
+                    if (target != null && knownCategory(target)?.hidden == true) continue
+                    if (row.hlc != signedOut && before[target]?.hidden != true) continue
+                    val rest = edit.copy(category = null)
+                    if (rest == SyncEdit.PutNovel(novelId, edit.sourceId, edit.novelUrl)) sync.dequeue(listOf(row.position))
+                    else sync.replace(row.copy(edit = rest))
+                    withdrawn = true
+                }
+                if (withdrawn) records.novel(novelId)?.let { show(it) }
+            }
+        }
 
         suspend fun show(record: SyncRecord.Novel) {
             // An imported book is under the local source here; one this version cannot key by its file is passed over.
@@ -2122,7 +2580,10 @@ class DesktopLibraryMirror(
                     libraryRows = null
                     // Even a clean cursor can be the start of a multi-page delta. Only
                     // pulled() can tell whether this membership has all of its chapters.
-                    if (returning(sql, key)) return
+                    if (returning(sql, key)) {
+                        noteMovedOutside(sql, key)
+                        return
+                    }
                     // What the row holds of its own is weighed against sync in the next transaction.
                     sql.execute("$NOTE VALUES ('$NOVEL', '$ENTERED', $NOW, ?, ?, NULL, NULL)", where)
                     entering += key
@@ -2195,9 +2656,14 @@ class DesktopLibraryMirror(
         }
 
         private fun hasUncollectedProgress(key: ChapterKey): Boolean = sql.query(
-            "SELECT 1 FROM sync_changes WHERE kind = '$CHAPTER' AND field = '$PROGRESS' " +
+            "SELECT 1 FROM sync_changes WHERE kind = '$CHAPTER' AND field IN ('$PROGRESS', '$ENTERED') " +
                 "AND source_id = ? AND novel_url = ? AND chapter_url = ? LIMIT 1",
             listOf(key.novel.sourceId, key.novel.url, key.url),
+        ) { true }.isNotEmpty()
+
+        private fun isNoted(key: ChapterKey, field: String): Boolean = sql.query(
+            "SELECT 1 FROM sync_changes WHERE kind = '$CHAPTER' AND field = ? AND source_id = ? AND novel_url = ? AND chapter_url = ? LIMIT 1",
+            listOf(field, key.novel.sourceId, key.novel.url, key.url),
         ) { true }.isNotEmpty()
 
         private fun hasPrivatePlace(key: ChapterKey): Boolean = key.url in privatePlaces.getOrPut(key.novel) {
@@ -2223,7 +2689,7 @@ class DesktopLibraryMirror(
             val waiting = if (weighed) emptyList()
                 else queued(record.ref, novelId = record.novelId).first.filterIsInstance<SyncEdit.PutChapterState>()
             val pendingRead = replay && sql.query(
-                "SELECT 1 FROM sync_changes WHERE source_id=? AND novel_url=? AND chapter_url=? AND field IN ('$NEW','$READ','$ASKED')",
+                "SELECT 1 FROM sync_changes WHERE source_id=? AND novel_url=? AND chapter_url=? AND field IN ('$NEW','$READ','$ASKED','$ENTERED')",
                 listOf(key.sourceId, key.url, chapter.url),
             ) { true }.isNotEmpty()
             val read = if (pendingRead || waiting.any { it.read != null } || commandStands(chapter, record)) row.read else record.read
@@ -2252,7 +2718,7 @@ class DesktopLibraryMirror(
             )
             if (read != row.read || firstReadAt != row.firstReadAt) writeReadState(chapter, read, firstReadAt)
             if (incomingProgress != null && !waitingProgress && incomingProgress != row.progress &&
-                !(replay && (localWaits || incognitoPlace))) {
+                !(replay && (localWaits || incognitoPlace)) && !isNoted(chapter, ENTERED)) {
                 writeChapterProgress(chapter, incomingProgress)
             }
             if (offer != kept) {
@@ -2305,6 +2771,12 @@ class DesktopLibraryMirror(
     }
 
     internal companion object {
+        /**
+         * The time of what nobody knows the time of: the earliest first read the service takes. Everything with a real time
+         * beats it, whoever signs in first.
+         */
+        internal const val UNKNOWN_TIME = EARLIEST_FIRST_READ
+
         /** Of `settings`: Continue followed the account's place in every book once after a complete pull, for the account that follows. */
         private const val FOLLOWS_ACCOUNT = "continue_follows_account:"
 
@@ -2373,12 +2845,14 @@ class DesktopLibraryMirror(
                 .mapNotNull { record -> sources.chapterOf(key, record)?.let { it to record } }.groupBy({ it.first }, { it.second })
         }
 
-        /** Of what the account has of one chapter under several old numbers, the record with the last mark. */
-        private fun lastMark(all: List<SyncRecord.ChapterState>) = all.filter { it.isMarked }.maxByOrNull { it.hlc }
+        /** Of what the account has of one chapter under several old numbers, the record with the last mark, with the time of that. */
+        private fun lastMark(sql: SyncSql, all: List<SyncRecord.ChapterState>) = all.mapNotNull { marked(sql, it) }.maxByOrNull { it.hlc }
+
+        private fun marked(sql: SyncSql, record: SyncRecord.ChapterState) = SourceChapters.markedAt(sql, record)?.let { record.copy(hlc = it) }
 
         /** The same for the last place. "Unread" says that there is none. */
-        private fun lastPlace(all: List<SyncRecord.ChapterState>): Pair<SyncRecord.ChapterState, Double>? = all.mapNotNull { record ->
-            normalizeProgressFraction(record.progress?.fraction)?.takeIf { it > 0.0 || record.isMarked && !record.read }?.let { record to it }
+        private fun lastPlace(sql: SyncSql, all: List<SyncRecord.ChapterState>): Pair<SyncRecord.ChapterState, Double>? = all.mapNotNull { record ->
+            normalizeProgressFraction(record.progress?.fraction)?.takeIf { SourceChapters.isPlaced(sql, record) }?.let { record to it }
         }.maxByOrNull { it.first.hlc }
 
         /**
@@ -2396,8 +2870,8 @@ class DesktopLibraryMirror(
             val before = sql.query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.long(0)!! }.single()
             val taken = numberedRecords(sql, key, novelId, sources).mapNotNull { (url, all) ->
                 if (url !in listed || url in here || sources.decision(key, url) != null) return@mapNotNull null
-                val mark = lastMark(all)
-                val placed = lastPlace(all)
+                val mark = lastMark(sql, all)
+                val placed = lastPlace(sql, all)
                 if (mark != null) writeReadState(sql, ChapterKey(key, url), mark.read, all.mapNotNull { it.firstReadAt }.minOrNull())
                 placed?.second?.takeIf { it > 0.0 }?.let { writeChapterProgress(sql, ChapterKey(key, url), it) }
                 sources.decided(key, url, SourceChapters.Decision(mark?.hlc, placed?.first?.hlc?.takeIf { placed.second > 0.0 }, url))
@@ -2420,7 +2894,7 @@ class DesktopLibraryMirror(
                     // An opening made outside the library, or while signed out, has its say first, at the next pull.
                     if (!mirror.settled(this) || OutsideLibrary.has(sql, key) || SignIns.has(sql, key.sourceId, key.url)) return@transaction
                     val state = state() ?: return@transaction
-                    mirror.Pass(sql, this, emptySet()).followAccount(key, state.deviceId, state.account)
+                    mirror.Pass(sql, this, emptyMap()).followAccount(key, state.deviceId, state.account)
                 }
             }
         }
@@ -2444,6 +2918,28 @@ class DesktopLibraryMirror(
 
         /** Already under LocalLibrary's transaction. Use the store's own outbox decoder without
          * collecting unrelated edits or opening a second connection. */
+        private fun urlOf(sources: SourceChapters, key: NovelKey, kept: KeptPlace): String? =
+            if (sources.isEarlier(key, kept.url)) sources.chapterAt(key, kept.url, kept.title, null, NumberingApp.COMPUTER) else kept.url
+
+        /**
+         * The book at [key] came back. Where the reader moved while it was out of the library is weighed as what was read of
+         * a book before it came in ([Pass.sayBefore]), and nothing the account has takes its place before that.
+         */
+        internal fun noteMovedOutside(sql: SyncSql, key: NovelKey) {
+            if (!syncing(sql, key)) return
+            val sources = SourceChapters(sql)
+            val before = RetainedPlaces.of(sql, key).mapNotNull { kept -> urlOf(sources, key, kept)?.let { it to kept.fraction } }.groupBy({ it.first }, { it.second })
+            val since = OutsideLibrary.since(sql, key)
+            val moved = sql.query(
+                """SELECT p.chapter_url, p.fraction, h.opened_at FROM chapter_progress p LEFT JOIN opened_history h
+                   ON h.source_id = p.source_id AND h.novel_url = p.novel_url AND h.chapter_url = p.chapter_url
+                   WHERE p.source_id = ? AND p.novel_url = ? AND p.fraction > 0""", listOf(key.sourceId, key.url),
+            ) { Triple(it.text(0)!!, it.double(1)!!, it.long(2)) }.filter { (url, fraction, openedAt) ->
+                before[url]?.none { kotlin.math.abs(it - fraction) < 1e-6 } ?: (since != null && openedAt != null && openedAt > since)
+            }
+            for ((url, _, _) in moved) note(sql, key, url, ENTERED)
+        }
+
         internal fun restoreMembership(sql: SyncSql, key: NovelKey, active: ChapterKey?) {
             if (!returning(sql, key)) return
             val mirror = DesktopLibraryMirror(open = { active })
@@ -2454,7 +2950,7 @@ class DesktopLibraryMirror(
                 SqlSyncStore(database).transaction {
                     if (!mirror.settled(this)) return@transaction
                     val before = mirror.lastNote(sql)
-                    mirror.Pass(sql, this, emptySet()).project(key, repair = false, immediate = true)
+                    mirror.Pass(sql, this, emptyMap()).project(key, repair = false, immediate = true)
                     sql.execute("DELETE FROM sync_changes WHERE id>? AND field!='$ASKED'", listOf(before))
                 }
             }
@@ -2479,7 +2975,7 @@ class DesktopLibraryMirror(
          */
         private const val LISTED = "listed"
 
-        /** The novel is in the library and sync has not weighed its row yet. */
+        /** The novel is in the library and sync has not weighed its row yet. Of a chapter: what was read of it before that. */
         private const val ENTERED = "entered"
 
         /** A book in the library is gone from this key: deleted, or moved to another key. */
@@ -2502,6 +2998,9 @@ class DesktopLibraryMirror(
 
         /** A request from a clock further ahead than this is ignored and forgotten. */
         private const val SAME_MOMENT = 60_000L
+
+        /** A chapter's end is reached and marked within this. */
+        private const val ONE_ACT = 1_000L
         private const val NEW = "new"
 
         /** Of a chapter read here: the source may have renamed it. */
@@ -2817,7 +3316,9 @@ class DesktopLibraryMirror(
             val currentLastRead = root.optLong("lastReadAt", 0L)
             val currentResumeOpenedAt = if (root.has("resumeOpenedAt") && !root.isNull("resumeOpenedAt")) root.getLong("resumeOpenedAt") else null
             val currentAdopted = root.optBoolean("resumeAdopted", false)
-            val nextLastRead = if (!root.isNull("resumeServiceAt") && currentResumeOpenedAt == currentLastRead)
+            // Nobody knows when an opening of the account without a time was made: that is no reading to show.
+            val nextLastRead = if (serviceAt != null && serviceAt <= UNKNOWN_TIME) currentLastRead
+                else if (!root.isNull("resumeServiceAt") && currentResumeOpenedAt == currentLastRead)
                 atMillis else maxOf(currentLastRead, atMillis)
             if (currentResume == chapterUrl && currentResumeOpenedAt == atMillis && currentAdopted == adopted && nextLastRead == currentLastRead) {
                 return false
@@ -3039,12 +3540,12 @@ class DesktopLibraryMirror(
          * - A change noted under an old URL and not sent yet is a change of the chapter under its new one.
          * - Progress only moved, it was not made now. Noted as made, it would replace what another device
          *   that already lists the new URL has read since. It fills a gap, as Android's does, and where
-         *   sync holds more under the new URL, this computer takes that.
+         *   sync holds more under the new URL, this computer takes that, unless the place here is known to be later ([placed]).
          * - Where to resume the novel is held by chapter id, which no list resolves after the move. It is
          *   said again under the new one, right after its own time, so a later one from elsewhere still wins.
          */
         internal fun chaptersMoved(sql: SyncSql, key: NovelKey, moved: Map<String, String>, before: Long,
-            origin: ChapterExchange = ChapterExchange(sql, key)) {
+            origin: ChapterExchange = ChapterExchange(sql, key), placed: Map<String, Hlc> = emptyMap()) {
             val book = listOf(key.sourceId, key.url)
             sql.execute(
                 "UPDATE sync_changes SET field = '$NEW' WHERE id > ? AND kind = '$CHAPTER' AND field = '$PROGRESS' " +
@@ -3078,7 +3579,7 @@ class DesktopLibraryMirror(
             ) { row -> listOf(row.text(0)!!, normalizeProgressFraction(row.double(1)), row.text(2), row.text(3)) }.forEach { (url, fraction, title, hlc) ->
                 // A record at an address the chapter just took can be of the chapter that was there: no place of its own.
                 val of = SourceChapters(sql).isOfAnother(key, url as String, null, title as String?, (hlc as String?)?.let(::decodeHlc))
-                if (url in urls && fraction != null && !of &&
+                if (url in urls && fraction != null && !of && placed[url]?.let { it > decodeHlc(hlc as String) } != true &&
                     SyncRecords(sql).chapterState(SyncIds.chapterId(novelId, url))?.let(ChapterExchange(sql, key)::accepts) == true
                 ) writeChapterProgress(sql, ChapterKey(key, url), fraction as Double)
             }

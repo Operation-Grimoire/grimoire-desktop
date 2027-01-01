@@ -1,6 +1,7 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncSql
 import io.grimoire.reading.sync.SyncSqlDatabase
 
@@ -44,7 +45,7 @@ internal fun needsAccountChoice(libraryIsEmpty: Boolean, lastSynced: String?, ne
  * Which account the library belongs to, kept with the library. Every call is part of the sync
  * transaction whose [sql] it is given.
  */
-internal class LibraryAccount(private val sql: SyncSql) {
+internal class LibraryAccount(private val sql: SyncSql, private val clock: SyncClock = SyncClock.SYSTEM) {
     /**
      * The account the library was last synced with. It stays after a sign-out. A library that synced
      * before this was kept still says it in its sync state.
@@ -81,7 +82,19 @@ internal class LibraryAccount(private val sql: SyncSql) {
      */
     suspend fun claim(accountId: String) {
         val syncing = syncing()
-        if ((syncing ?: lastSynced())?.let { it != accountId } == true) leave()
+        if ((syncing ?: lastSynced())?.let { it != accountId } == true) {
+            leave()
+            // For this account it is a first sign-in: what this computer said or heard in the other one counts for nothing.
+            LastKnown.clear(sql)
+            // Its categories get ids of their own there.
+            sql.execute("DELETE FROM sync_category_rows")
+            SignIns.clear(sql)
+            SourceChapters.forgetDecisions(sql)
+            SourceChapters.forgetChanges(sql)
+            RetainedPlaces.clear(sql)
+            OutsideLibrary.forgetAccount(sql)
+            sql.execute("DELETE FROM settings WHERE name = ?", listOf(DesktopLibraryMirror.SIGNED_OUT_AT))
+        }
         sql.execute(
             "INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
             listOf(LAST_SYNCED, accountId),
@@ -94,7 +107,7 @@ internal class LibraryAccount(private val sql: SyncSql) {
      */
     suspend fun leave() {
         val last = lastSynced()
-        DesktopLibraryMirror().uninstall(sql)
+        DesktopLibraryMirror(clock = clock).uninstall(sql)
         sql.execute("DELETE FROM local_extension_dismissals")
         sql.execute("DELETE FROM extension_sibling_probes")
         sql.execute("DELETE FROM settings WHERE name IN ('extension_sync','extension_replace','sync_endpoint')")
@@ -133,6 +146,10 @@ internal class LibraryAccount(private val sql: SyncSql) {
         sql.execute("DELETE FROM chapter_holds")
         sql.execute("DELETE FROM books")
         sql.execute("DELETE FROM categories")
+        sql.execute("DELETE FROM sync_category_rows")
+        // Nothing of it is left here to compare with what the account was known to have.
+        LastKnown.clear(sql)
+        RetainedPlaces.clear(sql)
         sql.execute("DELETE FROM opened_history")
         claim(accountId)
         sql.execute("INSERT OR REPLACE INTO settings VALUES('extension_replace','1')")

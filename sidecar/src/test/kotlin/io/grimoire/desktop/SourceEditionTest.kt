@@ -3,6 +3,7 @@ package io.grimoire.desktop
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.ChapterProgress
 import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.LocalBooks
 import io.grimoire.reading.sync.QueuedEdit
@@ -479,6 +480,31 @@ class SourceEditionTest {
         // No mark or place stays under the title of this chapter without all the rest.
         assertTrue(waiting.toString(), waiting.all { it.chapterTitle == "Alpha" && it.read != null && it.progress != null })
         assertTrue(waiting.any { it.read?.read == true })
+    }
+
+    /** What was seen of this chapter's mark is not changed by a record of the chapter that another edition has at its address. */
+    @Test fun anotherEditionsRecordSaysNothingOfTheUnreadHere() {
+        fun said(title: String, second: Int, read: Boolean) = record(0, title, 1_700_000_000_000L + second * 1000L, second.toLong(), read)
+            .copy(firstReadAt = null, progress = ChapterProgress(0.5))
+        fun marked(vararg records: SyncRecord.ChapterState): Pair<Hlc?, Hlc?> {
+            val library = library()
+            val sync = Sync(library)
+            library.store(names("Alpha", "Beta", "Gamma"))
+            sync.queue()
+            for (record in records) sync.run { put(record, record.seq) }
+            return library.extensionWrite { connection ->
+                val sql = JdbcSyncSql(connection)
+                SourceChapters(sql).decision(key, "/n/1/0")?.mark to SourceChapters.markedAt(sql, said("Alpha", 90, read = false))
+            }
+        }
+        val unread = said("Alpha", 10, read = false)
+        val taken = marked(said("Alpha", 5, read = true), unread, said("Zeta", 20, read = true))
+        assertEquals("the unread is the last decision here", unread.hlc, taken.first)
+        assertEquals(unread.hlc, taken.second)
+        val finish = said("Alpha", 5, read = true)
+        val beside = marked(finish, said("Zeta", 20, read = false))
+        assertEquals("the finish is the last decision here", finish.hlc, beside.first)
+        assertNull("nobody marked this one unread", beside.second)
     }
 
     @Test fun aChapterTakenByAnotherDeviceIsSentAgainOnceAndNoMore() {

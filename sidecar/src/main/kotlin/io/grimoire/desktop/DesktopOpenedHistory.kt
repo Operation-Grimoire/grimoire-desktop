@@ -54,8 +54,8 @@ internal object SyncedHistory {
         val device = sql.query("SELECT deviceId FROM sync_state WHERE id=1") { it.text(0) }.firstOrNull() ?: return
         val args = listOf(key.sourceId, key.url)
         val openedAt = sql.deviceTime(resume.hlc.wallMillis)
-        // This computer's own opening is in its History already.
-        if (device == resume.hlc.deviceId) {
+        // This computer's own opening is in its History already. One that nobody knows the time of is no line of it.
+        if (device == resume.hlc.deviceId || resume.hlc.wallMillis <= DesktopLibraryMirror.UNKNOWN_TIME) {
             remove(sql, key)
             return
         }

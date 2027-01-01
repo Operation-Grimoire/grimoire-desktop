@@ -2131,6 +2131,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val addedAt = if (favorite && !undo && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
         val categoryId = if (favorite && !undo && !returning && book.categoryId == null) defaultCategoryId() else book.categoryId
         db.putBook(book.copy(favorite = favorite, addedAt = addedAt, categoryId = categoryId))
+        if (returning) DesktopLibraryMirror.noteMovedOutside(sql, key)
         if (returning) DesktopLibraryMirror.restoreMembership(sql, key, pendingPositions[key]?.let { ChapterKey(key, it.chapterUrl) })
     }
 

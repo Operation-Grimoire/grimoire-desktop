@@ -140,11 +140,11 @@ class DesktopSyncTest {
 
         val lastSynced get() = rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'")
 
-        /** No triggers, no notes, and every table of sync empty. */
+        /** No triggers, no notes, and every table of sync empty but the ids of the categories: the same account knows them by these. */
         fun assertOutOfSync() {
             assertEquals(0L, rows.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%sync_changes%'"))
             for (table in listOf("sync_state", "sync_outbox", "sync_novels", "sync_categories", "sync_chapter_states",
-                "sync_changes", "sync_category_rows", "sync_history", "sync_reentry", "sync_retractions")) {
+                "sync_changes", "sync_history", "sync_reentry", "sync_retractions")) {
                 assertEquals(table, 0L, rows.long("SELECT COUNT(*) FROM $table"))
             }
         }

@@ -103,6 +103,9 @@ internal class ChapterExchange(private val sql: SyncSql, val key: NovelKey) {
     }
 
     fun allows(url: String) = decide(url, Direction.OUT).outcome == Outcome.ALLOW
+
+    /** Whether what is said of the chapter is held until the chapter is certain, and goes then ([releaseChapterEdits]). */
+    fun waits(url: String) = decide(url, Direction.OUT).reason.let { it == Reason.VERIFY || it == Reason.UNCLASSIFIED }
 }
 
 internal fun Connection.rememberDisplaced(key: NovelKey, urls: Set<String>) {
@@ -244,6 +247,28 @@ private data class HeldChapterEdit(
         }
     }
 }
+
+/** The marks and places of [account] that are held until their chapter is certain, by book, each with the time it was made. */
+internal fun heldChapterEdits(sql: SyncSql, account: String): Map<NovelKey, List<Pair<SyncEdit.PutChapterState, Hlc>>> = sql.query(
+    """SELECT h.id,h.source_id,h.novel_url,h.chapter_url,h.field,h.payload,h.stamp FROM chapter_holds h
+        LEFT JOIN chapter_addresses a ON a.source_id=h.source_id AND a.novel_url=h.novel_url
+        AND a.header=0 AND a.chapter_url=h.chapter_url
+        WHERE h.account=? AND h.kind='edit' AND h.field IN ('chapter','marks') AND h.reason IN ('VERIFY','NO_OWNER','UNCLASSIFIED')
+        AND h.owner IS a.owner AND a.permanent IS NULL""", listOf(account),
+) {
+    val item = HeldChapterEdit(it.long(0)!!, NovelKey(it.long(1)!!, it.text(2)!!), it.text(3)!!, it.text(4)!!,
+        JSONObject(it.text(5)!!), decodeHlc(it.text(6)!!), null, null, null, false, null)
+    val novel = DesktopLibraryMirror.syncNovelId(item.key) ?: return@query null
+    val chapter = SyncIds.chapterId(novel, item.url)
+    val edit = when (val held = item.edit(novel, chapter)) {
+        is SyncEdit.PutChapterState -> held
+        is SyncEdit.PutChapterMarks -> held.chapters.single().let { mark ->
+            SyncEdit.PutChapterState(chapter, novel, item.url, ReadIntent(held.read, held.cause), held.firstReadAt, null, mark.chapterTitle, mark.chapterNumber)
+        }
+        else -> return@query null
+    }
+    item.key to (edit to item.hlc)
+}.filterNotNull().groupBy({ it.first }, { it.second })
 
 /** Only reconsider temporary holds with the same owner. Retired and repeated claims never re-enter. */
 /** Whether a later opening of another chapter replaced the held Resume claim [item], though it sent nothing itself. */

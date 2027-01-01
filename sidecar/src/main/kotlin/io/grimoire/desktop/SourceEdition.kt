@@ -1,7 +1,6 @@
 package io.grimoire.desktop
 
 import io.grimoire.api.model.novel.Chapter
-import io.grimoire.desktop.SourceChapters.Companion.isMarked
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.StoredChapterContent
@@ -229,11 +228,13 @@ internal class SourceEdition private constructor(
                 }
             }
             val shifted = target.filter { (old, new) -> old != new }
-            if (shifted.isNotEmpty()) DesktopLibraryMirror.chaptersMoved(sql, key, shifted, last)
-            if (file != null) db.holdsFollow(sql, key, shifted, rows)
             // Two addresses of one chapter: the later mark and the later place count.
             val merged = HashMap<String, SourceChapters.Decision>()
             for ((old, decision) in decisions) (target[old] ?: old).let { new -> merged[new] = merged[new]?.with(decision) ?: decision }
+            if (shifted.isNotEmpty()) DesktopLibraryMirror.chaptersMoved(
+                sql, key, shifted, last, placed = merged.mapNotNull { (url, decision) -> decision.place?.let { url to it } }.toMap(),
+            )
+            if (file != null) db.holdsFollow(sql, key, shifted, rows)
             if (novelId != null) {
                 // What a backup left beside the list was not sent from there.
                 for (row in rows) if (row.url in reading && (row.url !in holders || isAbsentChapter(row.url))) target[row.url]?.let { DesktopLibraryMirror.noteNew(sql, key, it) }
@@ -342,11 +343,11 @@ internal class SourceEdition private constructor(
                 here[url]?.let { known = known.with(it) }
                 for ((edit, hlc) in waiting[url].orEmpty()) if (!ofAnother(url, edit.chapterTitle, hlc)) {
                     // One that says all there is to say has "unread" in it also for a chapter nobody read.
-                    val marked = edit.read != null && (edit.read!!.read || edit.firstReadAt != null || edit.progress == null || own?.isMarked == true)
+                    val marked = edit.read != null && (edit.read!!.read || edit.firstReadAt != null || edit.progress == null || own?.let { SourceChapters.markedAt(sql, it) } != null)
                     known = known.with(SourceChapters.Decision(hlc.takeIf { marked }, hlc.takeIf { edit.progress != null }, url))
                 }
                 own?.let { record ->
-                    val held = SourceChapters.Decision.of(record)
+                    val held = SourceChapters.Decision.of(sql, record)
                     val sameMark = record.read == (url in read)
                     val samePlace = abs((record.progress?.fraction ?: 0.0) - (places[url] ?: 0.0)) < 1e-6
                     if ((held.mark == null || sameMark) && (held.place == null || samePlace)) known = known.with(held)
