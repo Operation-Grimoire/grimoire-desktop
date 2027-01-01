@@ -716,6 +716,7 @@ class DesktopLibraryMirror(
 
         /** The fields of edits the service refused, dropped now: the row is asked about them again. */
         val refused = HashSet<String>()
+        var refusedMove: QueuedEdit? = null
     }
 
     private class KnownCategory(val name: String?, val order: Int?, val hidden: Boolean?)
@@ -1187,25 +1188,28 @@ class DesktopLibraryMirror(
 
         private suspend fun known(novelId: String, weighing: Boolean = false, retain: Boolean = false): KnownNovel {
             val known = KnownNovel(records.novel(novelId))
-            val (waiting, refused) = queued(RecordRef(RecordKind.NOVEL, novelId), weighing && !retain)
-            for (edit in refused.filterIsInstance<SyncEdit.PutNovel>()) {
+            val (refused, waiting) = sync.queuedFor(RecordRef(RecordKind.NOVEL, novelId), 0).partition { it.rejection != null }
+            if (weighing && !retain && refused.isNotEmpty()) sync.dequeue(refused.map { it.position })
+            for (entry in refused) {
+                val edit = entry.edit as? SyncEdit.PutNovel ?: continue
                 if (edit.category != null && categoryRowOf((edit.category as? Choice.Set)?.value)?.let(::categoryRow)?.hidden == true) {
                     known.waiting += IN_CATEGORY
                 }
                 if (edit.rating != null && (retain || !known.inLibrary)) known.waiting += RATING
                 if (edit.overrides != null && (retain || !known.inLibrary)) known.waiting += OVERRIDES
                 if (edit.membership?.inLibrary == true && known.revision == 0L) known.waiting += MEMBERSHIP
-            }
-            if (weighing && !retain) {
-                for (edit in refused.filterIsInstance<SyncEdit.PutNovel>()) {
+                if (weighing && !retain) {
                     if (edit.membership != null) known.refused += MEMBERSHIP
-                    if (edit.category != null) known.refused += IN_CATEGORY
+                    if (edit.category != null) {
+                        known.refused += IN_CATEGORY
+                        known.refusedMove = entry
+                    }
                     if (edit.rating != null) known.refused += RATING
                     if (edit.overrides != null) known.refused += OVERRIDES
                 }
             }
-            for (edit in waiting) {
-                if (edit !is SyncEdit.PutNovel) continue
+            for (entry in waiting) {
+                val edit = entry.edit as? SyncEdit.PutNovel ?: continue
                 edit.membership?.let { known.inLibrary = it.inLibrary; known.waiting += MEMBERSHIP }
                 edit.snapshot?.let { known.snapshot = it }
                 edit.category?.let { known.category = (it as? Choice.Set)?.value; known.waiting += IN_CATEGORY }
@@ -1326,8 +1330,10 @@ class DesktopLibraryMirror(
             fun mine(field: String, unset: Boolean) = when {
                 field in asked -> true
                 last == null -> entering && !unset
-                // A signed-out removal lets the account restore the book, hidden on either side.
-                !row.inLibrary && field == IN_CATEGORY && !hidden -> false
+                // Cached rows do not follow the account's rating or overrides. Only a book
+                // removed while signed out can offer those changes when it comes back.
+                !row.inLibrary && field != IN_CATEGORY -> last.removal == 0L && field in differs
+                !row.inLibrary && !hidden -> false
                 else -> field in differs
             }
             // Until the account's record is here, there is nothing to take from it, and what was unset here differs too.
@@ -1377,6 +1383,14 @@ class DesktopLibraryMirror(
             }
             val now = clock.wallMillis()
             val moveTime = times[IN_CATEGORY]
+            // A rating or title change can reweigh a refused open move. Retry the unchanged choice
+            // at its original stamp, including its counter, before dating the new fields.
+            val retry = known.refusedMove
+            if (!hidden && moveTime == null && retry != null && edit.category != null &&
+                edit.category == (retry.edit as SyncEdit.PutNovel).category) {
+                if (sync.queueAt(nothing.copy(category = edit.category), retry.hlc, now) != null) queued++
+                edit = edit.copy(category = null)
+            }
             val undated = !hidden && (moveTime == null || moveTime > latestKnown())
             val open = edit.category?.takeIf { undated }
             if (open != null) edit = edit.copy(category = null)

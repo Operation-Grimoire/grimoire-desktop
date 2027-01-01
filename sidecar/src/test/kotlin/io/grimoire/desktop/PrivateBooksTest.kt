@@ -525,6 +525,53 @@ class PrivateBooksTest {
         assertEquals(1L, long("SELECT COUNT(*) FROM settings WHERE name GLOB 'book_waiting:*'"))
     }
 
+    @Test fun aCachedOrRemovedBookDoesNotRewriteAccountMetadataAtSignIn() {
+        val a = Device()
+        for (n in 1..2) a.save(Book(n, rating = 3, title = "Earlier", author = "First"))
+        a.login()
+        val b = Device()
+        b.login()
+        tick()
+        for (n in 1..2) {
+            a.save(Book(n, rating = 8, title = "Current", author = "Second"))
+            a.member(false, n)
+        }
+        a.sync()
+        b.sync()
+        assertEquals(3, b.book().userRating)
+        val c = Device()
+        c.login(); c.cache()
+        assertNull(c.book().userRating)
+        for (d in listOf(b, c)) {
+            tick(); d.logout(); tick(); pushes.clear(); d.login()
+            assertTrue(novels().none { it.rating != null || it.overrides != null })
+            assertEquals(8, d.remote().rating)
+            assertEquals("Current", d.remote().overrides?.title)
+            assertEquals("Second", d.remote().overrides?.author)
+        }
+    }
+
+    @Test fun refusedOpenMoveKeepsItsOriginalTimeWhenTheRatingChanges() {
+        for (clear in listOf(false, true)) {
+            fresh()
+            val d = Device()
+            d.save(Book(1)); d.login(); tick()
+            d.move(d.category("Original")); d.sync(); tick()
+            val target = if (clear) null else d.category("Open")
+            d.move(target)
+            account.refuse = { it is SyncEdit.PutNovel && it.category != null }
+            pushes.clear(); d.sync(1)
+            val refused = pushes.flatten().single { (it.edit as? SyncEdit.PutNovel)?.category != null }
+            tick(); pushes.clear(); account.refuse = { false }
+            d.exec("UPDATE books SET user_rating=7")
+            d.sync()
+            val retry = pushes.flatten().single { (it.edit as? SyncEdit.PutNovel)?.category != null }
+            assertEquals(refused.hlc, retry.hlc)
+            assertEquals(target?.let(d::categoryId), d.remote().categoryId)
+            assertEquals(7, d.remote().rating)
+        }
+    }
+
     @Test fun anInterruptedPullCannotBlockUndoIndefinitely() {
         val d = Device()
         val keys = listOf(d.save(Book(2)), d.save(Book(1)))
