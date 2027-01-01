@@ -846,7 +846,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
             .trigger(trigger)
             .open(u.menu)
             .placement(Placement::BottomEnd)
-            .on_close(|s: &mut State| s.updates.close())
+            .on_close(|s: &mut State| s.updates.menu = false)
             .item(
                 MenuItem::new(i.t(if issues {
                     "updates.dismissAllIssues"
@@ -1205,6 +1205,21 @@ pub(super) mod tests {
         rt.click("updates-remove");
         rt.frame(0.);
         assert!(rt.state.updates.entry.is_none());
+    }
+
+    #[test]
+    fn clear_menu_opens_confirmation_after_menu_closes() {
+        let mut rt = crate::desktop()
+            .with_state(scene(sample(false), "en"))
+            .headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.frame(0.);
+        rt.click("updates-more");
+        rt.frame(0.);
+        rt.click("updates-clear");
+        rt.frame(0.);
+        assert!(rt.state.updates.clear);
+        assert!(rt.find("updates-clear-dialog-dialog").is_some());
+        assert!(rt.find("confirm").is_some());
     }
 
     #[test]

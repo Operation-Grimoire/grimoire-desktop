@@ -721,6 +721,7 @@ fn selection_bar(s: &State, m: &ReaderState, c: &Colors) -> El {
         }
     }
     let mut bar = SelectionBar::new()
+        .window_chrome()
         .key("downloads-selection")
         .title(i.t("nav.downloads"))
         .count(d.selected_count())
@@ -1069,13 +1070,16 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     .child(stepper),
             );
         if q.failed > 0 {
+            let offline = m.offline;
             menu = menu.item(
                 MenuItem::new(i.t("queue.retryAllFailed"))
                     .key("downloads-retry-all")
-                    .aria_disabled(m.offline)
-                    .on_select(|s: &mut State| {
+                    .aria_disabled(offline)
+                    .on_select(move |s: &mut State| {
                         s.downloads.menu = false;
-                        s.send(Command::RetryAllFailedDownloads)
+                        if !offline {
+                            s.send(Command::RetryAllFailedDownloads);
+                        }
                     }),
             );
         }
