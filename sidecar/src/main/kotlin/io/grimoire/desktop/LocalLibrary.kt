@@ -377,7 +377,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val edits = db.query("""SELECT NOT (kind IN ('chapter', 'resume') OR field IN ('chapters', 'backfill'))
             OR (kind = 'chapter' AND field = 'read' AND EXISTS (SELECT 1 FROM sync_read_requests r WHERE r.source_id = c.source_id
                 AND r.novel_url = c.novel_url AND r.chapter_url = c.chapter_url AND r.at >= c.at - 1000))
-            FROM sync_changes c GROUP BY 1""") { it.getBoolean(1) }.toMutableList()
+            FROM sync_changes c WHERE NOT ${DesktopLibraryMirror.waitsOutside("c")} GROUP BY 1""") { it.getBoolean(1) }.toMutableList()
         // Edits already drained into the outbox (e.g. during a pull-only fetch or an interrupted push) still wait to go out.
         if (true !in edits) {
             edits += db.query(
