@@ -345,13 +345,16 @@ test("What syncs and History render the account scope and remote opens alongside
     assert.equal(html.includes("lucide-badge-check"), offers.includes(official));
   }
   const alone = render(ExtensionSyncOffersCard, { sync: { offers: [], hiddenCount: 0, unavailableOnDesktopCount: 1 } });
-  assert.match(alone, /Some other extensions have no Desktop version/);
-  assert.doesNotMatch(alone, /Dismissed offers|<button/);
+  assert.equal(alone, "");
+  const dismissed = render(ExtensionSyncOffersCard, { sync: { offers: [], hiddenCount: 1, unavailableOnDesktopCount: 1 } });
+  assert.match(dismissed, /Dismissed offers/);
+  assert.doesNotMatch(dismissed, /Some other extensions have no Desktop version/);
   const icon = "https://catalog.example.org/icon.png";
   const offered = { ...official, extensions: [{ ...official.extensions[0], iconUrl: icon }] };
-  const card = render(ExtensionSyncOffersCard, { sync: { offers: [offered], hiddenCount: 1 }, coverBaseUrl: "https://proxy.example.org" });
+  const card = render(ExtensionSyncOffersCard, { sync: { offers: [offered], hiddenCount: 1, unavailableOnDesktopCount: 1 }, coverBaseUrl: "https://proxy.example.org" });
   assert.ok(card.includes("https://proxy.example.org/cover?url=" + encodeURIComponent(icon)));
   assert.ok(card.includes("Dismissed offers (1)"));
+  assert.match(card, /Some other extensions have no Desktop version/);
   const history = [-1, 2].map((id) => ({
     id, novelTitle: "Story", sourceId: "1", novelUrl: "/n", chapterUrl: String(id),
     chapterTitle: id < 0 ? "On phone" : "On desktop", openedAtMillis: Date.now() - (id < 0 ? 0 : 86400000),

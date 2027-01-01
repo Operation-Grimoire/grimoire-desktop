@@ -447,6 +447,9 @@ fn integrated_gallery() {
         ("05b-extensions-offers-light", false, 1280, |s| {
             extensions::scene(s, true)
         }),
+        ("05c-extensions-no-offers-light", false, 1280, |s| {
+            extensions::scene(s, false)
+        }),
         ("06-updates-history-dark", true, 1280, |s| {
             *s = updates::tests::scene(updates::tests::sample(false), "en")
         }),

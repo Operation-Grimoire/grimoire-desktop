@@ -82,11 +82,9 @@ fn sync(m: &ReaderState) -> Option<&ExtensionSyncOffersState> {
     if cloud.extension_sync_available != Some(true) || cloud.sync_extensions_enabled != Some(true) {
         return None;
     }
-    m.extension_sync.as_ref().filter(|sync| {
-        !sync.offers.is_empty()
-            || sync.hidden_count > 0
-            || sync.unavailable_on_desktop_count.unwrap_or_default() > 0
-    })
+    m.extension_sync
+        .as_ref()
+        .filter(|sync| !sync.offers.is_empty() || sync.hidden_count > 0)
 }
 
 fn offer<'a>(m: &'a ReaderState, token: &str) -> Option<&'a SyncedRepoOffer> {
@@ -670,7 +668,7 @@ fn offers(s: &State, m: &ReaderState, t: &Theme, sync: &ExtensionSyncOffersState
                 )),
         );
     }
-    if sync.unavailable_on_desktop_count.unwrap_or_default() > 0 {
+    if !sync.offers.is_empty() && sync.unavailable_on_desktop_count.unwrap_or_default() > 0 {
         card = card.child(note(t, i.t("extSync.unavailable")).key("no-desktop"));
     }
     card
@@ -1436,15 +1434,12 @@ mod tests {
             let mut rt = desktop().headless_runtime((1280., 800.), Env::new(!with_offer, 1.));
             rt.update(move |s, _| scene(s, with_offer));
             rt.frame(0.);
-            for key in [
-                "sync-offers",
-                "no-desktop",
-                "group-extensions.installed",
-                "group-extensions.available",
-            ] {
+            for key in ["group-extensions.installed", "group-extensions.available"] {
                 assert!(rt.find(key).is_some(), "{key}");
             }
             for key in [
+                "sync-offers",
+                "no-desktop",
                 "dismissed-offers",
                 "restore-offers",
                 "offer-icon-official",
@@ -1461,7 +1456,11 @@ mod tests {
                 .join(" ");
             assert!(!text.contains("Hidden offers"));
             assert_eq!(text.contains("Dismissed offers"), with_offer);
-            assert!(text.contains("Some other extensions have no Desktop version"));
+            assert_eq!(text.contains("From your other devices"), with_offer);
+            assert_eq!(
+                text.contains("Some other extensions have no Desktop version"),
+                with_offer
+            );
             rt.click("remove-official-1");
             rt.click("remove-confirm");
             assert_eq!(rt.find("dismissed-offers").is_some(), with_offer);
