@@ -4,7 +4,7 @@ use grimoire_core::{BookRef, Category, Command, ReaderState, Route, SavedBook};
 use grimoire_i18n::I18n;
 use grimoire_theme::{
     BODY, CAPTION, Colors, DISPLAY, META, TITLE, Theme,
-    components::{ActionButton, EmptyState, ModalDialog, SearchInput, ShellAction},
+    components::{ActionButton, EmptyState, ModalDialog, PinInput, SearchInput, ShellAction},
     icons, radius, space,
 };
 use rune::{
@@ -1379,9 +1379,10 @@ fn empty(s: &State, r: &Results, c: &Colors) -> El {
     };
     EmptyState {
         title,
-        detail,
+        detail: (!detail.trim().is_empty()).then_some(detail),
         actions,
         illustration: icon(&icons::BOOK, 96.).color(c.accent),
+        secondary: None,
     }
     .build(c)
     .key("library-empty")
@@ -1711,18 +1712,16 @@ fn pin_dialog(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
         "hidden.unlock"
     });
     let mut body = col().gap(10.).child(
-        SearchInput::field(
+        PinInput::field(
             &pin.first,
             &i.t(if create {
                 "hidden.pinRange"
             } else {
                 "hidden.pin"
             }),
+            if create { 8 } else { 12 },
         )
-        .leading_icon(&LOCK)
-        .secure()
         .autofocus()
-        .max_len(if create { 8 } else { 12 })
         .on_edit(|s: &mut State| &mut s.library.pin.first)
         .on_submit(submit_pin)
         .build(&t.kit)
@@ -1738,10 +1737,7 @@ fn pin_dialog(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
     }
     if create {
         body = body.child(
-            SearchInput::field(&pin.confirm, &i.t("hidden.confirmPin"))
-                .leading_icon(&LOCK)
-                .secure()
-                .max_len(8)
+            PinInput::field(&pin.confirm, &i.t("hidden.confirmPin"), 8)
                 .on_edit(|s: &mut State| &mut s.library.pin.confirm)
                 .on_submit(submit_pin)
                 .build(&t.kit)

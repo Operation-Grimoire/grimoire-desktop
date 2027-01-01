@@ -28,10 +28,22 @@ use grimoire_core::{
     StartupState, ViewName,
 };
 use grimoire_i18n::I18n;
-use grimoire_theme::{TITLEBAR, components::ShellAction};
+use grimoire_theme::TITLEBAR;
+use grimoire_theme::components::{ShellAction, ToastTone};
 use rune::{App, AppHandle, AppSpec, TextEdit, Titlebar};
 use std::{collections::HashMap, sync::Arc};
 use tokio::runtime::Runtime;
+
+type ToastAction = (String, Box<dyn Fn(&mut State)>);
+
+pub struct ToastEntry {
+    pub id: u64,
+    pub message: String,
+    pub tone: ToastTone,
+    pub action: Option<ToastAction>,
+    pub born: f64,
+    pub duration: f64,
+}
 
 struct Engine {
     manager: Arc<SidecarManager>,
@@ -68,6 +80,12 @@ pub struct State {
     failure: Option<String>,
     /// The engine's own words behind [`State::failure`], when the engine reported it.
     failure_source: Option<String>,
+    failure_was_offline: bool,
+    last_download_finished: i64,
+    last_queue_saved: i64,
+    pub toasts: Vec<ToastEntry>,
+    next_toast: u64,
+    clock: f64,
     alerts: lifecycle::Alerts,
     focused: bool,
     deletion_seq: u64,
@@ -122,6 +140,12 @@ impl Default for State {
             error: false,
             failure: None,
             failure_source: None,
+            failure_was_offline: false,
+            last_download_finished: 0,
+            last_queue_saved: 0,
+            toasts: Vec::new(),
+            next_toast: 1,
+            clock: 0.,
             alerts: Default::default(),
             focused: true,
             deletion_seq: 0,
@@ -197,6 +221,7 @@ impl State {
     }
 
     fn receive(&mut self, snapshot: StartupState) {
+        let was_offline = self.startup.state.as_ref().is_some_and(|m| m.offline);
         if snapshot.ready && !self.startup.ready {
             report_time("sidecar-ready");
         }
@@ -229,8 +254,11 @@ impl State {
             self.settings.search = Default::default();
             self.failure = None;
             self.failure_source = None;
+            self.failure_was_offline = false;
             self.error = false;
             self.alerts = Default::default();
+            self.last_download_finished = 0;
+            self.last_queue_saved = 0;
             self.ids.clear();
             if self.browser_active {
                 grimoire_platform::source_browser::cancel_visit();
@@ -243,6 +271,9 @@ impl State {
             self.alerts = Default::default();
             self.failure = None;
             self.failure_source = None;
+            self.failure_was_offline = false;
+            self.last_download_finished = 0;
+            self.last_queue_saved = 0;
             self.deletion_seq += 1;
             self.migrate = Default::default();
             self.reader = Default::default();
@@ -271,6 +302,10 @@ impl State {
             {
                 if !snapshot.last_failure.as_ref().is_some_and(challenged) {
                     // The engine can supply exception text or a class name.
+                    self.failure_was_offline = snapshot
+                        .last_failure
+                        .as_deref()
+                        .is_some_and(|message| message == "offline");
                     self.failure = snapshot
                         .last_failure
                         .as_ref()
@@ -281,6 +316,7 @@ impl State {
                 && self.startup.state.as_ref().and_then(|m| m.error.as_ref())
                     != model.error.as_ref()
             {
+                self.failure_was_offline = model.error.as_deref() == Some("offline");
                 self.failure = model
                     .error
                     .as_deref()
@@ -301,6 +337,24 @@ impl State {
             {
                 self.failure = None;
                 self.failure_source = None;
+                self.failure_was_offline = false;
+            }
+            if was_offline && !model.offline {
+                self.clear_stale_offline_failure();
+            }
+            if let Some(run) = &model.last_download_run
+                && run.finished_at != self.last_download_finished
+            {
+                self.last_download_finished = run.finished_at;
+                if run.saved > 0 {
+                    self.clear_stale_offline_failure();
+                }
+            }
+            if let Some(queue) = &model.download_queue {
+                if queue.saved > self.last_queue_saved {
+                    self.clear_stale_offline_failure();
+                }
+                self.last_queue_saved = queue.saved;
             }
             self.preview.clear();
             self.route = self.model_route(model);
@@ -410,6 +464,8 @@ impl State {
                 if let Some(model) = s.startup.state.clone() {
                     s.route = s.model_route(&model);
                 }
+            } else {
+                s.clear_stale_offline_failure();
             }
         });
     }
@@ -425,11 +481,13 @@ impl State {
         eprintln!("RPC failed ({key})");
         self.failure = Some(self.i18n.t(key));
         self.failure_source = None;
+        self.failure_was_offline = key == "errors.offline";
     }
 
     fn dismiss_error(&mut self) {
         self.failure = None;
         self.failure_source = None;
+        self.failure_was_offline = false;
         self.error = false;
         if self
             .startup
@@ -439,6 +497,99 @@ impl State {
         {
             self.send(Command::ClearError);
         }
+    }
+
+    fn clear_stale_offline_failure(&mut self) {
+        let localized = self.i18n.t("errors.offline");
+        let is_offline = self.failure_was_offline
+            || self.failure.as_deref() == Some(localized.as_str());
+        if is_offline {
+            self.failure = None;
+            self.failure_source = None;
+            self.failure_was_offline = false;
+            self.error = false;
+        }
+    }
+
+    /// Show a transient info toast at the bottom-end of the window.
+    pub fn toast(&mut self, message: impl Into<String>, tone: ToastTone) {
+        self.push_toast(message.into(), tone, None);
+    }
+    pub fn toast_info(&mut self, message: impl Into<String>) {
+        self.toast(message, ToastTone::Info);
+    }
+    pub fn toast_success(&mut self, message: impl Into<String>) {
+        self.toast(message, ToastTone::Success);
+    }
+    pub fn toast_error(&mut self, message: impl Into<String>) {
+        self.toast(message, ToastTone::Error);
+    }
+    /// Show a toast with an action (for example Undo); activating it dismisses the toast first.
+    pub fn toast_action(
+        &mut self,
+        message: impl Into<String>,
+        tone: ToastTone,
+        action_label: impl Into<String>,
+        action: impl Fn(&mut State) + 'static,
+    ) {
+        self.push_toast(
+            message.into(),
+            tone,
+            Some((action_label.into(), Box::new(action))),
+        );
+    }
+    fn push_toast(
+        &mut self,
+        message: String,
+        tone: ToastTone,
+        action: Option<ToastAction>,
+    ) {
+        let message = message.trim().to_owned();
+        if message.is_empty() {
+            return;
+        }
+        if self.toasts.len() >= 3 {
+            self.toasts.remove(0);
+        }
+        let id = self.next_toast;
+        self.next_toast += 1;
+        let duration = if action.is_some() { 5.0 } else { 3.4 };
+        self.toasts.push(ToastEntry {
+            id,
+            message,
+            tone,
+            action,
+            born: self.clock,
+            duration,
+        });
+    }
+    pub fn dismiss_toast(&mut self, id: u64) {
+        self.toasts.retain(|toast| toast.id != id);
+    }
+    pub fn activate_toast(&mut self, id: u64) {
+        let Some(index) = self.toasts.iter().position(|toast| toast.id == id) else {
+            return;
+        };
+        let entry = self.toasts.remove(index);
+        if let Some((_, action)) = entry.action {
+            action(self);
+        }
+    }
+    fn poll_toasts(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        self.clock = now;
+        let before = self.toasts.len();
+        self.toasts
+            .retain(|toast| now - toast.born < toast.duration);
+        let changed = before != self.toasts.len();
+        if let Some(next) = self
+            .toasts
+            .iter()
+            .map(|toast| toast.born + toast.duration)
+            .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+        {
+            tx.wake_at(next);
+        }
+        changed
     }
 
     fn restart(&mut self) {
@@ -659,12 +810,20 @@ fn start(handle: AppHandle<State>) {
     });
 }
 
+fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
+    let mut changed = views::reader::poll(s, t, tx);
+    if s.poll_toasts(t, tx) {
+        changed = true;
+    }
+    changed
+}
+
 pub fn desktop() -> App<State> {
     let app = App::new(AppSpec::<State> {
         min_size: Some((760., 540.)),
         setup: Some(|s, w| s.library.images = Some(rune::ImageCache::new(w))),
         on_key: Some(views::reader::key),
-        poll: Some(views::reader::poll),
+        poll: Some(poll),
         scenes: &[
             ("reader-speech", |s| views::reader::scene(s, false)),
             ("reader-ar", |s| views::reader::scene(s, true)),
@@ -918,6 +1077,73 @@ mod tests {
             rt.click("browse-sources");
             assert_eq!(rt.state.route, Route::Browse);
         }
+    }
+
+    #[test]
+    fn stale_offline_failure_clears_on_reconnect_and_download_success() {
+        let mut s = State::default();
+        s.scene("en", false);
+        let mut snap = s.startup.clone();
+        Arc::make_mut(snap.state.as_mut().unwrap()).offline = true;
+        snap.failure_seq += 1;
+        snap.last_failure = Some("offline".into());
+        s.receive(snap.clone());
+        assert_eq!(s.failure, Some(s.i18n.t("errors.offline")));
+        Arc::make_mut(snap.state.as_mut().unwrap()).offline = false;
+        s.receive(snap.clone());
+        assert!(s.failure.is_none());
+
+        let m = Arc::make_mut(snap.state.as_mut().unwrap());
+        m.offline = true;
+        m.error = Some("offline".into());
+        snap.failure_seq += 1;
+        snap.last_failure = Some("offline".into());
+        s.receive(snap.clone());
+        assert_eq!(s.failure, Some(s.i18n.t("errors.offline")));
+        Arc::make_mut(snap.state.as_mut().unwrap()).last_download_run =
+            Some(grimoire_core::DownloadRunSummary {
+                finished_at: 42,
+                saved: 1,
+                failed: 0,
+            });
+        s.receive(snap.clone());
+        assert!(s.failure.is_none());
+
+        let m = Arc::make_mut(snap.state.as_mut().unwrap());
+        m.error = Some("offline".into());
+        snap.failure_seq += 1;
+        snap.last_failure = Some("offline".into());
+        s.receive(snap.clone());
+        assert!(s.failure.is_some());
+        Arc::make_mut(snap.state.as_mut().unwrap())
+            .download_queue
+            .get_or_insert_with(Default::default)
+            .saved = 2;
+        s.receive(snap);
+        assert!(s.failure.is_none());
+    }
+
+    #[test]
+    fn toast_stack_renders_actions_and_closes() {
+        let mut rt = desktop().headless_runtime((960., 720.), Env::new(false, 1.));
+        rt.update(|s, _| {
+            s.scene("en", false);
+            s.toast_action("Book removed", ToastTone::Info, "Undo", |s: &mut State| {
+                s.route = Route::Downloads;
+            });
+        });
+        rt.frame(0.);
+        assert!(rt.find("toast-1").is_some());
+        rt.click("toast-action-1");
+        rt.frame(0.);
+        assert_eq!(rt.state.route, Route::Downloads);
+        assert!(rt.find("toast-1").is_none());
+        rt.update(|s, _| s.toast_error("Failed to save"));
+        rt.frame(0.);
+        assert!(rt.find("toast-2").is_some());
+        rt.click("toast-close-2");
+        rt.frame(0.);
+        assert!(rt.state.toasts.is_empty());
     }
 
     #[test]

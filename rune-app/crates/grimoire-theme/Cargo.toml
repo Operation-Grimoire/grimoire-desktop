@@ -8,5 +8,5 @@ rust-version.workspace = true
 grimoire-core.workspace = true
 grimoire-i18n.workspace = true
 rune.workspace = true
-rune-kit.workspace = true
+rune-kit = { workspace = true, features = ["menu"] }
 rune-headless.workspace = true

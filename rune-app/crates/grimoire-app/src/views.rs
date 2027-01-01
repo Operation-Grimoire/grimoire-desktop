@@ -15,7 +15,7 @@ mod speech;
 pub mod updates;
 use super::*;
 use grimoire_core::{DesktopAppearance, ThemeMode};
-use grimoire_theme::{BODY, Theme, components::*, icons, space};
+use grimoire_theme::{BODY, META, Theme, components::*, icons, space};
 use rune::{Cx, El, col, el, icon, row, text};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -34,14 +34,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         ThemeMode::Light => false,
         ThemeMode::System => cx.system_dark(),
     };
-    let mut theme = Theme::new(color_theme, dark);
-    if dark && s.settings.prefs.pure_black {
-        theme.colors.bg_canvas = rune::Color::srgb(0);
-    }
+    let amoled = dark && s.settings.prefs.pure_black;
+    let theme = Theme::new_with(color_theme, dark, amoled);
     let c = &theme.colors;
     let i = &s.i18n;
-    cx.focus_ring(2., 1., c.accent);
     let insets = cx.chrome_insets();
+    set_chrome_state(insets, i.is_rtl());
+    cx.focus_ring(2., 1., c.focus_ring);
     let mut body = col().w_full().h_full().fill(c.bg_canvas);
     #[cfg(target_os = "macos")]
     crate::menu::refresh(s);
@@ -52,36 +51,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .is_some_and(|m| m.browser_challenge.is_some())
     });
     if s.startup.stale || s.error || (s.failure.is_some() && visit_notice.is_none()) {
+        let message = if s.startup.stale {
+            i.t("errors.engineUnavailable")
+        } else {
+            s.failure
+                .clone()
+                .unwrap_or_else(|| i.t("errors.actionFailed"))
+        };
+        let action = if s.startup.stale {
+            ActionButton::Primary.sm().build(c, i.t("engine.restart"), State::restart)
+        } else {
+            ActionButton::Ghost
+                .sm()
+                .build(c, i.t("common.close"), State::dismiss_error)
+                .key("model-error-dismiss")
+        };
         body = body.child(
-            row()
-                .w_full()
-                .center_y()
-                .px(12.)
-                .gap(8.)
-                .fill(c.warn_soft)
+            StatusBanner::danger()
                 .key("model-error")
-                .child(
-                    text(if s.startup.stale {
-                        i.t("errors.engineUnavailable")
-                    } else {
-                        s.failure
-                            .clone()
-                            .unwrap_or_else(|| i.t("errors.actionFailed"))
-                    })
-                    .role("alert")
-                    .font(BODY)
-                    .color(c.text_primary)
-                    .grow(1.)
-                    .min_w(0.)
-                    .wrap(),
-                )
-                .child(if s.startup.stale {
-                    ActionButton::Primary.build(c, i.t("engine.restart"), State::restart)
-                } else {
-                    ActionButton::Ghost
-                        .build(c, i.t("common.close"), State::dismiss_error)
-                        .key("model-error-dismiss")
-                }),
+                .message(message)
+                .action(action)
+                .build(c, &theme.kit),
         );
     }
     if let Some(model) = s.startup.state.as_ref()
@@ -91,24 +81,43 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             body = body.child(
                 row()
                     .key("incognito-banner")
+                    .w_full()
+                    .min_h(32.)
                     .center_y()
-                    .px(12.)
-                    .gap(8.)
-                    .fill(c.warn_soft)
+                    .px(16.)
+                    .py(4.)
+                    .gap(12.)
+                    .fill(c.accent_soft)
+                    .role("status")
                     .child(
-                        text(i.t("privacy.incognitoHint"))
-                            .role("status")
-                            .font(BODY)
-                            .color(c.text_primary)
+                        row()
                             .grow(1.)
                             .min_w(0.)
-                            .wrap(),
+                            .flex_wrap()
+                            .center_y()
+                            .gap(8.)
+                            .child(
+                                text(i.t("history.incognitoActive"))
+                                    .font(META)
+                                    .color(c.text_primary),
+                            )
+                            .child(
+                                text(i.t("privacy.incognitoHint"))
+                                    .font(META)
+                                    .color(c.text_secondary)
+                                    .wrap(),
+                            ),
                     )
-                    .child(ActionButton::Ghost.build(
-                        c,
-                        i.t("incognito.turnOff"),
-                        |s: &mut State| s.send(Command::SetHistoryRecording { enabled: true }),
-                    )),
+                    .child(
+                        ActionButton::Ghost
+                            .sm()
+                            .selected(true)
+                            .build(
+                                c,
+                                i.t("incognito.turnOff"),
+                                |s: &mut State| s.send(Command::SetHistoryRecording { enabled: true }),
+                            ),
+                    ),
             );
         }
         if let Some(check) = &model.browser_challenge {
@@ -138,42 +147,40 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             // A download can register its retry while the browser is already open.
             // The engine also clears a detection that has no action on close.
             body = body.child(
-                row()
-                    .center_y()
-                    .gap(8.)
-                    .px(12.)
-                    .py(6.)
-                    .fill(c.warn_soft)
-                    .child(
-                        text(visit_notice.cloned().unwrap_or_else(|| {
-                            i.t_args("sourceBrowser.verifyTitle", &[("source", &source.name)])
-                        }))
-                        .font(BODY)
-                        .color(c.text_primary)
-                        .grow(1.)
-                        .min_w(0.)
-                        .wrap(),
-                    )
-                    .child(
-                        ActionButton::Primary
-                            .build(
-                                c,
-                                i.t("sourceBrowser.verifyInBrowser"),
-                                move |s: &mut State| s.open_source(&source, Some(&url), true),
+                StatusBanner::warn()
+                    .message(visit_notice.cloned().unwrap_or_else(|| {
+                        i.t_args("sourceBrowser.verifyTitle", &[("source", &source.name)])
+                    }))
+                    .action(
+                        row()
+                            .shrink()
+                            .gap(6.)
+                            .center_y()
+                            .child(
+                                ActionButton::Primary
+                                    .sm()
+                                    .build(
+                                        c,
+                                        i.t("sourceBrowser.verifyInBrowser"),
+                                        move |s: &mut State| s.open_source(&source, Some(&url), true),
+                                    )
+                                    .disabled(s.browser_active || model.offline)
+                                    .key("verify-source"),
                             )
-                            .disabled(s.browser_active || model.offline)
-                            .key("verify-source"),
+                            .child(ActionButton::Ghost.sm().build(
+                                c,
+                                i.t("common.cancel"),
+                                |s: &mut State| {
+                                    if s.browser_notice().is_some() {
+                                        s.failure = None;
+                                    }
+                                    s.send(Command::DismissBrowserChallenge);
+                                    // The error that came with the challenge goes with it.
+                                    s.send(Command::ClearError);
+                                },
+                            )),
                     )
-                    .child(
-                        ActionButton::Ghost.build(c, i.t("common.cancel"), |s: &mut State| {
-                            if s.browser_notice().is_some() {
-                                s.failure = None;
-                            }
-                            s.send(Command::DismissBrowserChallenge);
-                            // The error that came with the challenge goes with it.
-                            s.send(Command::ClearError);
-                        }),
-                    ),
+                    .build(c, &theme.kit),
             );
         }
         if matches!(s.route, Route::Reader { .. }) {
@@ -230,7 +237,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             } else {
                 window(c, i, insets, reader)
             };
-            return modals::overlay(s, model, &theme, framed);
+            let root = modals::overlay(s, model, &theme, framed);
+            return with_toasts(s, c, root);
         }
         let shell = AppShell {
             show_novel_updates: s.settings.prefs.show_novel_updates,
@@ -265,9 +273,39 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else {
             root
         };
-        return modals::overlay(s, model, &theme, root);
+        let root = modals::overlay(s, model, &theme, root);
+        return with_toasts(s, c, root);
     }
-    window(c, i, insets, startup(s, &theme))
+    with_toasts(s, c, window(c, i, insets, startup(s, &theme)))
+}
+
+fn with_toasts(s: &State, c: &grimoire_theme::Colors, root: El) -> El {
+    if s.toasts.is_empty() {
+        return root;
+    }
+    let i = &s.i18n;
+    let mut host = ToastHost::new();
+    for toast in &s.toasts {
+        let id = toast.id;
+        let mut card = ToastCard::new(format!("toast-{id}"), toast.message.clone(), toast.tone);
+        if let Some((label, _)) = &toast.action {
+            card = card.action(
+                ActionButton::Ghost
+                    .sm()
+                    .build(c, label.clone(), move |s: &mut State| s.activate_toast(id))
+                    .key(format!("toast-action-{id}")),
+            );
+        }
+        card = card.close(
+            IconButton::new(&icons::CLOSE, i.t("common.close"))
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Sm)
+                .key(format!("toast-close-{id}"))
+                .build(c, move |s: &mut State| s.dismiss_toast(id)),
+        );
+        host = host.card(card);
+    }
+    root.child(host.build(c, i.is_rtl()))
 }
 
 fn place_offer(i: &I18n, offer: &grimoire_core::PlaceOffer) -> (String, Option<&'static str>) {
@@ -327,8 +365,9 @@ fn startup(s: &State, t: &Theme) -> El {
                 .fill(c.warn_soft)
                 .child(icon(&icons::ALERT, 36.).color(c.warn)),
             title: i.t(title),
-            detail,
+            detail: Some(detail),
             actions,
+            secondary: None,
         }
         .build(c)
         .key("recovery");

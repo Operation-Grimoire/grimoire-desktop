@@ -1,7 +1,7 @@
 //! Surface, state and control colors from the desktop CSS. Explicitly convert sRGB
 //! channels to Rune's linear space before compositing translucent overlays.
 use grimoire_core::ColorTheme;
-use rune::Color;
+use rune::{Color, Shadow};
 #[derive(Clone, Copy)]
 pub struct Colors {
     pub bg_sidebar: Color,
@@ -34,9 +34,25 @@ pub struct Colors {
     pub accent_strong: Color,
     pub accent_soft: Color,
     pub accent_fg: Color,
+    /// Scrim behind dialogs, sheets and drawers (`rgb(0 0 0 / 0.5)`).
+    pub overlay: Color,
+    /// The soft shadow/inset highlight on closed controls (`--control-shadow`).
+    pub control_shadow: Shadow,
+    pub success: Color,
+    pub success_soft: Color,
+    pub info: Color,
+    pub info_soft: Color,
+    /// The visible keyboard focus ring (`:focus-visible`); follows the palette accent.
+    pub focus_ring: Color,
 }
 impl Colors {
     pub fn new(palette: ColorTheme, dark: bool) -> Self {
+        Self::new_with(palette, dark, false)
+    }
+
+    /// Build the Grimoire palette for light or dark, with the legacy full-surface AMOLED
+    /// pure-black overrides (`src/index.css:412-419`) when `dark && amoled`.
+    pub fn new_with(palette: ColorTheme, dark: bool, amoled: bool) -> Self {
         let base = if dark {
             Self {
                 bg_sidebar: Color::srgb(0x0b0b0f),
@@ -69,6 +85,18 @@ impl Colors {
                 accent_strong: Color::srgb(0xb69df8),
                 accent_soft: Color::srgb(0xd0bcff).alpha(0.16),
                 accent_fg: Color::srgb(0x1d1038),
+                overlay: Color::BLACK.alpha(0.5),
+                control_shadow: Shadow {
+                    y: 1.,
+                    color: Color::WHITE.alpha(0.04),
+                    inset: true,
+                    ..Default::default()
+                },
+                success: Color::srgb(0x4ade80),
+                success_soft: Color::srgb(0x4ade80).alpha(0.14),
+                info: Color::srgb(0x38bdf8),
+                info_soft: Color::srgb(0x38bdf8).alpha(0.15),
+                focus_ring: Color::srgb(0xd0bcff),
             }
         } else {
             Self {
@@ -102,9 +130,21 @@ impl Colors {
                 accent_strong: Color::srgb(0x533e90),
                 accent_soft: Color::srgb(0x6650a4).alpha(0.12),
                 accent_fg: Color::srgb(0xffffff),
+                overlay: Color::BLACK.alpha(0.5),
+                control_shadow: Shadow {
+                    y: 1.,
+                    blur: 2.,
+                    color: Color::srgb(0x0f0f19).alpha(0.05),
+                    ..Default::default()
+                },
+                success: Color::srgb(0x15803d),
+                success_soft: Color::srgb(0x15803d).alpha(0.12),
+                info: Color::srgb(0x0284c7),
+                info_soft: Color::srgb(0x0284c7).alpha(0.12),
+                focus_ring: Color::srgb(0x6650a4),
             }
         };
-        match (palette, dark) {
+        let mut c = match (palette, dark) {
             (ColorTheme::Default, _) => base,
             (ColorTheme::Grimoire, true) => Self {
                 accent: Color::srgb(0x7cffb2),
@@ -296,6 +336,16 @@ impl Colors {
                 header_glass: Color::srgb(0xf9f9fd).alpha(0.86),
                 ..base
             },
+        };
+        c.focus_ring = c.accent;
+        if dark && amoled {
+            c.bg_sidebar = Color::srgb(0);
+            c.bg_canvas = Color::srgb(0);
+            c.bg_surface = Color::srgb(0x0b0b0f);
+            c.bg_surface_hover = Color::srgb(0x131319);
+            c.bg_elevated = Color::srgb(0x14141b);
+            c.header_glass = Color::srgb(0).alpha(0.86);
         }
+        c
     }
 }
