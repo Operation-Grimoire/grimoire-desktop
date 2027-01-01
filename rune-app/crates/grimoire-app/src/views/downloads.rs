@@ -183,7 +183,11 @@ fn project(d: &Downloads, m: &ReaderState) -> Vec<Item<Row>> {
             continue;
         }
         let id = key(b);
-        rows.push(Item::new(format!("downloads-book-{id}"), 68., Row::Book(n)));
+        rows.push(Item::new(
+            format!("downloads-book-{id}"),
+            if b.notice.is_some() { 76. } else { 68. },
+            Row::Book(n),
+        ));
         if !d.expanded(b) {
             continue;
         }
@@ -313,11 +317,18 @@ fn book_row(
     t: &Theme,
     layer: &Rc<RefCell<Vec<El>>>,
     b: &NovelDownloads,
-    _m: &ReaderState,
+    m: &ReaderState,
 ) -> El {
     let i = &s.i18n;
     let c = &t.colors;
     let id = key(b);
+    let notice = b.notice.as_deref().map(|key| {
+        m.sources
+            .iter()
+            .find(|source| source.source_id == b.source_id)
+            .map(|source| i.t_args(key, &[("source", &source.name)]))
+            .unwrap_or_else(|| i.t("queue.waitingForSource"))
+    });
     let expanded = s.downloads.expanded(b);
     let click = {
         let id = id.clone();
@@ -368,14 +379,17 @@ fn book_row(
             }),
     );
     let _ = layer;
-    ListRow::new(b.title.clone())
+    let mut row = ListRow::new(b.title.clone())
         .key(format!("downloads-toggle-{id}"))
-        .height(68.)
+        .height(if notice.is_some() { 76. } else { 68. })
         .leading(cover_thumb(s, c, b.thumbnail_url.as_deref(), &b.title))
         .leading(chevron)
         .trailing(tally(c, b, i))
-        .action(actions)
-        .build_button(c, click)
+        .action(actions);
+    if let Some(notice) = notice {
+        row = row.subtitle(notice);
+    }
+    row.build_button(c, click).help(b.title.clone())
 }
 
 fn task_row(
@@ -411,7 +425,7 @@ fn task_row(
         );
     }
     trailing = trailing.child(actions);
-    meta_row.trailing(trailing).build(c)
+    meta_row.trailing(trailing).build(c).help(title.to_owned())
 }
 
 fn action_icon(
@@ -735,9 +749,10 @@ fn selection_bar(s: &State, m: &ReaderState, c: &Colors) -> El {
             &[Downloading, Queued][..],
             "downloads.cancelSelected",
             &icons::CLOSE,
-            0,
+            2,
         ),
         (&[Failed][..], "common.retry", &icons::REFRESH_CW, 0),
+        (&[Failed][..], "queue.clearFailed", &icons::TRASH, 2),
         (&[Downloaded][..], "common.delete", &icons::TRASH, 1),
     ] {
         let mut targets = vec![];
@@ -775,6 +790,27 @@ fn selection_bar(s: &State, m: &ReaderState, c: &Colors) -> El {
                         s.downloads.confirm = Some(Pending::Delete(targets.clone(), count));
                     }),
             );
+        } else if kind == 2 {
+            bar = bar.action(
+                ActionButton::Ghost
+                    .sm()
+                    .leading_icon(glyph)
+                    .disabled(m.offline && label == "common.retry")
+                    .build(c, i.t(label), move |s: &mut State| {
+                        let targets = targets.clone();
+                        let command = match label {
+                            "common.retry" => Command::RetryDownloads { targets },
+                            "queue.moveToTop" => Command::MoveDownloadsToTop { targets },
+                            _ => Command::CancelDownloads {
+                                targets,
+                                states: states.to_vec(),
+                            },
+                        };
+                        s.downloads.finish();
+                        s.send(command);
+                    })
+                    .key(format!("downloads-selection-{label}")),
+            );
         } else {
             bar = bar.action(
                 IconButton::new(glyph, i.t(label))
@@ -801,9 +837,10 @@ fn selection_bar(s: &State, m: &ReaderState, c: &Colors) -> El {
     bar.build(c)
 }
 
-fn queue_banner(s: &State, m: &ReaderState, q: &DownloadQueue, t: &Theme) -> Option<El> {
+fn queue_banners(s: &State, m: &ReaderState, q: &DownloadQueue, t: &Theme) -> Vec<El> {
     let i = &s.i18n;
     let c = &t.colors;
+    let mut banners = Vec::new();
     let mut counts = MetaRow::new().gap(12.);
     if q.queued > 0 {
         counts = counts.item(
@@ -831,22 +868,21 @@ fn queue_banner(s: &State, m: &ReaderState, q: &DownloadQueue, t: &Theme) -> Opt
     }
     let counts = counts.build();
     if m.offline {
-        return Some(
+        banners.push(
             StatusBanner::warn()
                 .key("downloads-status")
                 .icon(&icons::OFFLINE)
                 .message(i.t("queue.offline"))
-                .trailing(counts)
+                .trailing(counts.clone())
                 .build(c, &t.kit),
         );
-    }
-    if q.paused {
-        return Some(
+    } else if q.paused {
+        banners.push(
             StatusBanner::warn()
                 .key("downloads-status")
                 .icon(&icons::PAUSE)
                 .message(i.t("queue.paused"))
-                .trailing(counts)
+                .trailing(counts.clone())
                 .action(
                     ActionButton::Primary
                         .sm()
@@ -858,24 +894,25 @@ fn queue_banner(s: &State, m: &ReaderState, q: &DownloadQueue, t: &Theme) -> Opt
                 .build(c, &t.kit),
         );
     }
-    let notice = books(m)
+    let verification = books(m)
         .iter()
         .filter(|b| b.source_id != "0")
-        .find_map(|b| b.notice.as_deref().map(|key| (b, key)));
-    if let Some((b, key)) = notice {
+        .find_map(|b| {
+            let key = b.notice.as_deref()?;
+            matches!(key, "queue.verify" | "queue.limitedVerification").then_some((b, key))
+        });
+    if let Some((b, key)) = verification {
         let source = m.sources.iter().find(|s| s.source_id == b.source_id);
         let name = source
             .map(|s| s.name.clone())
             .unwrap_or_else(|| i.t("queue.waitingForSource"));
         let message = i.t_args(key, &[("source", &name)]);
         let mut banner = StatusBanner::warn()
-            .key("downloads-status")
+            .key("downloads-verify-banner")
             .icon(&icons::ALERT_TRIANGLE)
             .message(message)
             .trailing(counts);
-        let verifying = matches!(key, "queue.verify" | "queue.limitedVerification");
-        if verifying
-            && let Some(source) = source.cloned()
+        if let Some(source) = source.cloned()
             && source.web.is_some()
         {
             let url = source.web.as_ref().map(|web| {
@@ -893,15 +930,16 @@ fn queue_banner(s: &State, m: &ReaderState, q: &DownloadQueue, t: &Theme) -> Opt
             banner = banner.action(
                 ActionButton::Secondary
                     .sm()
+                    .disabled(m.offline)
                     .build(c, i.t("sourceBrowser.verifyInBrowser"), move |s: &mut State| {
                         s.open_source(&source, url.as_deref(), true)
                     })
                     .key("downloads-verify"),
             );
         }
-        return Some(banner.build(c, &t.kit));
+        banners.push(banner.build(c, &t.kit));
     }
-    None
+    banners
 }
 
 pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
@@ -916,15 +954,27 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         .any(|b| b.source_id != "0" && count(b, Downloaded) > 0);
     let pending = q.queued + q.failed;
     let layer = Rc::new(RefCell::new(Vec::<El>::new()));
-    let banner = queue_banner(s, m, q, t);
+    let banners = queue_banners(s, m, q, t);
+    let banner_column = || {
+        if banners.is_empty() {
+            el()
+        } else {
+            col()
+                .w_full()
+                .max_w(960.)
+                .self_center()
+                .px(24.)
+                .pt(12.)
+                .gap(8.)
+                .children(banners.iter().cloned())
+        }
+    };
     if d.selecting {
         let mut page = col()
             .grow(1.)
             .min_h(0.)
-            .child(selection_bar(s, m, c));
-        if let Some(banner) = banner {
-            page = page.child(PageColumn::new().child(banner).build());
-        }
+            .child(selection_bar(s, m, c))
+            .child(banner_column());
         page = page.child(downloads_page(s, m, t, rows, q, layer, false));
         return page;
     }
@@ -1051,9 +1101,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 .actions(actions)
                 .build(c),
         );
-    if let Some(banner) = banner {
-        page = page.child(PageColumn::new().child(banner).build());
-    }
+    page = page.child(banner_column());
     page.child(downloads_page(s, m, t, rows, q, layer, true))
 }
 
@@ -1463,16 +1511,32 @@ pub(super) mod tests {
             .with_state(scene(m, "en"))
             .headless_runtime((1280., 800.), Env::new(false, 1.));
         rt.frame(0.);
-        assert!(rt.find("downloads-status").is_some());
+        assert!(rt.find("downloads-verify-banner").is_some());
         assert!(rt.find("downloads-verify").is_some());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Waiting for Northstar verification"))
+        );
         let mut m = sample();
+        m.sources[0].name = "Northstar".into();
+        m.sources[0].web = Some(grimoire_core::SourceWeb {
+            base_url: "https://example.org".into(),
+            site: "example.org".into(),
+            ..Default::default()
+        });
         m.downloads.as_mut().unwrap()[0].notice = Some("queue.limited".into());
         let mut rt = crate::desktop()
             .with_state(scene(m, "en"))
             .headless_runtime((1280., 800.), Env::new(false, 1.));
         rt.frame(0.);
-        assert!(rt.find("downloads-status").is_some());
+        assert!(rt.find("downloads-verify-banner").is_none());
         assert!(rt.find("downloads-verify").is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.contains("limiting requests")))
+        );
     }
 
     #[test]

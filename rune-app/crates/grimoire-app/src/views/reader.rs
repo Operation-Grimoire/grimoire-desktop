@@ -642,7 +642,7 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
                 tx.wake_after(std::time::Duration::from_millis(1));
                 return true;
             }
-            _ => return !matches!(&k.key, rune::Key::Tab),
+            _ => return false,
         }
     }
     if s.reader.picking {
@@ -972,108 +972,123 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             .close_label(s.i18n.t("reader.closeChapters"))
             .on_close_fn(|s: &mut State| s.reader.picking = false)
             .child(header);
+        let list_content = if filtered.is_empty() {
+            if s.reader.toc_filter.text.trim().is_empty() {
+                el()
+            } else {
+                EmptyState::new(
+                    &icons::SEARCH_X,
+                    c,
+                    s.i18n.t("detail.noMatchingChapters"),
+                )
+                .build(c)
+            }
+        } else {
+            col()
+                .w_full()
+                .virtual_rows(
+                    filtered.len(),
+                    44.,
+                    |_: &State, n| format!("chapter-{n}").into(),
+                    move |s: &State, n| {
+                        let Some(&index) = filtered.get(n) else {
+                            return el();
+                        };
+                        let list = chapters(s);
+                        let Some(chapter) = list.get(index) else {
+                            return el();
+                        };
+                        let row_theme = chrome_theme(s);
+                        let row_colors = &row_theme.colors;
+                        let selected = index + 1 == s.reader.model.info.number;
+                        let offline = s.startup.state.as_ref().is_some_and(|m| m.offline);
+                        let enabled = readable(chapter, offline);
+                        let name = if chapter.name.trim().is_empty() {
+                            s.i18n.t_args(
+                                "bookLocker.chapter",
+                                &[("number", &(index + 1).to_string())],
+                            )
+                        } else {
+                            chapter.name.clone()
+                        };
+                        let mut trailing = row().shrink().gap(6.).center_y();
+                        if chapter.locked {
+                            trailing = trailing.child(
+                                icon(&icons::LOCK, 14.)
+                                    .color(row_colors.warn)
+                                    .help(s.i18n.t("updates.locked")),
+                            );
+                        }
+                        if selected {
+                            trailing = trailing.child(
+                                icon(&icons::EYE, 14.)
+                                    .color(row_colors.accent)
+                                    .help(s.i18n.t("reader.chapters")),
+                            );
+                        } else if chapter.read == Some(true) {
+                            trailing = trailing.child(
+                                icon(&icons::CHECK, 14.)
+                                    .color(row_colors.text_muted)
+                                    .help(s.i18n.t("detail.chapterRead")),
+                            );
+                        }
+                        if chapter.downloaded == Some(true) {
+                            trailing = trailing.child(
+                                icon(&icons::DOWNLOADS, 14.)
+                                    .color(row_colors.text_muted)
+                                    .help(s.i18n.t("detail.savedOffline")),
+                            );
+                        }
+                        let url = chapter.url.clone();
+                        let full_name = name.clone();
+                        let row = ListRow::new(name)
+                            .height(44.)
+                            .leading(el().w(28.).child(
+                                text((index + 1).to_string())
+                                    .font(META)
+                                    .color(if selected {
+                                        row_colors.accent
+                                    } else {
+                                        row_colors.text_secondary
+                                    }),
+                            ))
+                            .trailing(trailing)
+                            .selected(selected)
+                            .build_button(row_colors, move |s: &mut State| {
+                                if !enabled {
+                                    return;
+                                }
+                                s.reader.picking = false;
+                                if !selected {
+                                    s.send(Command::Read {
+                                        chapter_url: url.clone(),
+                                    });
+                                }
+                            });
+                        let row = if selected {
+                            row.current(Current::True)
+                        } else {
+                            row
+                        };
+                        let row = if enabled {
+                            row
+                        } else {
+                            row.disabled(true).opacity(0.55)
+                        };
+                        el().h(44.).w_full().clip_y().help(full_name).child(row)
+                    },
+                )
+        };
         let list = col()
             .key("chapter-scroll")
             .w_full()
             .on_mount(|s: &mut State, tx: &mut Tx| {
                 tx.scroll_to_y(
                     "body",
-                    s.reader.model.info.number.saturating_sub(4) as f32 * 40.,
+                    s.reader.model.info.number.saturating_sub(4) as f32 * 44.,
                 );
             })
-            .child(
-                col()
-                    .w_full()
-                    .virtual_rows(
-                        filtered.len(),
-                        40.,
-                        |_: &State, n| format!("chapter-{n}").into(),
-                        move |s: &State, n| {
-                            let Some(&index) = filtered.get(n) else {
-                                return el();
-                            };
-                            let list = chapters(s);
-                            let Some(chapter) = list.get(index) else {
-                                return el();
-                            };
-                            let row_theme = chrome_theme(s);
-                            let row_colors = &row_theme.colors;
-                            let selected = index + 1 == s.reader.model.info.number;
-                            let offline =
-                                s.startup.state.as_ref().is_some_and(|m| m.offline);
-                            let enabled = readable(chapter, offline);
-                            let name = if chapter.name.trim().is_empty() {
-                                s.i18n.t_args(
-                                    "bookLocker.chapter",
-                                    &[("number", &(index + 1).to_string())],
-                                )
-                            } else {
-                                chapter.name.clone()
-                            };
-                            let mut trailing = row().shrink().gap(6.).center_y();
-                            if chapter.locked {
-                                trailing = trailing.child(
-                                    icon(&icons::LOCK, 14.)
-                                        .color(row_colors.warn)
-                                        .help(s.i18n.t("updates.locked")),
-                                );
-                            }
-                            if chapter.read == Some(true) || selected {
-                                trailing = trailing.child(
-                                    icon(&icons::CHECK, 14.).color(if selected {
-                                        row_colors.accent
-                                    } else {
-                                        row_colors.text_muted
-                                    }),
-                                );
-                            }
-                            if chapter.downloaded == Some(true) {
-                                trailing = trailing.child(
-                                    icon(&icons::DOWNLOADS, 14.)
-                                        .color(row_colors.text_muted)
-                                        .help(s.i18n.t("detail.savedOffline")),
-                                );
-                            }
-                            let url = chapter.url.clone();
-                            let row = ListRow::new(name)
-                                .height(40.)
-                                .leading(
-                                    el().w(28.).child(
-                                        text((index + 1).to_string())
-                                            .font(META)
-                                            .color(if selected {
-                                                row_colors.accent
-                                            } else {
-                                                row_colors.text_secondary
-                                            }),
-                                    ),
-                                )
-                                .trailing(trailing)
-                                .selected(selected)
-                                .build_button(row_colors, move |s: &mut State| {
-                                    if !enabled {
-                                        return;
-                                    }
-                                    s.reader.picking = false;
-                                    if !selected {
-                                        s.send(Command::Read {
-                                            chapter_url: url.clone(),
-                                        });
-                                    }
-                                });
-                            let row = if selected {
-                                row.current(Current::True)
-                            } else {
-                                row
-                            };
-                            if enabled {
-                                row
-                            } else {
-                                row.disabled(true).opacity(0.55)
-                            }
-                        },
-                    ),
-            );
+            .child(list_content);
         sheet = sheet.child(list);
         let mut layer = Vec::new();
         sheet.build(c, &mut layer);
@@ -1229,7 +1244,8 @@ fn lightbox(s: &State, cx: &Cx<State>) -> Vec<El> {
                     tx.wake_after(std::time::Duration::from_millis(1));
                     true
                 }
-                rune::Key::Tab => false,
+                rune::Key::Tab | rune::Key::Enter => false,
+                rune::Key::Text(ch) if ch == " " => false,
                 _ => true,
             })
             .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("lightbox-close", true))
@@ -1681,11 +1697,12 @@ mod tests {
             .into_iter()
             .find(|e| e.key.as_deref() == Some("bottom-bar"))
             .unwrap();
+        let bottom_edge = element.rect[1] + element.rect[3];
         assert!(
-            y + element.rect[3] / 2. <= 720.5,
+            (bottom_edge - 720.).abs() < 0.5,
             "bottom bar {}..{} in a 720px window",
             element.rect[1],
-            element.rect[1] + element.rect[3]
+            bottom_edge
         );
         assert!(y > 0.);
     }

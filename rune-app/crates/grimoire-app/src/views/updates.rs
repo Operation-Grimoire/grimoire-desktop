@@ -108,6 +108,7 @@ where
                 col()
                     .h(item.height)
                     .w_full()
+                    .clip_y()
                     .child(render(s, m, &shared, &item.value))
             },
         )
@@ -535,15 +536,17 @@ fn chapter_row(s: &State, m: &ReaderState, t: &Theme, e: &UpdateEntry) -> El {
             .key(format!("updates-entry-{id}-trigger"))
             .child(trigger),
     );
+    let full_title = chapter.clone();
     let row = ListRow::new(chapter)
         .height(40.)
         .leading(el().w(48.))
         .trailing(trailing);
-    if can_read {
+    let built = if can_read {
         row.build_button(c, move |s: &mut State| s.send(Command::ReadUpdate { id }))
     } else {
         row.build(c)
-    }
+    };
+    built.help(full_title)
 }
 
 fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {

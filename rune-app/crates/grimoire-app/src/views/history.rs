@@ -228,6 +228,7 @@ fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {
             let menu_id = format!("reading-{id}");
             let cover = cover_thumb(s, c, thumbnail, &title);
             let trigger = menu_trigger(s, c, &key, &menu_id, &title);
+            let full_title = title.clone();
             ListRow::new(title)
                 .height(64.)
                 .leading(cover)
@@ -247,6 +248,7 @@ fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {
                 .build_button(c, move |s: &mut State| {
                     s.send(resume_command(id, fallback))
                 })
+                .help(full_title)
         }
         Row::Browsing(n) => {
             let e = &s.browse.recent[n];
@@ -269,6 +271,7 @@ fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {
             let source = e.source.clone();
             let url = e.url.clone();
             let title = e.title.clone();
+            let full_title = title.clone();
             ListRow::new(title.clone())
                 .height(64.)
                 .leading(cover)
@@ -288,6 +291,7 @@ fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {
                         title: title.clone(),
                     })
                 })
+                .help(full_title)
         }
     }
 }
