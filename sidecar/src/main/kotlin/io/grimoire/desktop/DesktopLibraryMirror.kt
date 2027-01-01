@@ -221,6 +221,9 @@ class DesktopLibraryMirror(
             "$NOTE SELECT '$NOVEL', '$ENTERED', $NOW, source_id, novel_url, NULL, NULL FROM books " +
                 "WHERE favorite = 1 AND ${synced()} ORDER BY rowid",
         )
+        BookChoices.outside(sql, clock.wallMillis()) { key ->
+            sql.execute("$NOTE VALUES ('$NOVEL', '$ENTERED', $NOW, ?, ?, NULL, NULL)", listOf(key.sourceId, key.url))
+        }
         SignIns.note(sql, "favorite = 1 AND ${synced()}")
     }
 
@@ -270,6 +273,7 @@ class DesktopLibraryMirror(
         if (state != null) LastKnown.rememberUnsent(sql) { at -> Hlc(state.time(at).coerceAtLeast(0), 0, state.deviceId) }
         SignIns.rememberUnsent(sql)
         Pending.clear(sql)
+        BookChoices.clearPending(sql)
         triggers(sql).keys.forEach { sql.execute("DROP TRIGGER $it") }
         sql.execute("DELETE FROM sync_changes")
         sql.execute("DELETE FROM sync_read_requests")
@@ -391,7 +395,7 @@ class DesktopLibraryMirror(
             }
             notes(sql, before, row).forEach { pass.take(it) }
             sql.execute("DELETE FROM sync_changes WHERE id <= ? AND $SAME_ROW$waits", listOf(before) + row)
-            // A novel queues at most its category, itself and where to resume it, and any other row one edit.
+            // Keep the choices and removal together, even when a single novel takes the chunk over its target.
             if (pass.queued + 3 > limit) break
         }
         // What the pass itself wrote to the library is not a change, as in [settle].
@@ -462,7 +466,7 @@ class DesktopLibraryMirror(
     override suspend fun removed(sql: SyncSql, sync: SyncTransaction, record: SyncRecord) {
         val pass = Pass(sql, sync, emptyMap())
         when (record) {
-            is SyncRecord.Novel -> pass.show(record.copy(inLibrary = false))
+            is SyncRecord.Novel -> pass.show(record.copy(inLibrary = false), complete = true)
             is SyncRecord.Category -> pass.remove(record)
             is SyncRecord.ChapterState -> {
                 pass.libraryKey(record.novelId)?.let { if (!exchange(sql, it).incoming(record, removed = true)) return }
@@ -538,6 +542,7 @@ class DesktopLibraryMirror(
         pulledEditions.clear()
         if (settled(sync)) {
             pass.checkOpenMoves()
+            pass.finishCategories()
             pass.projectPending(afterPull = true)
             pass.weighOutsideOpenings()
             // Last, after the rule above weighed what waits: Continue follows the account where nothing of this computer's does.
@@ -579,6 +584,7 @@ class DesktopLibraryMirror(
     /** One row that changed: what changed in it, and when it last did. */
     private class Note(val kind: String, val novel: NovelKey?, val chapter: ChapterKey?, val category: Long?) {
         val fields = HashSet<String>()
+        val times = if (kind == NOVEL) mutableMapOf<String, Long>() else null
         var at = 0L
 
         /** When the reader last marked the chapter, and was last at a place in it, as far as these notes say. */
@@ -629,6 +635,7 @@ class DesktopLibraryMirror(
             val note = notes.remove(key) ?: Note(kind, novel, chapter, category)
             val field = row.text(1)!!
             note.fields += field
+            note.times?.set(field, row.long(2)!!)
             if (kind == RESUME && field == OPENED) {
                 if (note.opened != null && row.text(5) != null && note.opened != row.text(5)) note.openedElsewhere = true
                 note.opened = row.text(5) ?: note.opened
@@ -709,6 +716,7 @@ class DesktopLibraryMirror(
 
         /** The fields of edits the service refused, dropped now: the row is asked about them again. */
         val refused = HashSet<String>()
+        var refusedMove: QueuedEdit? = null
     }
 
     private class KnownCategory(val name: String?, val order: Int?, val hidden: Boolean?)
@@ -983,7 +991,7 @@ class DesktopLibraryMirror(
         suspend fun take(note: Note) = when {
             note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at, note.markedAt, note.placedAt, note.placedId)
             note.kind == RESUME && note.novel != null -> resumed(note.novel, note.opened, note.at, note.openedId, note.openedElsewhere, signIn = SignIns.has(sql, note.novel.sourceId, note.novel.url))
-            note.novel != null -> novelChanged(note.novel, note.fields, note.at)
+            note.novel != null -> novelChanged(note.novel, note.fields, note.at, checkNotNull(note.times))
             note.category != null -> categoryChanged(note.category, note.at)
             else -> Unit
         }
@@ -1132,21 +1140,10 @@ class DesktopLibraryMirror(
             libraryRow(record.novelId)?.let { forgetRequest(ChapterKey(it, record.chapterUrl)) }
         }
 
-        /**
-         * The user asked for the opposite of [record]'s mark, and later than anything in it: the command
-         * stands, and goes out with its own time in the next transaction. A record that is as new wins.
-         * An account reset clears requests in [accountReset] before the records follow.
-         */
-        private suspend fun commandStands(key: ChapterKey, record: SyncRecord.ChapterState): Boolean {
+        // The chapter clock may be a scroll. Only the service knows the clock of the opposing mark.
+        private fun commandStands(key: ChapterKey, record: SyncRecord.ChapterState): Boolean {
             val (read, at) = request(key) ?: return false
             if (read == record.read) return false
-            val state = sync.state() ?: return false
-            val ago = (clock.wallMillis() - at).coerceAtLeast(0)
-            val asked = state.time(at, clock.monotonicMillis()?.let { it - ago }, clock.generation(), anchor())
-            if (record.hlc.wallMillis >= asked) {
-                forgetRequest(key)
-                return false
-            }
             sql.execute("$NOTE VALUES ('$CHAPTER', '$ASKED', ?, ?, ?, ?, NULL)", listOf(at, key.novel.sourceId, key.novel.url, key.url))
             return true
         }
@@ -1189,19 +1186,30 @@ class DesktopLibraryMirror(
 
         private suspend fun waiting(ref: RecordRef, weighing: Boolean = false): List<SyncEdit> = queued(ref, weighing).first
 
-        private suspend fun known(novelId: String, weighing: Boolean = false): KnownNovel {
+        private suspend fun known(novelId: String, weighing: Boolean = false, retain: Boolean = false): KnownNovel {
             val known = KnownNovel(records.novel(novelId))
-            val (waiting, refused) = queued(RecordRef(RecordKind.NOVEL, novelId), weighing)
-            if (weighing) {
-                for (edit in refused.filterIsInstance<SyncEdit.PutNovel>()) {
+            val (refused, waiting) = sync.queuedFor(RecordRef(RecordKind.NOVEL, novelId), 0).partition { it.rejection != null }
+            if (weighing && !retain && refused.isNotEmpty()) sync.dequeue(refused.map { it.position })
+            for (entry in refused) {
+                val edit = entry.edit as? SyncEdit.PutNovel ?: continue
+                if (edit.category != null && categoryRowOf((edit.category as? Choice.Set)?.value)?.let(::categoryRow)?.hidden == true) {
+                    known.waiting += IN_CATEGORY
+                }
+                if (edit.rating != null && (retain || !known.inLibrary)) known.waiting += RATING
+                if (edit.overrides != null && (retain || !known.inLibrary)) known.waiting += OVERRIDES
+                if (edit.membership?.inLibrary == true && known.revision == 0L) known.waiting += MEMBERSHIP
+                if (weighing && !retain) {
                     if (edit.membership != null) known.refused += MEMBERSHIP
-                    if (edit.category != null) known.refused += IN_CATEGORY
+                    if (edit.category != null) {
+                        known.refused += IN_CATEGORY
+                        known.refusedMove = entry
+                    }
                     if (edit.rating != null) known.refused += RATING
                     if (edit.overrides != null) known.refused += OVERRIDES
                 }
             }
-            for (edit in waiting) {
-                if (edit !is SyncEdit.PutNovel) continue
+            for (entry in waiting) {
+                val edit = entry.edit as? SyncEdit.PutNovel ?: continue
                 edit.membership?.let { known.inLibrary = it.inLibrary; known.waiting += MEMBERSHIP }
                 edit.snapshot?.let { known.snapshot = it }
                 edit.category?.let { known.category = (it as? Choice.Set)?.value; known.waiting += IN_CATEGORY }
@@ -1268,31 +1276,51 @@ class DesktopLibraryMirror(
             if (sourceId == ANDROID_LOCAL_SOURCE_ID) null
             else SyncLimits.text(sourceName(sourceId)?.trim())?.trimEnd()?.takeIf { it.isNotEmpty() }
 
+        // A later local choice can already match the account, so no outgoing edit would
+        // supersede the opposite refused membership on retry. Keep independent fields.
+        private suspend fun cancelSupersededMembership(id: String, inLibrary: Boolean) {
+            for (entry in sync.queuedFor(RecordRef(RecordKind.NOVEL, id), 0)) {
+                if (entry.rejection == null || entry.batch != null) continue
+                val edit = entry.edit as? SyncEdit.PutNovel ?: continue
+                val membership = edit.membership ?: continue
+                if (membership.inLibrary == inLibrary) continue
+                if (edit.category == null && edit.rating == null && edit.overrides == null) {
+                    sync.dequeue(listOf(entry.position))
+                } else {
+                    sync.replace(entry.copy(edit = edit.copy(membership = null, snapshot = null)))
+                }
+            }
+        }
+
         /** [fields] can say the book left: its row is gone, or no longer in the library. */
-        suspend fun novelChanged(key: NovelKey, fields: Set<String>, at: Long) {
+        suspend fun novelChanged(key: NovelKey, fields: Set<String>, at: Long, times: Map<String, Long>) {
             if (!synced(key)) return
             val id = syncNovelId(key)!!
             val row = novelRow(key)
-            val known = known(id, weighing = true)
+            val record = records.novel(id)
+            if (MEMBERSHIP in fields || LEFT in fields) cancelSupersededMembership(id, row?.inLibrary == true)
+            val known = known(id, weighing = true, retain = record != null && (row?.inLibrary != true || returning(sql, key)))
             val nothing = SyncEdit.PutNovel(id, ImportedBookIdentity.wireSource(key)!!, key.url)
             // What the user changed here, and what the service refused: both are asked about.
             val asked = fields + known.refused
-            if (row == null || !row.inLibrary) {
-                if ((row == null || MEMBERSHIP in asked || LEFT in fields) && known.inLibrary) {
+            if (row == null) {
+                if (known.inLibrary) {
                     queue(nothing.copy(membership = Membership(false, known.revision)), at)
                 }
                 return
             }
+            val last = if (ENTERED in fields || MEMBERSHIP in fields && row.inLibrary) LastKnown.book(sql, id) else null
+            if (!row.inLibrary && !known.inLibrary && record == null && last == null) return
+            val hidden = row.category?.let(::categoryRow)?.hidden == true
             // An actual re-add has only a membership choice. Its other retained columns are
             // snapshots of the old library, unlike independent values at first sign-in.
             val returning = returning(sql, key)
-            val entering = !returning && (MEMBERSHIP in fields || ENTERED in fields)
+            val entering = row.inLibrary && !returning && (MEMBERSHIP in fields || ENTERED in fields)
             if (entering) entered += key
             // What the account has of it under old numbers was no reading of a book in the library until now.
             if ((MEMBERSHIP in fields || ENTERED in fields) && sources.hasMoved(key)) numbersToRead(sql, key)
             // Signed in again: what the account had at the sign-out. What is still so was not set here since, and is not
             // said: the account's own, which another device may have changed, is shown when it arrives.
-            val last = if (entering) LastKnown.book(sql, id) else null
             val categoryNow = row.category?.let(::categoryIdOf)
             val differs = if (last == null) emptySet() else setOfNotNull(
                 IN_CATEGORY.takeIf { categoryNow != last.category || (row.category != null && categoryNow == null) },
@@ -1300,7 +1328,15 @@ class DesktopLibraryMirror(
                 OVERRIDES.takeIf { row.overrides != last.overrides },
             )
             // The user set it here: it changed, or the novel comes in with a value of its own.
-            fun mine(field: String, unset: Boolean) = field in asked || if (last != null) field in differs else entering && !unset
+            fun mine(field: String, unset: Boolean) = when {
+                field in asked -> true
+                last == null -> entering && !unset
+                // Cached rows do not follow the account's rating or overrides. Only a book
+                // removed while signed out can offer those changes when it comes back.
+                !row.inLibrary && field != IN_CATEGORY -> last.removal == 0L && field in differs
+                !row.inLibrary && !hidden -> false
+                else -> field in differs
+            }
             // Until the account's record is here, there is nothing to take from it, and what was unset here differs too.
             val unseen = last != null && records.novel(id) == null
             val takes = entering && !unseen
@@ -1308,7 +1344,7 @@ class DesktopLibraryMirror(
             val installedSource = installedSourceName(key.sourceId)
             val sentCover = row.cover.takeUnless { key.sourceId == ANDROID_LOCAL_SOURCE_ID }
             // In the library here and not on the service: said with whatever else there is to say.
-            if (!known.inLibrary) {
+            if (row.inLibrary && !known.inLibrary) {
                 edit = edit.copy(
                     // Put back while signed out, after a removal the account was known to have: that one does not count against it.
                     membership = Membership(true, if (unseen) last!!.removal else known.revision),
@@ -1346,16 +1382,41 @@ class DesktopLibraryMirror(
                     written = true
                 }
             }
-            // A move made while signed out has no time, but it came after the sign-out: a later move on another device stands.
-            // One into a hidden category keeps the time of the sign-in, so that the book does not stay in the open.
-            val signedOut = if (last == null || edit.category == null) null else sync.state()?.let { state ->
-                LastKnown.signedOutAt(sql, state.account)?.let { Hlc(it, 0, state.deviceId) }
-            }
-            val open = edit.category?.takeIf { signedOut != null && IN_CATEGORY !in asked && row.category?.let(::categoryRow)?.hidden != true }
-            if (open != null) {
-                sync.queueAt(nothing.copy(category = open), signedOut!!, clock.wallMillis())
-                queued++
+            val now = clock.wallMillis()
+            val moveTime = times[IN_CATEGORY]
+            // A rating or title change can reweigh a refused open move. Retry the unchanged choice
+            // at its original stamp, including its counter, before dating the new fields.
+            val retry = known.refusedMove
+            if (!hidden && moveTime == null && retry != null && edit.category != null &&
+                edit.category == (retry.edit as SyncEdit.PutNovel).category) {
+                if (sync.queueAt(nothing.copy(category = edit.category), retry.hlc, now) != null) queued++
                 edit = edit.copy(category = null)
+            }
+            val undated = !hidden && (moveTime == null || moveTime > latestKnown())
+            val open = edit.category?.takeIf { undated }
+            if (open != null) edit = edit.copy(category = null)
+            if (!row.inLibrary) {
+                // Preserve every choice before the membership edit, even between two removals.
+                val categoryAt = (moveTime ?: at).coerceAtMost(now)
+                val ratingAt = times[RATING] ?: at
+                val overridesAt = times[OVERRIDES] ?: at
+                for (time in sortedSetOf(categoryAt, ratingAt, overridesAt)) {
+                    val choice = nothing.copy(category = edit.category.takeIf { time == categoryAt },
+                        rating = edit.rating.takeIf { time == ratingAt }, overrides = edit.overrides.takeIf { time == overridesAt })
+                    if (choice == nothing) continue
+                    val stamp = checkNotNull(stampOrUnknown(time))
+                    val state = checkNotNull(sync.state())
+                    val ordered = Hlc.stamp(stamp.wallMillis, stamp.deviceId,
+                        state.lastQueued?.takeIf { it.wallMillis == stamp.wallMillis },
+                        state.floor?.takeIf { it.wallMillis == stamp.wallMillis })
+                    sync.queueAt(choice, ordered, now)
+                    queued++
+                }
+                if (open != null) queueOpen(nothing.copy(category = open), last)
+                if ((MEMBERSHIP in asked || LEFT in fields) && known.inLibrary) {
+                    queue(nothing.copy(membership = Membership(false, known.revision)), minOf(times[MEMBERSHIP] ?: at, now))
+                }
+                return
             }
             if (edit != nothing) {
                 // Fill in a missing source name when another edit is already going out, without
@@ -1370,8 +1431,9 @@ class DesktopLibraryMirror(
                         ),
                     )
                 }
-                queue(edit, at)
+                queue(edit, minOf(at, now))
             }
+            if (open != null) queueOpen(nothing.copy(category = open), last)
             // A book that comes in, or back with Undo, follows the account's place at the next complete pull, unless it said otherwise.
             if (entering || returning) pulledResumes += id
             if (entering) {
@@ -1393,6 +1455,18 @@ class DesktopLibraryMirror(
                     }
                 }
             }
+        }
+
+        private suspend fun queueOpen(edit: SyncEdit.PutNovel, saved: LastKnown.Book?) {
+            val state = checkNotNull(sync.state())
+            val since = saved?.let { LastKnown.signedOutAt(sql, state.account) }
+            sync.queueAt(edit, Hlc(since ?: UNKNOWN_TIME, 0, state.deviceId), clock.wallMillis()) ?: return
+            queued++
+        }
+
+        suspend fun finishCategories() {
+            for (id in BookChoices.held(sql)) records.novel(id)?.let { show(it, complete = true) }
+            BookChoices.clearPending(sql)
         }
 
         /**
@@ -1903,7 +1977,7 @@ class DesktopLibraryMirror(
                         chapterTitle = row.label.title,
                         chapterNumber = row.label.number,
                     ),
-                    at, markedAt, placedAt, exact, offered?.hlc,
+                    at, markedAt, placedAt, exact || ASKED in fields, offered?.hlc,
                 )
                 // The edit now carries the mark with its time to the service, where an older mark loses.
                 if (effectiveRead != null) forgetRequest(row.key)
@@ -1925,7 +1999,9 @@ class DesktopLibraryMirror(
             suspend fun put(part: SyncEdit.PutChapterState, time: Long, exactly: Boolean) {
                 val stamp = if (exactly) stampOf(minOf(time, clock.wallMillis())) else null
                 if (stamp == null) return queue(part, time)
-                val before = (records.queuedChapters(edit.novelId, setOf(edit.chapterUrl)).map { it.second } + listOfNotNull(known.takeUnless { exact })).maxOrNull()
+                val prior = records.queuedChapters(edit.novelId, setOf(edit.chapterUrl))
+                    .filter { part.read == null || it.first.read != null }.map { it.second }
+                val before = (prior + listOfNotNull(known.takeUnless { exact })).maxOrNull()
                 sync.queueAt(part, if (before != null && before >= stamp) before.after(stamp.deviceId) else stamp, clock.wallMillis())
                 queued++
             }
@@ -2432,7 +2508,10 @@ class DesktopLibraryMirror(
                 val row = novelRow(key) ?: return
                 val category = categoryRowOf(novel.categoryId)
                 val overrides = novel.overrides ?: SyncOverrides()
-                if (IN_CATEGORY !in protected && category != row.category) {
+                // This replays the existing account snapshot on re-entry. An actual incoming
+                // hide is applied immediately by show(), even with an open move in the queue.
+                if (category != row.category && IN_CATEGORY !in protected && !BookChoices.queuedCategory(sql, id) &&
+                    (category != null || novel.categoryId == null || id !in BookChoices.held(sql))) {
                     sql.execute("UPDATE books SET category_id=? WHERE source_id=? AND novel_url=?", listOf(category) + args)
                     written = true
                 }
@@ -2533,7 +2612,7 @@ class DesktopLibraryMirror(
             }
         }
 
-        suspend fun show(record: SyncRecord.Novel) {
+        suspend fun show(record: SyncRecord.Novel, complete: Boolean = false) {
             // An imported book is under the local source here; one this version cannot key by its file is passed over.
             val source = ImportedBookIdentity.localSource(record.sourceId, record.novelUrl) ?: return
             if (record.novelUrl.isBlank()) return
@@ -2541,6 +2620,11 @@ class DesktopLibraryMirror(
             val imported = source == ANDROID_LOCAL_SOURCE_ID
             val waiting = known(record.novelId).waiting
             val category = categoryRowOf(record.categoryId)
+            if (!complete && record.categoryId != null && category == null) {
+                BookChoices.hold(sql, record.novelId)
+                return
+            }
+            BookChoices.release(sql, record.novelId)
             val overrides = record.overrides ?: SyncOverrides()
             val row = novelRow(key)
             val where = listOf(key.sourceId, key.url)
@@ -2566,7 +2650,23 @@ class DesktopLibraryMirror(
                 libraryRows = null
                 return
             }
-            if (MEMBERSHIP !in waiting && row.inLibrary != record.inLibrary) {
+            // A book removed before first sign-in may have private History even without a membership edit.
+            val privateAt = BookChoices.takePrivate(sql, record.novelId)
+            val hiddenHere = row.category?.let(::categoryRow)?.hidden == true
+            val hiddenThere = category?.let(::categoryRow)?.hidden == true
+            if (privateAt != null && hiddenHere && !hiddenThere && IN_CATEGORY !in waiting) {
+                queue(SyncEdit.PutNovel(record.novelId, record.sourceId, record.novelUrl,
+                    category = Choice.Set(categoryId(checkNotNull(row.category), privateAt))), privateAt)
+                waiting += IN_CATEGORY
+            }
+            val hideNow = !hiddenHere && hiddenThere
+            val enteringHere = !row.inLibrary && record.inLibrary && !returning(sql, key)
+            val takeCategory = hideNow || (IN_CATEGORY !in waiting && !enteringHere && key !in entering)
+            if (row.category != category && takeCategory) {
+                sql.execute("UPDATE books SET category_id = ? WHERE source_id = ? AND novel_url = ?", listOf(category) + where)
+            }
+            // A separate category may be accepted before the first add. Revision zero says nothing about membership.
+            if (MEMBERSHIP !in waiting && row.inLibrary != record.inLibrary && record.membershipRevision > 0) {
                 if (record.inLibrary) {
                     val addedAt = sql.query("SELECT json_extract(metadata, '$.addedAt') FROM books WHERE source_id = ? AND novel_url = ?", where) {
                         it.long(0)
@@ -2597,9 +2697,6 @@ class DesktopLibraryMirror(
                 return
             }
             if (!row.inLibrary || key in entering) return
-            if (IN_CATEGORY !in waiting && row.category != category) {
-                sql.execute("UPDATE books SET category_id = ? WHERE source_id = ? AND novel_url = ?", listOf(category) + where)
-            }
             if (RATING !in waiting && row.rating != record.rating) {
                 sql.execute("UPDATE books SET user_rating = ? WHERE source_id = ? AND novel_url = ?", listOf(record.rating?.toLong()) + where)
             }
@@ -2643,6 +2740,16 @@ class DesktopLibraryMirror(
                         "is_hidden = COALESCE(?, is_hidden), is_default = CASE WHEN ? = 1 THEN 0 ELSE is_default END WHERE id = ?",
                     listOf(name, order?.toLong(), flag, flag, row.localId),
                 )
+                // Hiding an existing shelf sends only the category. A pending move to an open
+                // shelf can leave these books on different rows here, with no novel page to follow.
+                if (hidden == true) for (novel in records.novelsIn(record.categoryId)) {
+                    val source = ImportedBookIdentity.localSource(novel.sourceId, novel.novelUrl) ?: continue
+                    sql.execute(
+                        "UPDATE books SET category_id=? WHERE source_id=? AND novel_url=? AND NOT EXISTS " +
+                            "(SELECT 1 FROM categories WHERE id=books.category_id AND is_hidden=1)",
+                        listOf(row.localId, source, novel.novelUrl),
+                    )
+                }
             }
         }
 
@@ -2962,7 +3069,7 @@ class DesktopLibraryMirror(
 
         // What a note says of a book's row.
         private const val MEMBERSHIP = "membership"
-        private const val IN_CATEGORY = "category"
+        internal const val IN_CATEGORY = "category"
         private const val RATING = "rating"
         private const val OVERRIDES = "overrides"
 

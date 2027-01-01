@@ -68,6 +68,8 @@ class ReadMarksSyncTest {
             now = System.currentTimeMillis()
             assertEquals(0, engine.sync().rejected)
         }
+        fun collect() = runBlocking { engine.hasPending() }
+
         fun key(c: Int) = ChapterKey(LibraryRows(library).key(1), "/c/$c")
 
         /** The command for [chapters], which changes only those of them that are not so yet, as the window does. */
@@ -96,6 +98,29 @@ class ReadMarksSyncTest {
     }
 
     private fun settle(vararg computers: Computer) = repeat(2) { computers.forEach { it.sync() } }
+
+    @Test fun laterReadWinsEvenWhenAnEarlierUnreadIsFollowedByAScroll() = opposingMarks(true)
+    @Test fun laterUnreadWinsEvenWhenAnEarlierReadIsFollowedByAScroll() = opposingMarks(false)
+
+    private fun opposingMarks(laterRead: Boolean) {
+        val a = Computer(3)
+        val b = Computer(3)
+        a.mark(1..1, true); settle(a, b)
+        if (!laterRead) { a.mark(1..1, false); settle(a, b) }
+        a.mark(1..1, !laterRead)
+        a.collect()
+        b.mark(1..3, laterRead)
+        b.sync()
+        Thread.sleep(5)
+        a.read(1, 0.8); a.restart()
+        settle(a, b); settle(b, a)
+        for (d in listOf(a, b)) {
+            assertEquals(laterRead, 1 in d.read())
+            assertEquals(0.8, d.place(1)!!, 1e-6)
+        }
+        service.pushed.clear(); settle(a, b)
+        assertTrue(service.pushed.isEmpty())
+    }
 
     @Test fun markingAllUnreadUndoesMarksAnotherComputerMadeEarlierAndSendsLater() {
         val a = Computer()

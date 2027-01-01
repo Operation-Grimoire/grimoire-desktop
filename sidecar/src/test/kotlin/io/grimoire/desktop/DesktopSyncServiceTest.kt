@@ -93,8 +93,8 @@ class DesktopSyncServiceTest {
         b.chapter(2, 1, read = true, firstReadAt = hourAgo + 60_000)
         b.save(Book(4))
 
-        // The first sync of each merges its library into the account.
-        assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 4, fullResync = true), a.synced())
+        // The open category goes separately at the earliest time. Both edits still pull as one book.
+        assertEquals(SyncReport(completedPull = true, pushed = 5, pulled = 4, fullResync = true), a.synced())
         // The second looks at the account before it says what was read there: the book that both have comes again after its push.
         assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 8, fullResync = true), b.synced())
         assertEquals(SyncReport(completedPull = true, pulled = 4), a.synced())

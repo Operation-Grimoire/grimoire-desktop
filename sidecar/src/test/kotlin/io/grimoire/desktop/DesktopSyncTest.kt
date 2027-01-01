@@ -96,7 +96,21 @@ class DesktopSyncTest {
                         for (mutation in JSONObject(request.body.readUtf8()).getJSONArray("mutations")) {
                             val (kind, edit) = (mutation as JSONObject).let { it.keys().next().let { name -> name to it.getJSONObject(name) } }
                             val record = when (kind) {
-                                "putNovel" -> "novel".also { edit.put("membershipRevision", 1) }
+                                "putNovel" -> "novel".also {
+                                    // A category-only mutation has no membership. The service returns the complete novel.
+                                    val key = "novel:" + edit.getString("novelId")
+                                    val previous = synchronized(accountStore) { accountStore[key] }?.let { JSONObject(it).getJSONObject("novel") }
+                                    if (previous != null) {
+                                        for (field in listOf("inLibrary", "snapshot", "categoryId", "rating", "overrides")) {
+                                            if (!edit.has(field)) edit.put(field, previous.opt(field))
+                                        }
+                                    }
+                                    if (edit.optBoolean("clearCategory")) edit.remove("categoryId")
+                                    if (edit.optBoolean("clearRating")) edit.remove("rating")
+                                    if (!edit.has("inLibrary")) edit.put("inLibrary", false)
+                                    val changed = edit.getBoolean("inLibrary") != (previous?.optBoolean("inLibrary") ?: false)
+                                    edit.put("membershipRevision", (previous?.optLong("membershipRevision") ?: 0L) + if (changed) 1 else 0)
+                                }
                                 "putCategory" -> "category"
                                 "putChapterState" -> "chapterState"
                                 "putResume" -> "resume"
@@ -107,7 +121,8 @@ class DesktopSyncTest {
                             edit.optJSONObject("read")?.let { edit.put("read", it.getBoolean("read")) }
                             edit.put("seq", ++seq)
                             val wrapped = JSONObject().put(record, edit)
-                            val key = "$record:" + (edit.optString("chapterId").ifEmpty {
+                            val key = if (record == "novel") "novel:" + edit.getString("novelId")
+                            else "$record:" + (edit.optString("chapterId").ifEmpty {
                                 edit.optString("categoryId").ifEmpty { edit.optString("novelId") }
                             })
                             synchronized(accountStore) { accountStore[key] = wrapped.toString() }

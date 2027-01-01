@@ -315,7 +315,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      */
     internal val writes: StateFlow<Long> = writeCount.asStateFlow()
     private fun <T> write(beforeCommit: () -> Unit = {}, invalidatesPositionEligibility: Boolean = false, action: () -> T): T = try {
-        database.transaction(beforeCommit, action)
+        writeWhenReady(beforeCommit, action)
     } catch (failure: Throwable) {
         // Only chapter-list changes can make cached scroll eligibility stale after a lost reply.
         // Autosave/content/membership failures must keep accepting the next scroll position.
@@ -324,6 +324,23 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     } finally {
         writeCount.update { it + 1 }
     }
+    // A later page can supply the category. Roll back the entire write, including earlier books in
+    // an Undo or restore, and release the monitor so sync can commit that page before we try again.
+    // An interrupted pull may never resume. Bound the whole wait, including unrelated sync wakes.
+    private fun <T> writeWhenReady(beforeCommit: () -> Unit, action: () -> T): T {
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(1)
+        while (true) {
+            try {
+                return database.transaction(beforeCommit, action)
+            } catch (_: BookChoices.Pending) {
+                val remaining = deadline - System.nanoTime()
+                check(remaining > 0) { "Book category unavailable. Try again after syncing." }
+                java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this, remaining)
+                check(!closed) { "Library closed" }
+            }
+        }
+    }
+
     /** Extension artifacts live beside the store and share its process lease. */
     internal val extensionDirectory: Path = directory.resolve("extensions")
 
@@ -335,7 +352,12 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun <T> extensionWrite(action: (Connection) -> T): T = write { action(db) }
 
     /** One sync transaction ([DesktopSyncDatabase]): a write on the library's connection, under its lock. */
-    @Synchronized internal fun <T> syncWrite(action: (Connection) -> T): T = database.transaction { action(db) }
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    @Synchronized internal fun <T> syncWrite(action: (Connection) -> T): T = try {
+        database.transaction { action(db) }
+    } finally {
+        (this as java.lang.Object).notifyAll()
+    }
 
     /** The library was emptied for another account: unsaved reading positions belong to books that are gone. */
     @Synchronized internal fun forgetPositions() {
@@ -452,7 +474,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             resumeAdopted = old?.resumeAdopted ?: false,
             resumeServiceAt = old?.resumeServiceAt,
             unreadResetAt = old?.unreadResetAt,
-            categoryId = old?.categoryId,
+            categoryId = returningCategory(key, old) ?: old?.categoryId,
             lastReadAt = old?.lastReadAt ?: 0L,
             lastUpdated = lastUpdated,
             addedAt = old?.addedAt ?: 0L,
@@ -1281,13 +1303,14 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 // A book imported before the description was read takes it now.
                 val novel = if (old.novel.description.isNullOrBlank()) old.novel.copy(description = imported.novel.description) else old.novel
                 if (!old.favorite) {
-                    val catId = old.categoryId ?: defaultCategoryId()
+                    val catId = returningCategory(key, old) ?: old.categoryId ?: defaultCategoryId()
                     db.putBook(old.copy(novel = novel, favorite = true, addedAt = now, categoryId = catId))
                 } else if (novel != old.novel) db.putBook(old.copy(novel = novel))
                 return@write
             }
             val chapters = imported.chapterList()
-            val book = SavedBook(key, imported.novel, chapters, favorite = true, categoryId = defaultCategoryId(), addedAt = now, lastReadAt = now)
+            val category = returningCategory(key, null) ?: defaultCategoryId()
+            val book = SavedBook(key, imported.novel, chapters, favorite = true, categoryId = category, addedAt = now, lastReadAt = now)
             db.putBook(book)
             chapters.zip(imported.chapters).forEach { (chapter, parsed) -> insertImportedContent(key, chapter, parsed) }
         }
@@ -1932,8 +1955,12 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }
         }
         val existingHidden = old?.categoryId?.let(::categoryIsHidden) == true
-        val targetCategory = if (existingHidden && categoryId?.let(::categoryIsHidden) != true) old?.categoryId
-            else categoryId ?: old?.categoryId
+        val accountHidden = BookChoices.hidden(JdbcSyncSql(db), key, missing = old == null, restoring = true)
+        val targetCategory = when {
+            categoryId?.let(::categoryIsHidden) == true -> categoryId
+            existingHidden -> old?.categoryId
+            else -> accountHidden ?: categoryId ?: old?.categoryId
+        }
         val merged = SavedBook(
             key = key,
             novel = novel,
@@ -2105,11 +2132,13 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun removeFromLibrary(keys: Collection<NovelKey>) = setMemberships(keys, false)
 
     /** Puts [keys] back as they were when [removeFromLibrary] took them: one with no shelf gets no default one. */
-    @Synchronized internal fun restoreToLibrary(keys: Collection<NovelKey>) = setMemberships(keys, true)
+    @Synchronized internal fun restoreToLibrary(keys: Collection<NovelKey>, validate: () -> Unit = {}) =
+        setMemberships(keys, true, validate)
 
-    private fun setMemberships(keys: Collection<NovelKey>, favorite: Boolean) {
+    private fun setMemberships(keys: Collection<NovelKey>, favorite: Boolean, validate: () -> Unit = {}) {
         write {
             for (key in keys.distinct()) storeMembership(checkNotNull(book(key)) { "Novel is no longer stored" }, favorite, undo = true)
+            validate()
         }
         keys.forEach(::book)
     }
@@ -2118,6 +2147,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         db.query("SELECT id FROM categories WHERE is_default=1 AND is_hidden=0 ORDER BY sort_order ASC, id ASC LIMIT 1") {
             it.getLong(1)
         }.singleOrNull()
+
+    private fun returningCategory(key: NovelKey, old: SavedBook?): Long? =
+        if (old?.favorite == true || old?.categoryId?.let(::categoryIsHidden) == true) null
+        else BookChoices.hidden(JdbcSyncSql(db), key, missing = old == null)
 
     private fun storeMembership(book: SavedBook, favorite: Boolean, undo: Boolean = false) {
         val sql = JdbcSyncSql(db)
@@ -2129,7 +2162,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         if (favorite && !book.favorite) OutsideLibrary.entered(sql, key, firstTime = book.addedAt == 0L)
         val returning = favorite && !book.favorite && DesktopLibraryMirror.returning(sql, key)
         val addedAt = if (favorite && !undo && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
-        val categoryId = if (favorite && !undo && !returning && book.categoryId == null) defaultCategoryId() else book.categoryId
+        val categoryId = if (!favorite) book.categoryId else returningCategory(key, book) ?: book.categoryId
+            ?: defaultCategoryId().takeUnless { undo || returning }
         db.putBook(book.copy(favorite = favorite, addedAt = addedAt, categoryId = categoryId))
         if (returning) DesktopLibraryMirror.noteMovedOutside(sql, key)
         if (returning) DesktopLibraryMirror.restoreMembership(sql, key, pendingPositions[key]?.let { ChapterKey(key, it.chapterUrl) })
@@ -2163,6 +2197,21 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             JOIN categories ON categories.id=books.category_id WHERE categories.is_hidden=1""") {
             NovelKey(it.getLong(1), it.getString(2))
         }.toHashSet()
+    }
+
+    /** Browse and file previews can precede the first cache write. */
+    @Synchronized internal fun requiresUnlock(key: NovelKey): Boolean {
+        if (closed) return false
+        val favorite = db.query("SELECT favorite FROM books WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
+            it.getInt(1) == 1
+        }.firstOrNull()
+        if (isHiddenBook(key)) return true
+        if (favorite == true) return false
+        return try {
+            BookChoices.hidden(JdbcSyncSql(db), key, missing = favorite == null) != null
+        } catch (_: BookChoices.Pending) {
+            true
+        }
     }
 
     @Synchronized internal fun isHiddenBook(key: NovelKey): Boolean {
@@ -3217,11 +3266,13 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         pendingForceSync.clear()
     }
 
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     @Synchronized override fun close() {
         if (closed) return
         flush() // Preserve a usable store and pending positions if persistence fails.
         database.close()
         closed = true
+        (this as java.lang.Object).notifyAll()
     }
 
     private fun content(key: ChapterKey): ContentRow? = db.query("""SELECT has_content,content,content_version,digest,revision,

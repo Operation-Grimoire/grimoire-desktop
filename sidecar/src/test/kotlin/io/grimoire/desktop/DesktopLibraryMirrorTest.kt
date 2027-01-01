@@ -383,7 +383,8 @@ class DesktopLibraryMirrorTest {
                 SyncEdit.PutCategory(fantasyId, "Fantasy", 2, false),
                 // The service takes an order up to 10000.
                 SyncEdit.PutCategory(laterId, "Later", 10_000, true),
-                entered(1).copy(overrides = SyncOverrides("Mine"), category = Choice.Set(fantasyId), rating = Choice.Set(8)),
+                entered(1).copy(overrides = SyncOverrides("Mine"), rating = Choice.Set(8)),
+                put(1).copy(category = Choice.Set(fantasyId)),
                 state(1, 1).copy(read = read(ReadCause.BULK), firstReadAt = T),
                 // Read once and marked unread since: the first read still counts.
                 state(1, 3).copy(firstReadAt = T + 1),
@@ -740,7 +741,8 @@ class DesktopLibraryMirrorTest {
                 // Chapter 4: read there, and nobody knows when it became unread here. Only its earlier first read is said.
                 state(1, 4).copy(firstReadAt = T - 5),
                 state(1, 6).copy(read = read(ReadCause.BULK)),
-                entered(2, base = 2).copy(category = Choice.Set(a.categoryId(mine)!!), overrides = SyncOverrides(author = "Me")),
+                entered(2, base = 2).copy(overrides = SyncOverrides(author = "Me")),
+                put(2).copy(category = Choice.Set(a.categoryId(mine)!!)),
             ),
             a.sent().filterNot { it is SyncEdit.PutCategory },
         )
@@ -1111,8 +1113,8 @@ class DesktopLibraryMirrorTest {
                 SyncEdit.PutCategory(a.categoryId(nameless)!!, " ", 0, false),
                 put(1).copy(
                     membership = Membership(true, 0), snapshot = NovelSnapshot(cut), overrides = SyncOverrides(author = cut),
-                    category = Choice.Set(a.categoryId(category)!!),
                 ),
+                put(1).copy(category = Choice.Set(a.categoryId(category)!!)),
                 // With no title, the address is what a device shows. An image is no address.
                 put(2).copy(membership = Membership(true, 0), snapshot = NovelSnapshot("/n/2")),
                 // An address is cut like any title.
@@ -1437,17 +1439,16 @@ class DesktopLibraryMirrorTest {
             SyncRecord.Novel(novelId(3), SOURCE, "/n/3", true, 1, seq = ++seq, hlc = STAMP),
             chapterRecord(1, 2, read = false, firstReadAt = T + 1),
         )
-        assertEquals(listOf("1|1|null|9|Theirs|Them", "3|1|null|null|null|null"), a.novels())
+        assertEquals(listOf("3|1|null|null|null|null"), a.novels())
+        a.pull(categoryRecord(fantasy, "Fantasy", 3, hidden = true))
         // Shown from the snapshot until its source is opened here; with no snapshot, the URL stands in for the title.
         val one = a.library.book(a.key(1))!!
         assertEquals(listOf("Novel 1", "Author 1", "https://covers.test/1"), listOf(one.novel.title, one.novel.author, one.novel.thumbnailUrl))
         assertTrue(one.chaptersIncomplete && one.chapters.isEmpty() && one.addedAt > 0)
         assertEquals("/n/3", a.library.book(a.key(3))!!.novel.title)
 
-        // The category arrives after the novel that is in it.
-        a.pull(categoryRecord(fantasy, "Fantasy", 3, hidden = true))
         assertEquals(listOf("1|Fantasy|3|1"), a.categories())
-        assertEquals(listOf("1|1|1|9|Theirs|Them", "3|1|null|null|null|null"), a.novels())
+        assertEquals(listOf("1|1|1|9|Theirs|Them", "3|1|null|null|null|null"), a.novels().sorted())
         a.assertQuiet()
 
         // The chapter list is fetched later: each new chapter takes the state sync holds for it.
@@ -1953,8 +1954,9 @@ class DesktopLibraryMirrorTest {
         val kept = restored.filterIsInstance<SyncEdit.PutCategory>().single()
         assertEquals("Kept", kept.name)
         assertEquals(
-            entered(1).copy(category = Choice.Set(kept.categoryId), rating = Choice.Set(7), overrides = SyncOverrides("Mine")),
-            restored.filterIsInstance<SyncEdit.PutNovel>().single(),
+            listOf(entered(1).copy(rating = Choice.Set(7), overrides = SyncOverrides("Mine")),
+                put(1).copy(category = Choice.Set(kept.categoryId))),
+            restored.filterIsInstance<SyncEdit.PutNovel>(),
         )
         // A backup carries each read chapter's firstReadAt; restoring preserves it and sync sends it.
         assertEquals(listOf(state(1, 3).copy(read = read(ReadCause.BULK), firstReadAt = T)), restored.filterIsInstance<SyncEdit.PutChapterState>())
@@ -1977,7 +1979,7 @@ class DesktopLibraryMirrorTest {
         a.save(Book(3, favorite = false))
         a.install()
         b.install()
-        assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 4, fullResync = true), a.engine.sync())
+        assertEquals(SyncReport(completedPull = true, pushed = 5, pulled = 4, fullResync = true), a.engine.sync())
         assertEquals(SyncReport(completedPull = true, pulled = 4, fullResync = true), b.engine.sync())
         assertEquals(
             listOf("novel /n/1|Fantasy|8|Mine|null|Novel 1", "novel /n/2|null|null|null|null|Novel 2", "category Fantasy|1|0"),
