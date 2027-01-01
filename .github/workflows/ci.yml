@@ -71,13 +71,20 @@ jobs:
           fi
           printf 'Changed since %s:\n%s\n' "$BASE" "${changed:-(nothing)}"
           has() { grep -qE "$1" <<<"$changed"; }
+          # A workflow or action edit can change any job, and a green run becomes
+          # the next base, so a leg it skipped would never run on that edit.
+          if has '^\.github/(workflows|actions)/'; then
+            echo "::notice::A workflow or action changed; every OS runs."
+            printf '%s\n' "tauri_os=$all" "cloud_auth_os=$all" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # Native code: the Tauri crate and the npm packages it builds with.
           tauri=$linux
-          has '^(src-tauri/|package(-lock)?\.json$|\.github/workflows/ci\.yml$)' && tauri=$all
+          has '^(src-tauri/|package(-lock)?\.json$)' && tauri=$all
           # The session store reaches Keychain, DPAPI and Secret Service through
           # code spread across the sidecar, so any sidecar change runs every OS.
           cloud_auth=$linux
-          has '^(sidecar/|\.github/workflows/ci\.yml$)' && cloud_auth=$all
+          has '^sidecar/' && cloud_auth=$all
           printf '%s\n' "tauri_os=$tauri" "cloud_auth_os=$cloud_auth" | tee -a "$GITHUB_OUTPUT"
 
   sidecar:
