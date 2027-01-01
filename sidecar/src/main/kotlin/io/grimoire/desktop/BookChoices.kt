@@ -40,6 +40,12 @@ internal object BookChoices {
     /** Throw inside a write so the entire transaction rolls back before the caller releases the library lock. */
     class Pending : RuntimeException()
 
+    // Collection transfers the choice from sync_changes to the outbox. A clear is an empty object.
+    fun queuedCategory(sql: SyncSql, id: String): Boolean = sql.query(
+        "SELECT 1 FROM sync_outbox WHERE kind='NOVEL' AND record=? AND json_type(edit, '$.category') IS NOT NULL LIMIT 1",
+        listOf(id),
+    ) { true }.isNotEmpty()
+
     fun hidden(sql: SyncSql, key: NovelKey, missing: Boolean, restoring: Boolean = false): Long? {
         val id = DesktopLibraryMirror.syncNovelId(key) ?: return null
         val category = sql.query("SELECT categoryId FROM sync_novels WHERE id=?", listOf(id)) { it.text(0) }
@@ -48,8 +54,11 @@ internal object BookChoices {
         val row = sql.query("""SELECT c.id,c.is_hidden FROM sync_category_rows m JOIN categories c ON c.id=m.local_id
             WHERE m.id=?""", listOf(target)) { it.long(0)!! to (it.long(1) == 1L) }.firstOrNull()
         if (row == null && sql.query("SELECT 1 FROM settings WHERE name=?", listOf(HELD + id)) { true }.isNotEmpty()) throw Pending()
-        if (!missing && !restoring && sql.query("""SELECT 1 FROM sync_changes WHERE kind='novel' AND field=?
-            AND source_id=? AND novel_url=? LIMIT 1""", listOf(DesktopLibraryMirror.IN_CATEGORY, key.sourceId, key.url)) { true }.isNotEmpty()) return null
+        if (!missing && !restoring) {
+            if (queuedCategory(sql, id)) return null
+            if (sql.query("""SELECT 1 FROM sync_changes WHERE kind='novel' AND field=?
+                AND source_id=? AND novel_url=? LIMIT 1""", listOf(DesktopLibraryMirror.IN_CATEGORY, key.sourceId, key.url)) { true }.isNotEmpty()) return null
+        }
         return row?.first?.takeIf { row.second }
     }
 }

@@ -466,7 +466,7 @@ class DesktopLibraryMirror(
     override suspend fun removed(sql: SyncSql, sync: SyncTransaction, record: SyncRecord) {
         val pass = Pass(sql, sync, emptyMap())
         when (record) {
-            is SyncRecord.Novel -> pass.show(record.copy(inLibrary = false))
+            is SyncRecord.Novel -> pass.show(record.copy(inLibrary = false), complete = true)
             is SyncRecord.Category -> pass.remove(record)
             is SyncRecord.ChapterState -> {
                 pass.libraryKey(record.novelId)?.let { if (!exchange(sql, it).incoming(record, removed = true)) return }
@@ -1272,12 +1272,28 @@ class DesktopLibraryMirror(
             if (sourceId == ANDROID_LOCAL_SOURCE_ID) null
             else SyncLimits.text(sourceName(sourceId)?.trim())?.trimEnd()?.takeIf { it.isNotEmpty() }
 
+        // When a refused add is followed by a removal, the account may already have the book
+        // outside the library. No new membership edit will supersede the add on retry.
+        private suspend fun cancelRefusedAdd(id: String) {
+            for (entry in sync.queuedFor(RecordRef(RecordKind.NOVEL, id), 0)) {
+                if (entry.rejection == null || entry.batch != null) continue
+                val edit = entry.edit as? SyncEdit.PutNovel ?: continue
+                if (edit.membership?.inLibrary != true) continue
+                if (edit.category == null && edit.rating == null && edit.overrides == null) {
+                    sync.dequeue(listOf(entry.position))
+                } else {
+                    sync.replace(entry.copy(edit = edit.copy(membership = null, snapshot = null)))
+                }
+            }
+        }
+
         /** [fields] can say the book left: its row is gone, or no longer in the library. */
         suspend fun novelChanged(key: NovelKey, fields: Set<String>, at: Long, times: Map<String, Long>) {
             if (!synced(key)) return
             val id = syncNovelId(key)!!
             val row = novelRow(key)
             val record = records.novel(id)
+            if (row?.inLibrary != true && (MEMBERSHIP in fields || LEFT in fields)) cancelRefusedAdd(id)
             val known = known(id, weighing = true, retain = record != null && (row?.inLibrary != true || returning(sql, key)))
             val nothing = SyncEdit.PutNovel(id, ImportedBookIdentity.wireSource(key)!!, key.url)
             // What the user changed here, and what the service refused: both are asked about.
@@ -2477,8 +2493,9 @@ class DesktopLibraryMirror(
                 val row = novelRow(key) ?: return
                 val category = categoryRowOf(novel.categoryId)
                 val overrides = novel.overrides ?: SyncOverrides()
-                val hideNow = category?.let(::categoryRow)?.hidden == true && row.category?.let(::categoryRow)?.hidden != true
-                if ((hideNow && IN_CATEGORY !in pending || IN_CATEGORY !in protected) && category != row.category &&
+                // This replays the existing account snapshot on re-entry. An actual incoming
+                // hide is applied immediately by show(), even with an open move in the queue.
+                if (category != row.category && IN_CATEGORY !in protected && !BookChoices.queuedCategory(sql, id) &&
                     (category != null || novel.categoryId == null || id !in BookChoices.held(sql))) {
                     sql.execute("UPDATE books SET category_id=? WHERE source_id=? AND novel_url=?", listOf(category) + args)
                     written = true

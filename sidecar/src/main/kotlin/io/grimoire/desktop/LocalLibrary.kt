@@ -326,13 +326,17 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     }
     // A later page can supply the category. Roll back the entire write, including earlier books in
     // an Undo or restore, and release the monitor so sync can commit that page before we try again.
-    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    // An interrupted pull may never resume. Bound the whole wait, including unrelated sync wakes.
     private fun <T> writeWhenReady(beforeCommit: () -> Unit, action: () -> T): T {
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(1)
         while (true) {
             try {
                 return database.transaction(beforeCommit, action)
             } catch (_: BookChoices.Pending) {
-                (this as java.lang.Object).wait()
+                val remaining = deadline - System.nanoTime()
+                check(remaining > 0) { "Book category unavailable. Try again after syncing." }
+                java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this, remaining)
+                check(!closed) { "Library closed" }
             }
         }
     }

@@ -525,6 +525,80 @@ class PrivateBooksTest {
         assertEquals(1L, long("SELECT COUNT(*) FROM settings WHERE name GLOB 'book_waiting:*'"))
     }
 
+    @Test fun anInterruptedPullCannotBlockUndoIndefinitely() {
+        val d = Device()
+        val keys = listOf(d.save(Book(2)), d.save(Book(1)))
+        d.login(); d.library.removeFromLibrary(keys); d.sync()
+        d.pauseAfterBook(member = false)
+        val undo = CompletableFuture.runAsync { d.library.restoreToLibrary(keys) }
+        val error = assertThrows(java.util.concurrent.ExecutionException::class.java) { undo.get(5, TimeUnit.SECONDS) }
+        assertTrue(error.cause is IllegalStateException)
+        assertTrue(d.library.saved().isEmpty())
+        d.sync()
+        d.library.restoreToLibrary(keys)
+        assertTrue(d.hidden())
+    }
+
+    @Test fun anAccountResetRemovesABookEvenIfItsCategoryIsAlreadyGone() {
+        val d = Device()
+        d.save(Book(1, category = d.category("Shelf"))); d.login()
+        val novel = d.remote()
+        runBlocking {
+            d.store.transaction {
+                remove(RecordRef(RecordKind.CATEGORY, novel.categoryId!!))
+                remove(novel.ref)
+            }
+        }
+        assertFalse(d.book().favorite)
+        assertEquals(0L, d.long("SELECT COUNT(*) FROM settings WHERE name GLOB 'book_waiting:*'"))
+    }
+
+    @Test fun collectedOpenMovesSurviveUndoBeforeAcceptance() {
+        for (refused in listOf(false, true)) {
+            fresh()
+            val d = Device()
+            val open = d.category("Open")
+            d.save(Book(1, category = d.category("Private", hidden = true)))
+            d.login(); tick(); d.move(open)
+            if (refused) {
+                account.refuse = { it is SyncEdit.PutNovel && it.category != null }
+                d.sync(1)
+                account.refuse = { false }
+            } else d.queue()
+            d.member(false)
+            d.library.restoreToLibrary(listOf(d.key(1)))
+            assertEquals(open, d.book().categoryId)
+            runBlocking { d.engine.retryRejected() }
+            d.sync()
+            assertEquals(d.categoryId(open), d.remote().categoryId)
+        }
+    }
+
+    @Test fun retryAfterRemovalKeepsRefusedFieldsWithoutAddingTheBookBack() {
+        for (withFields in listOf(false, true)) {
+            fresh()
+            val d = Device()
+            d.save(Book(1)); d.login(); d.member(false); d.sync(); tick()
+            d.member(true)
+            if (withFields) d.save(Book(1, category = d.category("Private", hidden = true), rating = 8, title = "Mine"))
+            account.refuse = { it is SyncEdit.PutNovel && it.membership?.inLibrary == true }
+            d.sync(1)
+            d.member(false)
+            account.refuse = { false }
+            pushes.clear()
+            runBlocking { d.engine.retryRejected() }
+            d.sync()
+            assertTrue(novels().none { it.membership != null })
+            assertFalse(d.remote().inLibrary)
+            assertFalse(d.book().favorite)
+            if (withFields) {
+                assertTrue(d.hidden())
+                assertEquals(8, d.remote().rating)
+                assertEquals("Mine", d.remote().overrides?.title)
+            }
+        }
+    }
+
     @Test fun returnWaitsAcrossPagesAndRestartOrReleasesAtEnd() {
         for (deleted in listOf(false, true)) for (initial in listOf(false, true)) {
             fresh()
