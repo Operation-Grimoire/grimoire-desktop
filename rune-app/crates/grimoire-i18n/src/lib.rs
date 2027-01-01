@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn complete_translations() {
         let en = catalog("en");
-        assert_eq!(en.len(), 1440);
+        assert_eq!(en.len(), 1447);
         assert!(en.contains_key("library.deleteHiddenCategoryMessageLocal"));
         assert!(en.contains_key("review.title"));
         assert!(en.contains_key("migrate.searchAgain"));

@@ -271,6 +271,13 @@
     "many": "С ошибкой: {count}",
     "other": "С ошибкой: {count}"
   },
+  "queue.whole": "Вся книга · EPUB",
+  "queue.verify": "Ожидание проверки {source}",
+  "queue.limited": "{source} ограничивает запросы. Повторим позже.",
+  "queue.retrySource": "Ожидание повторной попытки для {source}",
+  "errors.invalidEpub": "EPUB повреждён или не читается.",
+  "errors.saveEpub": "Не удалось сохранить EPUB. Проверьте свободное место и права доступа.",
+  "queue.limitedVerification": "Ожидание проверки {source} · {source} ограничивает запросы",
   "queue.paused": "Приостановлено",
   "queue.offline": "Офлайн",
   "queue.retryAllFailed": "Повторить все неудачные загрузки",

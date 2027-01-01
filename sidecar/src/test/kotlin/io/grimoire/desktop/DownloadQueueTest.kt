@@ -186,7 +186,7 @@ class DownloadQueueTest {
                 assertEquals(10, attempts.get())
                 assertEquals(100, library.downloadQueue(0, null, true).queued)
                 assertEquals(0, library.downloadQueue(0, null, true).failed)
-                assertEquals("Waiting for Northstar verification", worker.notice(42, "Northstar"))
+                assertEquals("queue.verify", worker.notice(42))
                 assertTrue(checks.state.value!!.retryable)
                 assertTrue(checks.retry())
                 assertFalse(checks.retry())
@@ -221,13 +221,43 @@ class DownloadQueueTest {
                     awaitUntil { checks.state.value?.retryable == true }
                     assertTrue(checks.retry())
                 }
-                assertTrue(worker.notice(42, "Northstar")!!.contains("limiting"))
+                assertEquals("queue.limited", worker.notice(42))
                 delay(100)
                 assertEquals(2, attempts.get())
                 awaitUntil { library.downloaded(chapter("/c/1")) == pages }
             } finally {
                 worker.stop()?.join()
                 worker.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun parallelFailuresDoNotSpendAnotherChaptersRetryBudget() = runBlocking {
+        assertEquals(900_000L, SourceHttpFailure(429, "999999999").delayMillis)
+        assertEquals(900_000L, SourceHttpFailure(503, "Fri, 01 Jan 2100 00:00:00 GMT").delayMillis)
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val batch = (1..5).map { Chapter("/c/$it", "Chapter $it") }
+            library.remember(key, Novel(key.url, "Story", Language.EN), batch)
+            library.enqueueDownloads(mapOf(key to batch.map { it.url }))
+            val attempted = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+            val firstWave = CompletableDeferred<Unit>()
+            val next = worker(library, concurrency = { 5 }) { entry ->
+                if (attempted.add(entry.id)) {
+                    if (attempted.size == 5) firstWave.complete(Unit)
+                    firstWave.await()
+                    throw SourceHttpFailure(429, null)
+                }
+                pages
+            }
+            next.start()
+            try {
+                awaitUntil { library.downloadQueue(0, null, true).queued == 0 }
+                assertEquals(0, library.downloadQueue(0, null, true).failed)
+                assertEquals(5, library.book(key)!!.downloaded.size)
+            } finally {
+                next.stop()?.join()
+                next.dispose()
             }
         }
     }

@@ -1317,8 +1317,18 @@ fn catalog(s: &State, m: &ReaderState, t: &Theme, source: &BrowseSource) -> El {
         "catalog-{}-{:?}-{}",
         source.source_id, m.browse_mode, m.browse_query
     ));
+    let verifying = m.browser_challenge.as_ref().is_some_and(|check| {
+        m.error.as_deref() == Some("browser_check")
+            || source.web.as_ref().is_some_and(|web| {
+                web.site == check.site
+                    || web
+                        .mirror_sites
+                        .as_ref()
+                        .is_some_and(|sites| sites.contains(&check.site))
+            }) && m.error.is_none()
+    });
     if let Some(error) = &m.error
-        && m.browser_challenge.is_none()
+        && !verifying
     {
         body = body
             .child(note(t, s.action_failure(error)).color(t.colors.danger))
@@ -1329,7 +1339,7 @@ fn catalog(s: &State, m: &ReaderState, t: &Theme, source: &BrowseSource) -> El {
                 false,
                 |s| s.send(Command::Browse),
             ));
-    } else if m.novels.is_empty() && m.browser_challenge.is_none() {
+    } else if m.novels.is_empty() && !verifying {
         let waiting = m.browse_mode == Some(BrowseMode::Search)
             && m.browse_query.is_empty()
             && !m.browse_filters.as_ref().is_some_and(|f| f.applied);
@@ -2175,6 +2185,23 @@ mod tests {
     use grimoire_core::{BrowseFilters, GlobalSearch, SavedBook, SearchResult, SourceSettingField};
     use rune::Env;
     use serde_json::json as wire;
+
+    #[test]
+    fn another_source_check_keeps_catalogue_retry() {
+        let mut s = State::default();
+        filter_scene(&mut s, "en");
+        s.browse.filters = None;
+        let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+        m.error = Some("timeout".into());
+        m.browser_challenge = Some(grimoire_core::BrowserChallenge {
+            url: "https://other.example/".into(),
+            site: "other.example".into(),
+            retryable: true,
+            error: None,
+        });
+        let nodes = crate::views::updates::tests::capture("verify-other", s, 1280, false);
+        assert!(nodes.iter().any(|n| n["key"] == "catalog-retry"));
+    }
 
     #[test]
     fn catalogue_verification_shows_one_banner() {

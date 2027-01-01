@@ -365,6 +365,22 @@ class EpubSourceTest {
     }
 
     @Test
+    fun pausedEpubOffersDownloadsAndNeverClaimsToBeLoading() = opened { model, library ->
+        val key = pulled(model, library)
+        model.pauseDownloads(true)
+        model.listChapters(key, retry = true)
+        val listing = checkNotNull(model.clientState().chapterListing[key])
+        assertEquals("queue.paused", listing.waiting)
+        assertTrue(!listing.loading)
+        assertEquals(0, calls())
+        model.offline(true)
+        model.await { it.offline }
+        assertEquals("queue.offline", model.clientState().chapterListing[key]?.waiting)
+        model.cancelAllDownloads()
+        assertTrue(library.novelQueue(key).isEmpty())
+    }
+
+    @Test
     fun timedOutMirrorIsQueuedOutsideBusyAndCanBeRetriedOrCancelled() = opened { model, library ->
         val key = pulled(model, library)
         System.getProperties()[BYTES] = "timeout"
@@ -375,11 +391,11 @@ class EpubSourceTest {
             library.novelQueue(key).single()
         }
         assertEquals(SOURCE_EPUB, failed.key.url)
-        assertEquals("The source timed out", failed.error)
+        assertEquals("timeout", failed.error)
         model.showDownloads()
         model.await { !it.busy && it.view == View.DOWNLOADS }
         model.openDownloadChapters(setOf(key))
-        assertEquals("Whole book · EPUB", model.clientState().downloads!!.single().chapters!!.single().name)
+        assertEquals(SOURCE_EPUB, model.clientState().downloads!!.single().chapters!!.single().name)
         model.pauseDownloads(true)
         model.retryQueuedDownload(failed.id)
         assertEquals(QueuedDownloadStatus.QUEUED, library.novelQueue(key).single().status)
@@ -395,7 +411,7 @@ class EpubSourceTest {
         val staged = stagedFiles()
         model.listChapters(key, retry = true)
         val failed = model.await { it.chapterListing[key]?.let { l -> !l.loading && l.error != null } == true }
-        assertEquals("The source could not be read: The source's file is not a valid EPUB", failed.chapterListing[key]!!.error)
+        assertEquals("invalid_epub", failed.chapterListing[key]!!.error)
         assertTrue(library.book(key)!!.chapters.isEmpty())
         assertEquals(staged, stagedFiles())
         // Try again, with a good file this time.

@@ -246,6 +246,13 @@
     "many": "{count} en échec",
     "other": "{count} en échec"
   },
+  "queue.whole": "Livre entier · EPUB",
+  "queue.verify": "En attente de vérification de {source}",
+  "queue.limited": "{source} limite les requêtes. Nouvel essai plus tard.",
+  "queue.retrySource": "En attente d’un nouvel essai sur {source}",
+  "errors.invalidEpub": "Cet EPUB est endommagé ou illisible.",
+  "errors.saveEpub": "Impossible d’enregistrer l’EPUB. Vérifiez l’espace libre et les autorisations.",
+  "queue.limitedVerification": "En attente de vérification de {source} · {source} limite les requêtes",
   "queue.paused": "En pause",
   "queue.offline": "Hors ligne",
   "queue.retryAllFailed": "Réessayer tous les échecs",

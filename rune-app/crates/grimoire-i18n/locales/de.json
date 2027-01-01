@@ -235,6 +235,13 @@
     "one": "{count} fehlgeschlagen",
     "other": "{count} fehlgeschlagen"
   },
+  "queue.whole": "Ganzes Buch · EPUB",
+  "queue.verify": "Warten auf Bestätigung für {source}",
+  "queue.limited": "{source} begrenzt Anfragen. Neuer Versuch später.",
+  "queue.retrySource": "Warten auf neuen Versuch bei {source}",
+  "errors.invalidEpub": "Dieses EPUB ist beschädigt oder unlesbar.",
+  "errors.saveEpub": "EPUB konnte nicht gespeichert werden. Prüfe Speicherplatz und Berechtigungen.",
+  "queue.limitedVerification": "Warten auf Bestätigung für {source} · {source} begrenzt Anfragen",
   "queue.paused": "Pausiert",
   "queue.offline": "Offline",
   "queue.retryAllFailed": "Alle fehlgeschlagenen erneut versuchen",

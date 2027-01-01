@@ -217,6 +217,13 @@
   "queue.failedCount": {
     "other": "ล้มเหลว {count}"
   },
+  "queue.whole": "ทั้งเล่ม · EPUB",
+  "queue.verify": "กำลังรอการยืนยันจาก {source}",
+  "queue.limited": "{source} จำกัดคำขอ จะลองใหม่ภายหลัง",
+  "queue.retrySource": "กำลังรอลองอีกครั้งที่ {source}",
+  "errors.invalidEpub": "ไฟล์ EPUB เสียหายหรืออ่านไม่ได้",
+  "errors.saveEpub": "บันทึก EPUB ไม่ได้ โปรดตรวจสอบพื้นที่ว่างและสิทธิ์",
+  "queue.limitedVerification": "กำลังรอการยืนยันจาก {source} · {source} จำกัดคำขอ จะลองใหม่ภายหลัง",
   "queue.paused": "หยุดชั่วคราว",
   "queue.offline": "ออฟไลน์",
   "queue.retryAllFailed": "ลองรายการที่ล้มเหลวทั้งหมดอีกครั้ง",

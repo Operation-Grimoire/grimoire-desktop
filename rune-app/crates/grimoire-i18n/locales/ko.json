@@ -217,6 +217,13 @@
   "queue.failedCount": {
     "other": "{count}개 실패"
   },
+  "queue.whole": "책 전체 · EPUB",
+  "queue.verify": "{source} 인증 대기 중",
+  "queue.limited": "{source}에서 요청을 제한합니다. 나중에 다시 시도합니다.",
+  "queue.retrySource": "{source} 재시도 대기 중",
+  "errors.invalidEpub": "EPUB 파일이 손상되었거나 읽을 수 없습니다.",
+  "errors.saveEpub": "EPUB을 저장하지 못했습니다. 여유 공간과 권한을 확인하세요.",
+  "queue.limitedVerification": "{source} 인증 대기 중 · {source}에서 요청을 제한합니다",
   "queue.paused": "일시중지됨",
   "queue.offline": "오프라인",
   "queue.retryAllFailed": "실패한 항목 모두 재시도",

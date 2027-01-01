@@ -217,6 +217,13 @@
   "queue.failedCount": {
     "other": "{count} thất bại"
   },
+  "queue.whole": "Toàn bộ sách · EPUB",
+  "queue.verify": "Đang đợi xác minh {source}",
+  "queue.limited": "{source} đang giới hạn yêu cầu. Sẽ thử lại sau.",
+  "queue.retrySource": "Đang chờ thử lại {source}",
+  "errors.invalidEpub": "EPUB bị hỏng hoặc không đọc được.",
+  "errors.saveEpub": "Không lưu được EPUB. Kiểm tra dung lượng trống và quyền truy cập.",
+  "queue.limitedVerification": "Đang đợi xác minh {source} · {source} đang giới hạn yêu cầu",
   "queue.paused": "Đã tạm dừng",
   "queue.offline": "Ngoại tuyến",
   "queue.retryAllFailed": "Thử lại tất cả lượt tải lỗi",

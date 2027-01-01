@@ -41,6 +41,7 @@ data class DownloadQueueSnapshot(
 // Reserved queue key for an entire file, never sent to the extension as a chapter.
 internal const val SOURCE_EPUB = "grimoire:download:whole-epub"
 internal const val DOWNLOAD_QUEUE_PAGE_SIZE = 40
+internal class EpubFailure(val category: String, cause: Throwable? = null) : Exception(category, cause)
 internal class ChapterDownloadUnavailable(message: String) : Exception(message)
 
 /** Totals of one drain of the queue, from its first chapter until the queue empties, pauses or goes offline. */
@@ -103,13 +104,15 @@ internal class DesktopDownloadWorker(
     )
     private val gates = java.util.concurrent.ConcurrentHashMap<Long, Gate>()
 
-    fun notice(source: Long, name: String): String? {
+    private val attempts = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+
+    fun notice(source: Long): String? {
         val gate = gates[source] ?: return null
         return when {
-            gate.verifying && gate.limited -> "Source is rate limiting requests. Waiting for $name verification"
-            gate.verifying -> "Waiting for $name verification"
-            gate.limited && gate.until > now() -> "$name is limiting requests. Retrying later."
-            gate.failures > 0 -> "Waiting to retry $name"
+            gate.verifying && gate.limited -> "queue.limitedVerification"
+            gate.verifying -> "queue.verify"
+            gate.limited && gate.until > now() -> "queue.limited"
+            gate.failures > 0 -> "queue.retrySource"
             else -> null
         }
     }
@@ -150,8 +153,10 @@ internal class DesktopDownloadWorker(
             if (code != 408 && code != 429 && code !in 500..599) return false
         } else if (sourceCategory(failure) !in setOf("offline", "connection", "timeout")) return false
         val gate = gates[source] ?: Gate()
-        val failures = if (gate.failures >= 3 && gate.until <= now()) 1 else gate.failures + 1
+        // A burst of parallel failures consumes one attempt per chapter.
+        val failures = attempts.merge(entry.id, 1, Int::plus) ?: 1
         val exhausted = failures >= 3
+        if (exhausted) attempts.remove(entry.id)
         val wait = maxOf(status?.delayMillis ?: 0, retryMillis * if (exhausted) 30 else failures,
             gate.until - now())
         defer(source, gate.copy(failures = failures, limited = code == 429), wait)
@@ -165,7 +170,7 @@ internal class DesktopDownloadWorker(
         else gates.remove(source)
     }
 
-    private fun available(): Set<Long> {
+    fun available(): Set<Long> {
         val running = activeEntries.mapTo(HashSet()) { it.key.novel.sourceId }
         return sources().filterTo(HashSet()) { source ->
             val gate = gates[source]
@@ -175,6 +180,7 @@ internal class DesktopDownloadWorker(
 
     /** A cancelled batch cannot strand the next one behind a stale verification. */
     @Synchronized fun pruneHolds() {
+        attempts.keys.removeIf { !library.isQueued(it) }
         if (gates.isEmpty()) return
         val queued = library.queuedNovels().filterValues { it.queued > 0 }.keys.mapTo(HashSet()) { it.sourceId }
         for ((source, gate) in gates) {
@@ -311,6 +317,7 @@ internal class DesktopDownloadWorker(
             currentCoroutineContext().ensureActive()
             save(downloads, attempt, pages)
             saved = true
+            attempts.remove(entry.id)
             sourceSucceeded(entry.key.novel.sourceId)
             runSaved.incrementAndGet()
         } catch (fatal: VirtualMachineError) {
@@ -320,17 +327,12 @@ internal class DesktopDownloadWorker(
             logSourceFailure(failure)
             if (online()) {
                 if (!fetched && retryLater(entry, failure)) return
+                attempts.remove(entry.id)
                 val reason = when {
                     entry.key.url == SOURCE_EPUB -> {
-                        val category = sourceCategory(failure)
+                        val category = (failure as? EpubFailure)?.category ?: sourceCategory(failure)
                         reportError(category)
-                        when {
-                            category == "timeout" -> "The source timed out"
-                            category == "offline" -> "Check your internet connection"
-                            category == "connection" -> "Could not reach the source"
-                            failure.message == "The source's file is not a valid EPUB" -> "The source could not be read: The source's file is not a valid EPUB"
-                            else -> "The source could not provide this EPUB"
-                        }
+                        category
                     }
                     fetched -> "Could not save this chapter locally"
                     failure is ChapterDownloadUnavailable -> checkNotNull(failure.message)

@@ -307,6 +307,13 @@
     "many": "الفاشلة: {count}",
     "other": "الفاشلة: {count}"
   },
+  "queue.whole": "الكتاب كاملًا · EPUB",
+  "queue.verify": "بانتظار التحقق من {source}",
+  "queue.limited": "يحدّ {source} من الطلبات. سنحاول لاحقًا.",
+  "queue.retrySource": "بانتظار إعادة المحاولة مع {source}",
+  "errors.invalidEpub": "ملف EPUB تالف أو غير قابل للقراءة.",
+  "errors.saveEpub": "تعذر حفظ EPUB. تحقق من المساحة والأذونات.",
+  "queue.limitedVerification": "بانتظار التحقق من {source} · يحدّ {source} من الطلبات",
   "queue.paused": "متوقف مؤقتًا",
   "queue.offline": "غير متصل",
   "queue.retryAllFailed": "إعادة محاولة كل التنزيلات الفاشلة",

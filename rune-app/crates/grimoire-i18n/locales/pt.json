@@ -246,6 +246,13 @@
     "many": "{count} com falha",
     "other": "{count} com falha"
   },
+  "queue.whole": "Livro inteiro · EPUB",
+  "queue.verify": "Aguardando verificação de {source}",
+  "queue.limited": "{source} limita as solicitações. Tentaremos mais tarde.",
+  "queue.retrySource": "Aguardando para tentar novamente em {source}",
+  "errors.invalidEpub": "Este EPUB está danificado ou ilegível.",
+  "errors.saveEpub": "Não foi possível salvar o EPUB. Verifique o espaço livre e as permissões.",
+  "queue.limitedVerification": "Aguardando verificação de {source} · {source} limita as solicitações",
   "queue.paused": "Pausado",
   "queue.offline": "Offline",
   "queue.retryAllFailed": "Repetir todos com falha",

@@ -217,6 +217,13 @@
   "queue.failedCount": {
     "other": "失败 {count} 个"
   },
+  "queue.whole": "整本书 · EPUB",
+  "queue.verify": "等待 {source} 验证",
+  "queue.limited": "{source} 正在限制请求。稍后重试。",
+  "queue.retrySource": "等待重试 {source}",
+  "errors.invalidEpub": "EPUB 已损坏或无法读取。",
+  "errors.saveEpub": "无法保存 EPUB。请检查可用空间和权限。",
+  "queue.limitedVerification": "等待 {source} 验证 · {source} 正在限制请求",
   "queue.paused": "已暂停",
   "queue.offline": "离线",
   "queue.retryAllFailed": "重试所有失败项",

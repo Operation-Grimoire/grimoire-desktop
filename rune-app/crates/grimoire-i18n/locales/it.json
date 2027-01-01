@@ -246,6 +246,13 @@
     "many": "{count} non riusciti",
     "other": "{count} non riusciti"
   },
+  "queue.whole": "Libro intero · EPUB",
+  "queue.verify": "In attesa della verifica di {source}",
+  "queue.limited": "{source} limita le richieste. Nuovo tentativo più tardi.",
+  "queue.retrySource": "In attesa di riprovare con {source}",
+  "errors.invalidEpub": "Questo EPUB è danneggiato o illeggibile.",
+  "errors.saveEpub": "Impossibile salvare l’EPUB. Controlla lo spazio libero e i permessi.",
+  "queue.limitedVerification": "In attesa della verifica di {source} · {source} limita le richieste",
   "queue.paused": "In pausa",
   "queue.offline": "Offline",
   "queue.retryAllFailed": "Riprova tutti i download non riusciti",

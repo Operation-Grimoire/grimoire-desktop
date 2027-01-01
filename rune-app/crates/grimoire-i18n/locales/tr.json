@@ -235,6 +235,13 @@
     "one": "{count} başarısız",
     "other": "{count} başarısız"
   },
+  "queue.whole": "Kitabın tamamı · EPUB",
+  "queue.verify": "{source} doğrulaması bekleniyor",
+  "queue.limited": "{source} istekleri sınırlıyor. Daha sonra tekrar denenecek.",
+  "queue.retrySource": "{source} için yeniden deneme bekleniyor",
+  "errors.invalidEpub": "EPUB hasarlı veya okunamıyor.",
+  "errors.saveEpub": "EPUB kaydedilemedi. Boş alanı ve izinleri kontrol edin.",
+  "queue.limitedVerification": "{source} doğrulaması bekleniyor · {source} istekleri sınırlıyor",
   "queue.paused": "Duraklatıldı",
   "queue.offline": "Çevrimdışı",
   "queue.retryAllFailed": "Başarısız olanları yeniden dene",

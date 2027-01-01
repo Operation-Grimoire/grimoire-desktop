@@ -217,6 +217,13 @@
   "queue.failedCount": {
     "other": "{count}件失敗"
   },
+  "queue.whole": "書籍全体 · EPUB",
+  "queue.verify": "{source} の確認待ち",
+  "queue.limited": "{source} がリクエストを制限しています。後で再試行します。",
+  "queue.retrySource": "{source} の再試行待ち",
+  "errors.invalidEpub": "EPUB が破損しているか読み取れません。",
+  "errors.saveEpub": "EPUB を保存できません。空き容量と権限を確認してください。",
+  "queue.limitedVerification": "{source} の確認待ち · {source} がリクエストを制限しています",
   "queue.paused": "一時停止中",
   "queue.offline": "オフライン",
   "queue.retryAllFailed": "失敗したものをすべて再試行",

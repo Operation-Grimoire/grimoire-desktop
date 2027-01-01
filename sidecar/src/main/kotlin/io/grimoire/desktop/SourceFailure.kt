@@ -47,7 +47,7 @@ internal class SourceHttpFailure(val status: Int, retryAfter: String?) : IOExcep
             ?: runCatching {
                 ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - System.currentTimeMillis()
             }.getOrNull()
-    } ?: 0L
+    }?.coerceIn(0L, 15 * 60_000L) ?: 0L
 }
 
 internal fun Throwable.causes() = generateSequence(this) { it.cause }.take(8)

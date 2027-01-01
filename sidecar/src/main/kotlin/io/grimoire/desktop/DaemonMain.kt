@@ -1166,7 +1166,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     .put("error", error?.let { message ->
         when (message) {
             "Incorrect hidden categories PIN", "The hidden categories PIN changed on another device. Enter the new PIN",
-            "browser_check", "timeout", "connection", "offline", "source_unavailable" -> message
+            "epub_save", "invalid_epub", "source_missing", "browser_check", "timeout", "connection", "offline", "source_unavailable" -> message
             else -> if (HTTP_STATUS.containsMatchIn(message)) "source_unavailable" else "action_failed"
         }
     } ?: JSONObject.NULL)
@@ -1697,6 +1697,7 @@ private fun SavedBook.toJson(
 }
 
 internal fun ChapterListing.toJson(): JSONObject = JSONObject()
+    .put("waiting", waiting)
     .put("loading", loading)
     .put("error", error ?: JSONObject.NULL)
     .put("empty", empty)

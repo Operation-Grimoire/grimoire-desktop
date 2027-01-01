@@ -271,6 +271,13 @@
     "many": "Nieudane: {count}",
     "other": "Nieudane: {count}"
   },
+  "queue.whole": "Cała książka · EPUB",
+  "queue.verify": "Oczekiwanie na weryfikację {source}",
+  "queue.limited": "{source} ogranicza żądania. Ponowimy próbę później.",
+  "queue.retrySource": "Oczekiwanie na ponowną próbę w {source}",
+  "errors.invalidEpub": "Plik EPUB jest uszkodzony lub nieczytelny.",
+  "errors.saveEpub": "Nie można zapisać pliku EPUB. Sprawdź wolne miejsce i uprawnienia.",
+  "queue.limitedVerification": "Oczekiwanie na weryfikację {source} · {source} ogranicza żądania",
   "queue.paused": "Wstrzymano",
   "queue.offline": "Offline",
   "queue.retryAllFailed": "Ponów wszystkie nieudane",

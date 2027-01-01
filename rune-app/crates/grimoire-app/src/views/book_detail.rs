@@ -783,6 +783,7 @@ pub enum Primary {
     /// One tap restores the file from the Book Locker and opens it.
     Restore,
     DownloadEpub,
+    ShowQueue,
     Read,
 }
 
@@ -914,6 +915,14 @@ impl<'a> Facts<'a> {
     pub fn primary(&self) -> Option<Primary> {
         if self.remote {
             Some(Primary::Restore)
+        } else if self.needs_epub
+            && self
+                .book
+                .chapter_listing
+                .as_ref()
+                .is_some_and(|l| l.waiting.is_some())
+        {
+            Some(Primary::ShowQueue)
         } else if self.needs_epub {
             Some(Primary::DownloadEpub)
         } else if self.start.is_some() {
@@ -925,6 +934,7 @@ impl<'a> Facts<'a> {
     pub fn primary_enabled(&self) -> bool {
         let busy = self.file.is_some_and(|f| f.transfer.is_some());
         match self.primary() {
+            Some(Primary::ShowQueue) => true,
             Some(Primary::Restore) => !busy,
             Some(Primary::DownloadEpub) => {
                 !self.refreshing && !self.model.offline && self.source.is_some()
@@ -949,6 +959,7 @@ impl<'a> Facts<'a> {
                     None => i.t("detail.startReading"),
                 }
             }
+            Some(Primary::ShowQueue) => i.t("nav.downloads"),
             Some(Primary::DownloadEpub) => i.t(if self.refreshing {
                 "detail.downloading"
             } else {
@@ -2104,6 +2115,7 @@ fn actions(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
             button
                 .build(c, label, move |s: &mut State| match primary {
                     Primary::Restore => locker_request(s, "bookLockerDownload", None, true, ""),
+                    Primary::ShowQueue => s.send(Command::ShowDownloads),
                     Primary::DownloadEpub => s.send(Command::RefreshBook),
                     Primary::Read => {
                         let target = s
@@ -2121,6 +2133,18 @@ fn actions(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
                     }
                 })
                 .key("bd-primary"),
+        );
+    }
+    if let Some(waiting) = book
+        .chapter_listing
+        .as_ref()
+        .and_then(|l| l.waiting.as_deref())
+    {
+        line = line.child(
+            text(i.t_args(waiting, &[("source", &f.source_name)]))
+                .font(META)
+                .color(c.text_secondary)
+                .wrap(),
         );
     }
     // Library: category menu while saved, one tap to add otherwise.
@@ -4887,6 +4911,25 @@ mod tests {
         assert!(delete - again < 40., "nothing sits between them");
         // The Book Locker line sits in the hero, not in the menu.
         assert!(rt.find("bd-menu-locker-delete").is_none());
+    }
+
+    #[test]
+    fn paused_source_epub_opens_the_queue_instead_of_spinning() {
+        let mut model = fixture::model(fixture::Kind::Remote, 0);
+        model.cloud = None;
+        let book = model.book.as_mut().unwrap();
+        book.chapter_listing = Some(grimoire_core::ChapterListing {
+            waiting: Some("queue.paused".into()),
+            ..Default::default()
+        });
+        let mut s = State::default();
+        let facts = Facts::new(&s, &model, model.book.as_ref().unwrap());
+        assert_eq!(facts.primary(), Some(Primary::ShowQueue));
+        assert!(facts.primary_enabled());
+        assert!(!facts.refreshing);
+        fixture::install(&mut s, "en", model);
+        let nodes = crate::views::updates::tests::capture("epub-paused", s, 1280, false);
+        assert!(nodes.iter().any(|node| node.to_string().contains("Paused")));
     }
 
     #[test]

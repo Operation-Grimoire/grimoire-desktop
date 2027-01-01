@@ -289,6 +289,7 @@ internal fun ReaderState.revisedFrom(prior: ReaderState): ReaderState {
  * source is installed and the app is online; again only when the user asks. Gone once it has chapters.
  */
 data class ChapterListing(
+    val waiting: String? = null,
     /** The list is being fetched. */
     val loading: Boolean = false,
     /** Why the last fetch failed, or null. */
@@ -562,7 +563,7 @@ class ReaderModel(
         val sources = downloadSources()
         val queue = library.downloadQueue(0, downloadWorker.activeIds, canSeeHidden, sources)
         val next = if (queue.active == null && queue.runnableQueued > 0 && downloadWorker.draining && networkEnabled.get()) {
-            library.nextDownload(sources, canSeeHidden)
+            library.nextDownload(downloadWorker.available(), canSeeHidden)
         } else null
         val download = (queue.active ?: next)?.takeUnless { queue.paused || !networkEnabled.get() }?.let {
             ChapterDownloadProgress(it.key.novel, it.bookTitle, it.chapterTitle, queue.saved, queue.saved + queue.runnableQueued)
@@ -579,12 +580,24 @@ class ReaderModel(
             includeHidden = canSeeHidden,
         ).map { row ->
             val id = row.book.key.sourceId
-            val name = snapshot.sources.firstOrNull { it.sourceId == id }?.name ?: "source"
-            if (row.counts.queued > 0) row.copy(notice = downloadWorker.notice(id, name)) else row
+            if (row.counts.queued > 0) row.copy(notice = downloadWorker.notice(id)) else row
         }
         val live = liveSources(snapshot.sources)
         val openBookSourceName = snapshot.book?.takeIf { it.key.sourceId != ANDROID_LOCAL_SOURCE_ID }?.let { open ->
             live.firstOrNull { it.sourceId == open.key.sourceId }?.name ?: resolveSourceName(open.key)
+        }
+        val epubKey = snapshot.book?.key?.takeIf { bookStatuses[SOURCE_EPUB] == QueuedDownloadStatus.QUEUED }
+        val listings = if (epubKey == null) snapshot.chapterListing else {
+            val waiting = when {
+                snapshot.offline || !networkEnabled.get() -> "queue.offline"
+                queue.paused -> "queue.paused"
+                epubKey.sourceId !in sources -> "queue.waitingForSource"
+                queue.actives.any { it.key == ChapterKey(epubKey, SOURCE_EPUB) } -> null
+                else -> downloadWorker.notice(epubKey.sourceId) ?: "queue.queued"
+            }
+            snapshot.chapterListing + (epubKey to ChapterListing(
+                loading = waiting == null, waiting = waiting, sourceName = openBookSourceName,
+            ))
         }
         val withQueue = snapshot.copy(
             pendingRepository = snapshot.pendingRepository?.takeIf { pending ->
@@ -600,9 +613,7 @@ class ReaderModel(
             downloads = downloads,
             chapterDownload = download,
             bookDownloadStatuses = bookStatuses - SOURCE_EPUB,
-            chapterListing = if (bookStatuses[SOURCE_EPUB] == QueuedDownloadStatus.QUEUED && snapshot.book != null)
-                snapshot.chapterListing + (snapshot.book.key to ChapterListing(loading = true, sourceName = openBookSourceName))
-            else snapshot.chapterListing,
+            chapterListing = listings,
             lastDownloadRun = downloadWorker.lastRun,
         )
         if (canSeeHidden) return withQueue.copy(hasHiddenShelves = hiddenIds.isNotEmpty())
@@ -2633,7 +2644,7 @@ class ReaderModel(
     private suspend fun downloadSourceEpub(entry: QueuedDownload) {
         val key = entry.key.novel
         requireVisible(key)
-        val source = extensionFor(key.sourceId)?.source as? EpubSource ?: error("Missing EPUB source")
+        val source = extensionFor(key.sourceId)?.source as? EpubSource ?: throw EpubFailure("source_missing")
         val stored = library.book(key) ?: error("This novel is no longer available")
         val account = if (library.autoUploadSourceBooks()) syncHook.account() else null
         // Some listings already identify the file. Other sources can resolve a different
@@ -2648,17 +2659,25 @@ class ReaderModel(
             chapterListNovel(novel, source.getNovelDetails(novel))
         }
         val bytes = source.getEpub(download)
-        withContext(Dispatchers.IO) {
-            val context = currentCoroutineContext()
-            withSourceFile(bytes) { file ->
-                replaceSource(key) {
-                    library.keepSourceEpub(key, file, stored.effectiveNovel().title, System.currentTimeMillis(), account) {
-                        context.ensureActive()
-                        library.finishEpub(entry)
+        try {
+            withContext(Dispatchers.IO) {
+                val context = currentCoroutineContext()
+                withSourceFile(bytes) { file ->
+                    replaceSource(key) {
+                        library.keepSourceEpub(key, file, stored.effectiveNovel().title, System.currentTimeMillis(), account) {
+                            context.ensureActive()
+                            library.finishEpub(entry)
+                        }
                     }
                 }
-            }
-        } ?: error("This novel is no longer available")
+            } ?: error("This novel is no longer available")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: IllegalArgumentException) {
+            throw EpubFailure("invalid_epub", failure)
+        } catch (failure: Exception) {
+            throw EpubFailure("epub_save", failure)
+        }
         publishUpdateResults(key)
     }
 
@@ -3347,7 +3366,7 @@ class ReaderModel(
             val start = book != null && !state.value.offline && supported &&
                 (if (wholeBook) retry else listAttempts.add(key) || retry)
             val listing = ChapterListing(
-                loading = start,
+                loading = start && !wholeBook,
                 error = current?.error.takeUnless { start },
                 empty = current?.empty == true && !start,
                 unsupported = source != null && !supported,

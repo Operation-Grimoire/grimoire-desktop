@@ -270,7 +270,27 @@ fn transfer(c: &Colors) -> El {
         )
 }
 
-fn book_row(s: &State, c: &Colors, b: &NovelDownloads) -> El {
+const SOURCE_EPUB: &str = "grimoire:download:whole-epub";
+
+fn entry_title(s: &State, title: &str) -> String {
+    if title == SOURCE_EPUB {
+        s.i18n.t("queue.whole")
+    } else {
+        title.to_owned()
+    }
+}
+
+fn entry_error(s: &State, url: Option<&str>, error: Option<&str>) -> Option<String> {
+    error.map(|reason| {
+        if url == Some(SOURCE_EPUB) {
+            s.action_failure(reason)
+        } else {
+            reason.to_owned()
+        }
+    })
+}
+
+fn book_row(s: &State, c: &Colors, b: &NovelDownloads, m: &ReaderState) -> El {
     let i = &s.i18n;
     let id = key(b);
     let expanded = s.downloads.expanded(b);
@@ -329,10 +349,23 @@ fn book_row(s: &State, c: &Colors, b: &NovelDownloads) -> El {
                                 .truncate(),
                         )
                         .child(
-                            text(b.notice.clone().unwrap_or(tally))
-                                .font(META)
-                                .color(c.text_secondary)
-                                .truncate(),
+                            text(
+                                b.notice
+                                    .as_deref()
+                                    .map(|key| {
+                                        let source = m
+                                            .sources
+                                            .iter()
+                                            .find(|source| source.source_id == b.source_id);
+                                        source
+                                            .map(|src| i.t_args(key, &[("source", &src.name)]))
+                                            .unwrap_or_else(|| i.t("queue.waitingForSource"))
+                                    })
+                                    .unwrap_or(tally),
+                            )
+                            .font(META)
+                            .color(c.text_secondary)
+                            .truncate(),
                         ),
                 )
                 .child(
@@ -415,7 +448,7 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
     let i = &s.i18n;
     let mut actions = row().center_y().gap(4.);
     match *item {
-        Row::Book(n) => book_row(s, c, &books(m)[n]),
+        Row::Book(n) => book_row(s, c, &books(m)[n], m),
         Row::Loading => row()
             .px(58.)
             .center_y()
@@ -504,7 +537,14 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                 text("×").font(TITLE).color(c.text_secondary),
                 move |s| s.send(Command::CancelQueuedDownload { id: id.clone() }),
             ));
-            task(s, c, &e.chapter_title, state, e.error.as_deref(), actions)
+            task(
+                s,
+                c,
+                &entry_title(s, &e.chapter_title),
+                state,
+                entry_error(s, e.chapter_url.as_deref(), e.error.as_deref()).as_deref(),
+                actions,
+            )
         }
         Row::Chapter(n, j) => {
             let b = &books(m)[n];
@@ -520,8 +560,7 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                 Some(i.t("queue.waitingForSource"))
             } else if state == Failed {
                 Some(
-                    ch.error
-                        .clone()
+                    entry_error(s, Some(&ch.url), ch.error.as_deref())
                         .unwrap_or_else(|| i.t("queue.downloadFailed")),
                 )
             } else {
@@ -558,7 +597,7 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                             &if ch.name.trim().is_empty() {
                                 i.t_args("bookLocker.chapter", &[("number", &(j + 1).to_string())])
                             } else {
-                                ch.name.clone()
+                                entry_title(s, &ch.name)
                             },
                         )],
                     ))
@@ -639,7 +678,14 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                     .key(format!("downloads-cancel-{id}")),
                 );
             }
-            task(s, c, &ch.name, state, detail.as_deref(), actions)
+            task(
+                s,
+                c,
+                &entry_title(s, &ch.name),
+                state,
+                detail.as_deref(),
+                actions,
+            )
         }
     }
 }
@@ -860,12 +906,16 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                             .center_y()
                             .child(icon(&icons::DOWNLOADS, 18.).color(c.accent))
                             .child(
-                                text(format!("{}  ·  {}", run.book_title, run.chapter_title))
-                                    .font(BODY)
-                                    .dir(Direction::Auto)
-                                    .grow(1.)
-                                    .truncate()
-                                    .color(c.text_primary),
+                                text(format!(
+                                    "{}  ·  {}",
+                                    run.book_title,
+                                    entry_title(s, &run.chapter_title)
+                                ))
+                                .font(BODY)
+                                .dir(Direction::Auto)
+                                .grow(1.)
+                                .truncate()
+                                .color(c.text_primary),
                             )
                             .child(
                                 text(format!("{} / {}", run.done, run.total))
@@ -1165,25 +1215,31 @@ pub(super) mod tests {
             books[n].counts = [(state, 1)].into();
             let ch = books[n].chapters.as_mut().unwrap();
             ch.truncate(1);
-            ch[0].name = "Whole book · EPUB".into();
-            ch[0].error = (state == Failed).then(|| "The source timed out".into());
+            ch[0].url = SOURCE_EPUB.into();
+            ch[0].name = SOURCE_EPUB.into();
+            ch[0].error = (state == Failed).then(|| "timeout".into());
         }
+        m.sources.push(BrowseSource {
+            source_id: "42".into(),
+            name: "Northstar".into(),
+            ..Default::default()
+        });
         books.push(NovelDownloads {
             source_id: "42".into(),
             novel_url: "novel".into(),
             title: TITLES[2].into(),
-            notice: Some("Waiting for Northstar verification".into()),
+            notice: Some("queue.verify".into()),
             counts: [(Queued, 100)].into(),
             ..Default::default()
         });
         let current = m.chapter_download.as_mut().unwrap();
-        current.chapter_title = "Whole book · EPUB".into();
+        current.chapter_title = SOURCE_EPUB.into();
         current.total = 108;
         m.download_queue.as_mut().unwrap().queued = 101;
         let nodes = capture("epub-queue", scene(m, "en"), 1280, true);
         for key in [
-            "downloads-cancel--100:book-0:chapter-0",
-            "downloads-retry--100:book-1:chapter-0",
+            "downloads-cancel--100:book-0:grimoire:download:whole-epub",
+            "downloads-retry--100:book-1:grimoire:download:whole-epub",
         ] {
             assert!(nodes.iter().any(|n| n["key"] == key));
         }

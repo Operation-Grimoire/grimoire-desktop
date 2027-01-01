@@ -235,6 +235,13 @@
     "one": "{count} failed",
     "other": "{count} failed"
   },
+  "queue.whole": "Whole book · EPUB",
+  "queue.verify": "Waiting for {source} verification",
+  "queue.limited": "{source} is limiting requests. Retrying later.",
+  "queue.retrySource": "Waiting to retry {source}",
+  "errors.invalidEpub": "This EPUB is damaged or unreadable.",
+  "errors.saveEpub": "Couldn’t save the EPUB. Check free space and permissions.",
+  "queue.limitedVerification": "Waiting for {source} verification · {source} is limiting requests",
   "queue.paused": "Paused",
   "queue.offline": "Offline",
   "queue.retryAllFailed": "Retry all failed",

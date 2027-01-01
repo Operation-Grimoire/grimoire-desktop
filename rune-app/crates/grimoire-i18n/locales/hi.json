@@ -235,6 +235,13 @@
     "one": "{count} विफल",
     "other": "{count} विफल"
   },
+  "queue.whole": "पूरी किताब · EPUB",
+  "queue.verify": "{source} के सत्यापन की प्रतीक्षा है",
+  "queue.limited": "{source} अनुरोध सीमित कर रहा है। बाद में फिर प्रयास होगा।",
+  "queue.retrySource": "{source} पर फिर प्रयास की प्रतीक्षा है",
+  "errors.invalidEpub": "यह EPUB खराब है या पढ़ा नहीं जा सकता।",
+  "errors.saveEpub": "EPUB सहेज नहीं सके। खाली जगह और अनुमतियाँ जाँचें।",
+  "queue.limitedVerification": "{source} के सत्यापन की प्रतीक्षा है · {source} अनुरोध सीमित कर रहा है। बाद में फिर प्रयास होगा।",
   "queue.paused": "रुका हुआ",
   "queue.offline": "ऑफ़लाइन",
   "queue.retryAllFailed": "सभी असफल डाउनलोड फिर आज़माएँ",

@@ -217,6 +217,13 @@
   "queue.failedCount": {
     "other": "{count} gagal"
   },
+  "queue.whole": "Buku lengkap · EPUB",
+  "queue.verify": "Menunggu verifikasi {source}",
+  "queue.limited": "{source} membatasi permintaan. Akan dicoba lagi nanti.",
+  "queue.retrySource": "Menunggu untuk mencoba lagi di {source}",
+  "errors.invalidEpub": "EPUB rusak atau tidak dapat dibaca.",
+  "errors.saveEpub": "EPUB tidak dapat disimpan. Periksa ruang kosong dan izin.",
+  "queue.limitedVerification": "Menunggu verifikasi {source} · {source} membatasi permintaan",
   "queue.paused": "Dijeda",
   "queue.offline": "Offline",
   "queue.retryAllFailed": "Coba lagi semua yang gagal",

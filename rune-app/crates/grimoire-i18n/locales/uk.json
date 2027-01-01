@@ -271,6 +271,13 @@
     "many": "Невдалих: {count}",
     "other": "Невдалих: {count}"
   },
+  "queue.whole": "Уся книга · EPUB",
+  "queue.verify": "Очікування перевірки {source}",
+  "queue.limited": "{source} обмежує запити. Повторимо пізніше.",
+  "queue.retrySource": "Очікування повторної спроби для {source}",
+  "errors.invalidEpub": "EPUB пошкоджено або він не читається.",
+  "errors.saveEpub": "Не вдалося зберегти EPUB. Перевірте вільне місце та дозволи.",
+  "queue.limitedVerification": "Очікування перевірки {source} · {source} обмежує запити",
   "queue.paused": "Призупинено",
   "queue.offline": "Офлайн",
   "queue.retryAllFailed": "Повторити всі невдалі завантаження",

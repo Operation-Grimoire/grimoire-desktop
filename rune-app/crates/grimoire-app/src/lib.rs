@@ -174,6 +174,9 @@ impl State {
     }
     fn action_failure(&self, message: &str) -> String {
         self.i18n.t(match message {
+            "invalid_epub" => "errors.invalidEpub",
+            "epub_save" => "errors.saveEpub",
+            "source_missing" => "chapterList.sourceMissingUnnamed",
             "offline" => "errors.offline",
             "timeout" => "errors.timeout",
             "connection" => "errors.connection",
