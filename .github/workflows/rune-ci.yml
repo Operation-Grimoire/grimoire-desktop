@@ -103,4 +103,6 @@ jobs:
         run: cargo build --locked -p grimoire-platform --features browser-helper --bin grimoire-source-browser
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
