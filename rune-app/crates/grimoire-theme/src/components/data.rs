@@ -337,14 +337,16 @@ impl SelectionBar {
         self
     }
     pub fn build(self, c: &Colors) -> El {
+        let (chrome_left, chrome_right) = super::content_chrome_padding();
         let mut bar = row()
             .w_full()
             .h(PAGE_HEADER_HEIGHT)
-            .px(crate::space::PAGE)
+            .pl(crate::space::PAGE + chrome_left)
+            .pr(crate::space::PAGE + chrome_right)
             .gap(8.)
             .center_y()
             .fill(c.header_glass)
-            
+            .window_drag()
             .border_sides([0., 0., 1., 0.], c.border_hairline);
         if let Some(key) = self.key {
             bar = bar.key(key);
