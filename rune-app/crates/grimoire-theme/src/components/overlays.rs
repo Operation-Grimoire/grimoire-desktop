@@ -208,12 +208,15 @@ impl Sheet {
             })
             .role("dialog")
             .label(self.title.clone());
+        let (chrome_left, chrome_right) = super::content_chrome_padding();
         let mut header = row()
             .w_full()
             .h(52.)
-            .px(20.)
+            .pl(20. + chrome_left)
+            .pr(20. + chrome_right)
             .gap(12.)
             .center_y()
+            .window_drag()
             .border_sides([0., 0., 1., 0.], c.border_hairline)
             .child(
                 text(self.title)

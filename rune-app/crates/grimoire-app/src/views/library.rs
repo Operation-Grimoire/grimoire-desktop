@@ -925,12 +925,15 @@ fn selection_bar(s: &State, m: &ReaderState, r: &Results, c: &Colors) -> El {
             .key("library-remove")
             .disabled(disabled),
     );
+    let (chrome_left, chrome_right) = content_chrome_padding();
     row()
         .key("library-selection")
         .label(i.t("library.selectionRegion"))
         .w_full()
-        .px(space::PAGE)
+        .pl(space::PAGE + chrome_left)
+        .pr(space::PAGE + chrome_right)
         .py(14.)
+        .window_drag()
         .center_y()
         .gap(8.)
         .flex_wrap()
