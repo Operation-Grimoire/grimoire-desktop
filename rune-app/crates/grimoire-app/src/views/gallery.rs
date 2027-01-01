@@ -653,13 +653,24 @@ fn integrated_gallery() {
                 }
             }
         }
-        if name.starts_with("24-picker") || name == "04d-reader-ar-voice" {
+        if name.starts_with("24-picker") {
+            assert!(
+                nodes.iter().any(|n| n["key"] == "chapter-picker-panel"),
+                "{name}"
+            );
+            let locale = if name.ends_with("ar") { "ar" } else { "en" };
+            let chapter = I18n::new(locale).t_args("bookLocker.chapter", &[("number", "1")]);
             assert!(
                 nodes
                     .iter()
-                    .any(|n| n["text"].as_str().is_some_and(|t| t.starts_with('✓'))),
+                    .any(|n| n["label"].as_str() == Some(chapter.as_str())),
                 "{name}"
             );
+        }
+        if name == "04d-reader-ar-voice" {
+            for key in ["speech-voice-0", "speech-voice-1", "speech-voice-2"] {
+                assert!(nodes.iter().any(|n| n["key"] == key), "{name} {key}");
+            }
         }
         if matches!(name, "09-migrate-recovery-light" | "16-migration-ar") {
             assert!(
@@ -714,12 +725,10 @@ fn integrated_gallery() {
             let app_name = grimoire_i18n::I18n::new("ar").t("common.appName");
             let visible = nodes
                 .iter()
-                .filter_map(|node| {
-                    if node["key"] == "find-query" {
-                        node["label"].as_str()
-                    } else {
-                        node["text"].as_str()
-                    }
+                .flat_map(|node| {
+                    [node["text"].as_str(), node["label"].as_str()]
+                        .into_iter()
+                        .flatten()
                 })
                 .filter(|text| *text != app_name)
                 .collect::<Vec<_>>()
@@ -759,7 +768,11 @@ fn integrated_gallery() {
             }
         }
         if name == "03-reader-readaloud-dark" {
-            assert!(nodes.iter().any(|n| n["text"] == "Read aloud"));
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"] == "Read aloud" || n["label"] == "Read aloud")
+            );
         }
     }
     assert!(warnings.is_empty(), "{warnings:?}");

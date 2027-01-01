@@ -10,14 +10,23 @@ use grimoire_core::{
     Route, SettingsTab as Tab, SyncStatus, ThemeMode, ViewName,
 };
 use grimoire_i18n::I18n;
-use grimoire_theme::{BODY, Colors, META, TITLE, Theme, components::*, icons};
-use rune::{Color, El, Icon, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
+use grimoire_theme::{BODY, DISPLAY, META, Theme, components::*, icons};
+use grimoire_theme::Colors;
+use rune::{
+    Color, Direction, El, Icon, ScrollSpec, TextStyle, TextEdit, Tx, col, el, icon, row, text,
+};
+use rune_headless::Button as HeadlessButton;
 use std::{
+    cell::RefCell,
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
+
+pub(super) use grimoire_theme::icons::{BOOK_OPEN as BOOK, CLOUD};
 
 #[derive(Default)]
 pub struct Settings {
@@ -49,6 +58,7 @@ pub struct Settings {
     pub(super) voices: Vec<String>,
     voices_generation: Option<u64>,
     pub(crate) languages_open: bool,
+    reports_expanded: Option<HashSet<usize>>,
 }
 
 impl Settings {
@@ -258,53 +268,31 @@ pub(super) fn save(s: &mut State, change: impl FnOnce(&mut DesktopPreferences)) 
 }
 
 const TABS: [(Tab, &str, &Icon); 12] = [
-    (Tab::Account, "cloud.title", &CLOUD),
-    (Tab::Appearance, "settings.appearance", &PALETTE),
-    (Tab::Reader, "settings.readerDefaults", &BOOK),
-    (Tab::ReadAloud, "readAloud.title", &AUDIO),
+    (Tab::Account, "cloud.title", &icons::CLOUD),
+    (Tab::Appearance, "settings.appearance", &icons::PALETTE),
+    (Tab::Reader, "settings.readerDefaults", &icons::BOOK_OPEN),
+    (Tab::ReadAloud, "readAloud.title", &icons::AUDIO),
     (Tab::Library, "settings.libraryUpdates", &icons::UPDATES),
     (Tab::Backup, "backup.title", &icons::DOWNLOADS),
-    (Tab::Privacy, "privacy.title", &LOCK),
-    (Tab::Github, "github.title", &CODE),
+    (Tab::Privacy, "privacy.title", &icons::LOCK),
+    (Tab::Github, "github.title", &icons::CODE),
     (Tab::Network, "settings.network", &icons::BROWSE),
-    (Tab::Storage, "settings.dataStorage", &DISK),
-    (Tab::Tours, "tours.section", &HELP),
-    (Tab::About, "settings.about", &INFO),
+    (Tab::Storage, "settings.dataStorage", &icons::DISK),
+    (Tab::Tours, "tours.section", &icons::HELP),
+    (Tab::About, "settings.about", &icons::INFO),
 ];
 
-macro_rules! glyph {
-    ($name:ident,$path:literal) => {
-        pub(super) static $name:Icon=Icon{name:stringify!($name),view:24.,body:concat!(
-        r#"<path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d=""#,
-        $path,r#""/>"#)};
-    };
+fn mono() -> TextStyle {
+    TextStyle::new(12.5, 400.).mono().lh(16.)
 }
-glyph!(
-    CLOUD,
-    "M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19Z"
-);
-glyph!(LOCK, "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3");
-glyph!(
-    PALETTE,
-    "M12 3a9 9 0 1 0 0 18c5 0-1-6 4-6 9 0 5-12-4-12zM7 12v.1m2-4v.1m4-1v.1m4 3v.1"
-);
-glyph!(CODE, "M7 6l-5 6 5 6m10-12 5 6-5 6M14 4l-4 16");
-glyph!(AUDIO, "M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4");
-glyph!(BOOK, "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14");
-glyph!(DISK, "M3 14l3-9h12l3 9v5H3zM3 14h18m-4 2.5h.1");
-glyph!(INFO, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.3");
-glyph!(
-    HELP,
-    "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9 9a3 3 0 1 1 5 2.5L12 13v1m0 3v.1"
-);
 
 pub(super) fn view(s: &State, m: &ReaderState, t: &Theme, tab: Tab) -> El {
     let c = &t.colors;
     let i = &s.i18n;
     let search = SearchInput::field(&s.settings.search, &i.t("common.search"))
         .on_edit(|s: &mut State| &mut s.settings.search)
-        .clear_button()
         .build(&t.kit)
+        .w(200.)
         .key("settings-search");
     let query = s.settings.search.text.trim().to_lowercase();
     let current = if tab == Tab::Account && m.cloud.is_none() {
@@ -312,29 +300,40 @@ pub(super) fn view(s: &State, m: &ReaderState, t: &Theme, tab: Tab) -> El {
     } else {
         tab
     };
+    let window_width = rune::memo::window_width().unwrap_or(1280.);
+    let content_width = (window_width - if s.collapsed { 60. } else { 228. } - 1.).max(240.);
+    let rail_width = if content_width < 620. { 192. } else { 252. };
+    let pane_pad = if content_width < 620. { 20. } else { 32. };
+    let pane_outer = (content_width - rail_width - 1.).min(680.);
+    let pane_content = (pane_outer - 2. * pane_pad - 24.).max(96.);
+    let layer = Rc::new(RefCell::new(Vec::<El>::new()));
     let mut sections = Vec::new();
     for (id, key, glyph) in TABS {
         if id == Tab::Account && m.cloud.is_none() {
             continue;
         }
         let title = i.t(key);
-        let mut rows = Rows {
+        let filter = if title.to_lowercase().contains(&query) {
+            String::new()
+        } else {
+            query.clone()
+        };
+        let mut section = Section {
             i,
             c,
-            filter: if title.to_lowercase().contains(&query) {
-                ""
-            } else {
-                &query
-            },
+            t,
+            layer: layer.clone(),
+            filter: &filter,
+            max_control: pane_content,
             list: vec![],
         };
         if current == id || !query.is_empty() {
-            populate(&mut rows, id, s, m);
-            if rows.list.is_empty() && !query.is_empty() {
+            populate(&mut section, id, s, m);
+            if section.list.is_empty() && !query.is_empty() {
                 continue;
             }
         }
-        sections.push((id, key, glyph, title, rows.list));
+        sections.push((id, key, glyph, title, section.list));
     }
     let selected = if sections.iter().any(|item| item.0 == current) {
         Some(current)
@@ -345,10 +344,9 @@ pub(super) fn view(s: &State, m: &ReaderState, t: &Theme, tab: Tab) -> El {
         .key("settings-rail")
         .role("navigation")
         .label(i.t("settings.sections"))
-        .w(221.)
+        .w_full()
         .h_full()
-        .px(12.)
-        .gap(3.)
+        .gap(2.)
         .scroll(ScrollSpec::default());
     let mut pane = col()
         .key(selected.map_or_else(
@@ -359,38 +357,58 @@ pub(super) fn view(s: &State, m: &ReaderState, t: &Theme, tab: Tab) -> El {
         .min_w(0.)
         .h_full()
         .scroll(ScrollSpec::default())
-        .px(24.)
-        .pb(30.);
+        .px(pane_pad)
+        .pt(24.)
+        .pb(40.);
     if selected.is_none() {
         pane = pane.child(
-            text(i.t("browse.noResults"))
-                .font(TITLE)
-                .color(c.text_secondary),
+            EmptyState::new(&icons::SEARCH_X, c, i.t("browse.noResults"))
+                .detail(i.t("common.search"))
+                .actions(
+                    ActionButton::Secondary
+                        .sm()
+                        .build(c, i.t("common.clearSearch"), |s: &mut State| {
+                            s.settings.search = TextEdit::new("");
+                        })
+                        .key("settings-clear-search"),
+                )
+                .build(c),
         )
     }
     for (id, key, glyph, title, items) in sections {
         let active = Some(id) == selected;
         let fg = if active { c.accent } else { c.text_secondary };
+        let face = row()
+            .w_full()
+            .h(32.)
+            .px(10.)
+            .gap(10.)
+            .center_y()
+            .radius(6.)
+            .fill(if active {
+                c.accent_soft
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(c.row_hover)
+            .focus_ring(2., 1., c.focus_ring)
+            .child(icon(glyph, 17.).color(fg).a11y_hidden())
+            .child(
+                text(title.clone())
+                    .font(BODY)
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate()
+                    .color(if active {
+                        c.text_primary
+                    } else {
+                        c.text_secondary
+                    }),
+            );
         rail = rail.child(
-            row()
-                .key(format!("settings-tab-{id:?}"))
-                .w_full()
-                .min_h(38.)
-                .py(7.)
-                .px(10.)
-                .gap(10.)
-                .center_y()
-                .radius(7.)
-                .fill(if active {
-                    c.accent_soft
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover_fill(c.row_hover)
-                .role("button")
-                .a11y_selected(active)
+            HeadlessButton::new(face)
                 .label(title.clone())
-                .focusable(true)
+                .pressed(active)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     tx.instant();
                     s.route = Route::Settings(id);
@@ -401,25 +419,18 @@ pub(super) fn view(s: &State, m: &ReaderState, t: &Theme, tab: Tab) -> El {
                         _ => {}
                     }
                 })
-                .child(icon(glyph, 17.).color(fg))
-                .child(
-                    text(title.clone())
-                        .font(BODY)
-                        .grow(1.)
-                        .min_w(0.)
-                        .wrap()
-                        .color(fg),
-                ),
+                .build()
+                .key(format!("settings-tab-{id:?}")),
         );
         if active {
             pane = pane.child(
                 col()
                     .key(key)
                     .w_full()
-                    .max_w(790.)
                     .child(
                         text(title)
-                            .font(grimoire_theme::DISPLAY)
+                            .role("heading")
+                            .font(DISPLAY)
                             .color(c.text_primary)
                             .wrap(),
                     )
@@ -428,80 +439,131 @@ pub(super) fn view(s: &State, m: &ReaderState, t: &Theme, tab: Tab) -> El {
             );
         }
     }
-    col()
-        .grow(1.)
-        .min_h(0.)
-        .child(SectionHeader::build(c, i.t("settings.title"), search))
-        .child(
-            row()
-                .grow(1.)
-                .min_h(0.)
-                .child(rail)
-                .child(el().w(1.).h_full().fill(c.border_hairline))
-                .child(pane),
-        )
+    let header = PageHeader::new(i.t("settings.title"))
+        .search(search)
+        .build(c);
+    let root = SettingsLayout::new()
+        .header(header)
+        .rail(el().w_full().h_full().child(rail))
+        .pane(pane)
+        .rail_width(rail_width)
+        .pane_width(680.)
+        .build(c)
+        .key("settings");
+    let overlays = std::mem::take(&mut *layer.borrow_mut());
+    if overlays.is_empty() {
+        root
+    } else {
+        root.children(overlays)
+    }
 }
 
-struct Rows<'a> {
+struct Section<'a> {
     i: &'a I18n,
     c: &'a Colors,
+    t: &'a Theme,
+    layer: Rc<RefCell<Vec<El>>>,
     filter: &'a str,
+    max_control: f32,
     list: Vec<El>,
 }
-impl Rows<'_> {
+
+impl Section<'_> {
     fn add(&mut self, key: &str, terms: &str, el: El) {
         if self.filter.is_empty() || terms.to_lowercase().contains(self.filter) {
             self.list.push(el.key(format!("settings-{key}")));
         }
+    }
+    fn frame(
+        &mut self,
+        key: &str,
+        terms: &str,
+        title: String,
+        subtitle: Option<String>,
+        hint: Option<String>,
+        control: Option<El>,
+    ) {
+        let mut row = SettingRow::new(title);
+        if let Some(subtitle) = subtitle.filter(|s| !s.trim().is_empty()) {
+            row = row.subtitle(subtitle);
+        }
+        if let Some(hint) = hint.filter(|h| !h.trim().is_empty()) {
+            row = row.hint(hint);
+        }
+        if let Some(control) = control {
+            row = row.control(control.max_w(self.max_control));
+        }
+        self.add(key, terms, row.build(self.c));
     }
     fn item(&mut self, key: &str, title: String, detail: String, action: El) {
         let terms = format!(
             "{title} {detail} {}",
             action.label_ref().unwrap_or_default()
         );
-        let mut labels = col()
-            .grow(1.)
-            .min_w(0.)
-            .gap(2.)
-            .child(text(title).font(BODY).color(self.c.text_primary).wrap());
-        if !detail.is_empty() {
-            labels = labels.child(text(detail).font(META).color(self.c.text_secondary).wrap())
-        }
-        self.add(
-            key,
-            &terms,
-            col()
-                .w_full()
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(12.)
-                        .py(12.)
-                        .child(labels)
-                        .child(action),
-                )
-                .child(el().h(1.).w_full().fill(self.c.border_hairline)),
-        );
+        let subtitle = (!detail.is_empty()).then_some(detail);
+        self.frame(key, &terms, title, subtitle, None, Some(action));
     }
-    fn setting(&mut self, key: &str, detail: &str, action: El) {
-        self.item(key, self.i.t(key), self.i.t(detail), action);
+    fn item_hint(&mut self, key: &str, title: String, hint: String, action: El) {
+        let terms = format!(
+            "{title} {hint} {}",
+            action.label_ref().unwrap_or_default()
+        );
+        self.frame(key, &terms, title, None, Some(hint), Some(action));
+    }
+    fn switch_control(
+        &self,
+        title: &str,
+        on: bool,
+        disabled: bool,
+        toggle: impl Fn(&mut State) + 'static,
+    ) -> El {
+        Switch::new(on)
+            .disabled(disabled)
+            .build(self.c, title.to_owned(), toggle)
     }
     fn switch(&mut self, key: &str, detail: &str, on: bool, f: impl Fn(&mut State) + 'static) {
-        self.setting(key, detail, switch(self.c, self.i.t(key), on, f));
+        let title = self.i.t(key);
+        let subtitle = if detail.is_empty() {
+            String::new()
+        } else {
+            self.i.t(detail)
+        };
+        let terms = format!("{title} {subtitle}");
+        let control = self.switch_control(&title, on, false, f);
+        self.frame(
+            key,
+            &terms,
+            title,
+            (!subtitle.is_empty()).then_some(subtitle),
+            None,
+            Some(control),
+        );
+    }
+    fn switch_hint(&mut self, key: &str, hint_key: &str, on: bool, f: impl Fn(&mut State) + 'static) {
+        let title = self.i.t(key);
+        let hint = self.i.t(hint_key);
+        let terms = format!("{title} {hint}");
+        let control = self.switch_control(&title, on, false, f);
+        self.frame(key, &terms, title, None, Some(hint), Some(control));
+    }
+    fn switch_hint_disabled(
+        &mut self,
+        key: &str,
+        hint: Option<&str>,
+        on: bool,
+        disabled: bool,
+        f: impl Fn(&mut State) + 'static,
+    ) {
+        let title = self.i.t(key);
+        let hint = hint.map(|h| self.i.t(h));
+        let terms = format!("{title} {}", hint.clone().unwrap_or_default());
+        let control = self.switch_control(&title, on, disabled, f);
+        self.frame(key, &terms, title, None, hint, Some(control));
     }
     fn group(&mut self, key: &str, extra: &str, body: El) {
         let title = self.i.t(key);
-        self.add(
-            key,
-            &format!("{title} {extra}"),
-            col()
-                .w_full()
-                .py(12.)
-                .gap(10.)
-                .child(text(title).font(TITLE).color(self.c.text_primary).wrap())
-                .child(body),
-        );
+        let group = SettingGroup::new().title(title.clone()).child(body).build(self.c);
+        self.add(key, &format!("{title} {extra}"), group);
     }
     fn step(
         &mut self,
@@ -512,28 +574,72 @@ impl Rows<'_> {
         step: i64,
         set: impl Fn(&mut State, i64) + Copy + 'static,
     ) {
-        let button = |symbol: &str, delta: i64, id: &str| {
-            let next = (value + delta).clamp(*range.start(), *range.end());
-            ActionButton::Secondary
-                .build(self.c, symbol.into(), move |s: &mut State| set(s, next))
-                .key(id)
-                .label(self.i.t_args(id, &[("name", &self.i.t(key))]))
-                .disabled(value == next)
-        };
-        self.setting(
-            key,
-            "",
-            row()
-                .gap(4.)
-                .center_y()
-                .child(button("−", -step, "settings.decreaseNamed"))
-                .child(
-                    el().w(54.)
-                        .center()
-                        .child(text(label).color(self.c.text_primary).font(BODY)),
-                )
-                .child(button("+", step, "settings.increaseNamed")),
-        );
+        let title = self.i.t(key);
+        let dec = (value - step).clamp(*range.start(), *range.end());
+        let inc = (value + step).clamp(*range.start(), *range.end());
+        let dec_label = self
+            .i
+            .t_args("settings.decreaseNamed", &[("name", &title)]);
+        let inc_label = self
+            .i
+            .t_args("settings.increaseNamed", &[("name", &title)]);
+        let control = row()
+            .gap(4.)
+            .center_y()
+            .child(
+                IconButton::new(&icons::MINUS, dec_label)
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .disabled(value <= *range.start())
+                    .key(format!("{key}-dec"))
+                    .build(self.c, move |s: &mut State| set(s, dec)),
+            )
+            .child(
+                el().min_w(56.).center().child(
+                    text(label)
+                        .font(TextStyle {
+                            weight: 500.,
+                            ..BODY
+                        })
+                        .color(self.c.text_primary),
+                ),
+            )
+            .child(
+                IconButton::new(&icons::PLUS, inc_label)
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .disabled(value >= *range.end())
+                    .key(format!("{key}-inc"))
+                    .build(self.c, move |s: &mut State| set(s, inc)),
+            );
+        self.item(key, title, String::new(), control);
+    }
+    fn step_plain(
+        &mut self,
+        key: &str,
+        value: i64,
+        range: std::ops::RangeInclusive<i64>,
+        step: i64,
+        set: impl Fn(&mut State, i64) + Copy + 'static,
+    ) {
+        let title = self.i.t(key);
+        let dec = self
+            .i
+            .t_args("settings.decreaseNamed", &[("name", &title)]);
+        let inc = self
+            .i
+            .t_args("settings.increaseNamed", &[("name", &title)]);
+        let control = Stepper::new(
+            format!("{key}-stepper"),
+            title.clone(),
+            value,
+            *range.start(),
+            *range.end(),
+            step,
+        )
+        .labels(dec, inc)
+        .build(self.c, set);
+        self.item(key, title, String::new(), control);
     }
     fn choices<T: Copy + PartialEq + 'static>(
         &mut self,
@@ -542,70 +648,42 @@ impl Rows<'_> {
         selected: T,
         set: impl Fn(&mut State, T) + Copy + 'static,
     ) {
-        let mut options = row().w_full().flex_wrap().gap(6.);
-        let mut terms = String::new();
-        for &(value, label) in values {
-            let title = self.i.t(label);
-            terms.push_str(&format!(" {title}"));
-            options = options.child(choice(self.c, label, title, value == selected, move |s| {
-                set(s, value)
-            }));
-        }
-        self.group(key, &terms, options);
-    }
-}
-
-fn switch<M>(c: &Colors, label: String, on: bool, toggle: impl rune::IntoPressHandler<M>) -> El {
-    el().key("switch")
-        .role("switch")
-        .checked(on)
-        .label(label)
-        .focusable(true)
-        .on_press(toggle)
-        .size(38., 22.)
-        .radius(11.)
-        .fill(if on { c.accent } else { c.text_muted })
-        .child(
-            el().size(16., 16.)
-                .radius(8.)
-                .fill(if on { c.accent_fg } else { c.bg_canvas })
-                .absolute(if on { 19. } else { 3. }, 3.),
-        )
-}
-
-fn choice(
-    c: &Colors,
-    key: &str,
-    label: String,
-    selected: bool,
-    press: impl Fn(&mut State) + 'static,
-) -> El {
-    el().key(key.to_owned())
-        .role("button")
-        .a11y_selected(selected)
-        .label(label.clone())
-        .focusable(true)
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            // A direction switch must not animate both panes through each other.
-            tx.instant();
-            press(s);
-        })
-        .fill(if selected {
-            c.accent_soft
+        let title = self.i.t(key);
+        let labels: Vec<String> = values.iter().map(|(_, label)| self.i.t(label)).collect();
+        let terms = format!("{title} {}", labels.join(" "));
+        let index = values.iter().position(|(v, _)| *v == selected).unwrap_or(0);
+        let control = if values.len() <= 4 {
+            let vals: Vec<T> = values.iter().map(|(v, _)| *v).collect();
+            SegmentedTabs::new(&labels, Some(index))
+                .key(format!("{key}-tabs"))
+                .build(self.c, move |s: &mut State, index| {
+                    if let Some(value) = vals.get(index) {
+                        set(s, *value);
+                    }
+                })
         } else {
-            c.bg_surface
-        })
-        .hover_fill(c.bg_surface_hover)
-        .radius(7.)
-        .px(13.)
-        .py(8.)
-        .center()
-        .child(
-            text(label)
-                .font(BODY)
-                .color(if selected { c.accent } else { c.text_primary })
-                .wrap(),
-        )
+            let mut select = OptionSelect::new(format!("{key}-select"), title.clone());
+            for (index, label) in labels.iter().enumerate() {
+                select = select.option(index.to_string(), label.clone());
+            }
+            let vals: Vec<T> = values.iter().map(|(v, _)| *v).collect();
+            select
+                .current(Some(&index.to_string()))
+                .build()
+                .on_choose(move |s: &mut State, id: &str, _: &mut Tx| {
+                    if let Ok(index) = id.parse::<usize>()
+                        && let Some(value) = vals.get(index)
+                    {
+                        set(s, *value);
+                    }
+                })
+                .build(&self.t.kit, &mut self.layer.borrow_mut())
+        };
+        let row = SettingRow::new(title)
+            .control(control.max_w(self.max_control))
+            .build(self.c);
+        self.add(key, &terms, row);
+    }
 }
 
 pub(super) fn link(c: &Colors, label: String, url: &'static str, primary: bool) -> El {
@@ -723,33 +801,38 @@ pub(super) fn account_error_key(err: &str) -> &'static str {
     }
 }
 
-fn alerts(rows: &mut Rows, a: &CloudAccountState, offline: bool, full: bool) {
-    let i = rows.i;
-    let c = rows.c;
-    let mut show = |key: &str, detail: String, notice: bool| {
-        let title = i.t(key);
-        let terms = format!("{title} {detail}");
-        let mut panel = col()
-            .w_full()
-            .radius(8.)
-            .padding(12.)
-            .gap(3.)
-            .role(if notice { "status" } else { "alert" })
-            .fill(if notice { c.bg_surface } else { c.danger_soft })
-            .child(
-                text(title)
-                    .font(TITLE)
-                    .color(if notice { c.text_primary } else { c.danger })
-                    .wrap(),
-            );
-        if !detail.is_empty() {
-            panel = panel.child(text(detail).font(BODY).color(c.text_secondary).wrap())
-        }
-        rows.add(key, &terms, panel);
+fn push_alert(
+    section: &mut Section,
+    key: &str,
+    title: String,
+    detail: String,
+    notice: bool,
+) {
+    let tone = if notice {
+        BannerTone::Info
+    } else {
+        BannerTone::Danger
+    };
+    let terms = format!("{title} {detail}");
+    let mut banner = StatusBanner::new(tone)
+        .card()
+        .title(title)
+        .role(if notice { "status" } else { "alert" });
+    if !detail.trim().is_empty() {
+        banner = banner.message(detail);
+    }
+    let built = banner.build(section.c, &section.t.kit);
+    section.add(key, &terms, built);
+}
+
+fn alerts(section: &mut Section, a: &CloudAccountState, offline: bool, full: bool) {
+    let i = section.i;
+    let show = |section: &mut Section, key: &str, detail: String, notice: bool| {
+        push_alert(section, key, i.t(key), detail, notice);
     };
     if let Some(err) = a.error.as_deref() {
         let key = account_error_key(err);
-        show(key, String::new(), err == "disconnected");
+        show(section, key, String::new(), err == "disconnected");
         if err == "disconnected" {
             return;
         }
@@ -758,7 +841,7 @@ fn alerts(rows: &mut Rows, a: &CloudAccountState, offline: bool, full: bool) {
         return;
     }
     if a.sync_error.as_deref() == Some("ACCOUNT_DELETING") {
-        show("cloud.deleting", String::new(), false);
+        show(section, "cloud.deleting", String::new(), false);
         return;
     }
     if a.email.is_none() {
@@ -770,7 +853,13 @@ fn alerts(rows: &mut Rows, a: &CloudAccountState, offline: bool, full: bool) {
             CloudPause::Device => ("cloud.deviceOffTitle", "cloud.deviceOffBody"),
             CloudPause::Unknown => ("cloud.pausedTitle", ""),
         };
-        show(key, i.t(body), false);
+        let title = i.t(key);
+        let detail = if body.is_empty() {
+            String::new()
+        } else {
+            i.t(body)
+        };
+        push_alert(section, key, title, detail, false);
         return;
     }
     let mut storage_full = full;
@@ -784,37 +873,41 @@ fn alerts(rows: &mut Rows, a: &CloudAccountState, offline: bool, full: bool) {
         match code {
             Some("QUOTA_EXCEEDED") => match a.sync_quota_code.as_deref() {
                 Some("device_limit" | "devices") => {
-                    show("cloud.deviceLimit", i.t("cloud.deviceLimitBody"), false)
+                    let key = "cloud.deviceLimit";
+                    push_alert(section, key, i.t(key), i.t("cloud.deviceLimitBody"), false)
                 }
                 Some("book_storage") => storage_full = true,
-                _ => show("cloud.quota", String::new(), false),
+                _ => show(section, "cloud.quota", String::new(), false),
             },
-            Some("SIGNED_OUT") => show("cloud.refused", String::new(), false),
-            Some("ACCOUNT_UNAVAILABLE") => show("cloud.accountUnavailable", String::new(), false),
-            Some("ACCOUNT_NOT_PROVISIONED") => show("cloud.provisioning", String::new(), false),
+            Some("SIGNED_OUT") => show(section, "cloud.refused", String::new(), false),
+            Some("ACCOUNT_UNAVAILABLE") => show(section, "cloud.accountUnavailable", String::new(), false),
+            Some("ACCOUNT_NOT_PROVISIONED") => show(section, "cloud.provisioning", String::new(), false),
             _ => {
                 if let Some(ms) = a.sync_held_until {
-                    let (title, detail) = if a.sync_held_all == Some(true) {
+                    let (title_key, detail_key) = if a.sync_held_all == Some(true) {
                         ("cloud.heldAllTitle", "cloud.heldAllBody")
                     } else {
                         ("cloud.heldTitle", "cloud.heldBody")
                     };
-                    show(title, i.t_args(detail, &[("time", &timestamp(ms))]), true);
+                    show(
+                        section,
+                        title_key,
+                        i.t_args(detail_key, &[("time", &timestamp(ms))]),
+                        true,
+                    );
                 } else if failed {
-                    show("cloud.syncFailed", String::new(), false)
+                    show(section, "cloud.syncFailed", String::new(), false)
                 }
             }
         }
         if !failed && let Some(n) = a.rejected.filter(|n| *n > 0) {
-            show(
-                &i.t_args("cloud.rejected", &[("count", &n.to_string())]),
-                String::new(),
-                false,
-            );
+            let title = i.t_args("cloud.rejected", &[("count", &n.to_string())]);
+            push_alert(section, "cloud.rejected", title, String::new(), false);
         }
     }
     if storage_full {
-        show("bookLocker.full", i.t("bookLocker.fullHint"), false)
+        let key = "bookLocker.full";
+        push_alert(section, key, i.t(key), i.t("bookLocker.fullHint"), false)
     }
 }
 
@@ -840,9 +933,9 @@ pub(super) fn sign_in(i: &I18n, c: &Colors, a: &CloudAccountState, offline: bool
         .disabled(!cancel && (offline || a.loading))
 }
 
-fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
-    let i = rows.i;
-    let c = rows.c;
+fn account(section: &mut Section, m: &ReaderState, a: &CloudAccountState) {
+    let i = section.i;
+    let c = section.c;
     let full = a.book_locker.as_ref().is_some_and(|l| {
         l.enabled == Some(true)
             && l.limit_bytes != Some(0)
@@ -854,7 +947,7 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
                     .zip(l.limit_bytes)
                     .is_some_and(|(used, limit)| used >= limit))
     });
-    alerts(rows, a, m.offline, full);
+    alerts(section, a, m.offline, full);
     let extensions = a.extension_sync_available == Some(true);
     if let Some(email) = &a.email {
         let primary = full
@@ -866,45 +959,26 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
         let manage = i.t("cloud.manage");
         let out = i.t("cloud.signOut");
         let terms = format!("{email} {} {manage} {out}", name.unwrap_or(email));
-        let mut labels = col().min_w(140.).grow(1.).gap(2.).child(
-            text(name.unwrap_or(email).clone())
-                .font(TITLE)
-                .color(c.text_primary)
-                .wrap(),
-        );
+        let mut account_row = SettingRow::new(name.unwrap_or(email).clone());
         if name.is_some() {
-            labels = labels.child(
-                text(email.clone())
-                    .font(META)
-                    .color(c.text_secondary)
-                    .wrap(),
-            )
+            account_row = account_row.subtitle(email.clone());
         }
-        rows.add(
-            "account",
-            &terms,
-            col()
-                .w_full()
+        account_row = account_row.control(
+            row()
+                .shrink()
+                .gap(8.)
+                .center_y()
                 .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .gap(8.)
-                        .center_y()
-                        .py(12.)
-                        .child(labels)
-                        .child(
-                            link(c, manage, "https://cloud.grimoireapp.org", primary)
-                                .key("manage-account"),
-                        )
-                        .child(
-                            ActionButton::Secondary
-                                .build(c, out, |s: &mut State| s.send(Command::SignOutCloud))
-                                .key("sign-out"),
-                        ),
+                    link(c, manage, "https://cloud.grimoireapp.org", primary)
+                        .key("manage-account"),
                 )
-                .child(el().h(1.).fill(c.border_hairline)),
+                .child(
+                    ActionButton::Secondary
+                        .build(c, out, |s: &mut State| s.send(Command::SignOutCloud))
+                        .key("sign-out"),
+                ),
         );
+        section.add("account", &terms, account_row.build(c));
         let sync = i.t(if a.account_mismatch.is_some() {
             "cloud.chooseSync"
         } else {
@@ -921,7 +995,7 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
         })
         .key("sync-now")
         .disabled(m.offline || matches!(a.sync_status, SyncStatus::Syncing | SyncStatus::Off));
-        rows.item(
+        section.item(
             "cloud.sync",
             i.t("cloud.sync"),
             status(i, a, m.offline),
@@ -944,49 +1018,36 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
                 let manage = i.t("bookLocker.manageFiles");
                 let terms = format!("{title} {manage} {usage}");
                 let fraction = (used as f32 / limit as f32).clamp(0., 1.);
-                rows.add(
+                let control = row()
+                    .gap(10.)
+                    .center_y()
+                    .child(
+                        el().w(160.).child(
+                            ProgressBar::determinate(fraction)
+                                .label(title.clone())
+                                .build(c),
+                        ),
+                    )
+                    .child(
+                        ActionButton::Ghost
+                            .sm()
+                            .build(c, manage.clone(), |s: &mut State, tx: &mut Tx| {
+                                s.error = tx.open_url("https://cloud.grimoireapp.org/account").is_err()
+                            })
+                            .key("book-locker-manage"),
+                    );
+                section.frame(
                     "locker",
                     &terms,
-                    col()
-                        .w_full()
-                        .py(9.)
-                        .gap(6.)
-                        .child(
-                            row()
-                                .w_full()
-                                .center_y()
-                                .gap(10.)
-                                .child(text(title).grow(1.).font(BODY).color(c.text_primary).wrap())
-                                .child(text(usage).font(META).color(c.text_secondary)),
-                        )
-                        .child(
-                            row()
-                                .w_full()
-                                .h(5.)
-                                .radius(3.)
-                                .fill(c.bg_surface_hover)
-                                .child(el().grow(fraction).h(5.).radius(3.).fill(c.accent))
-                                .child(el().grow(1. - fraction)),
-                        )
-                        .child(
-                            text(manage.clone())
-                                .font(META)
-                                .color(c.accent)
-                                .wrap()
-                                .role("link")
-                                .label(manage)
-                                .focusable(true)
-                                .on_press(|s: &mut State, tx: &mut Tx| {
-                                    s.error = tx
-                                        .open_url("https://cloud.grimoireapp.org/account")
-                                        .is_err()
-                                }),
-                        ),
+                    title,
+                    Some(usage),
+                    None,
+                    Some(control),
                 );
             }
             if auto_visible(l) {
                 let on = l.auto_upload_source_books == Some(true);
-                rows.switch(
+                section.switch(
                     "bookLocker.automatic",
                     if on {
                         "bookLocker.newOnly"
@@ -1000,38 +1061,36 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
         }
         if extensions {
             let on = a.sync_extensions_enabled.unwrap_or(false);
-            let hint = i.t("extSync.privacy");
-            rows.item(
+            section.switch_hint_disabled(
                 "extSync.title",
-                i.t("extSync.title"),
-                hint,
-                switch(c, i.t("extSync.title"), on, move |s: &mut State| {
-                    s.send(Command::SetSyncExtensionsEnabled { enabled: !on })
-                })
-                .disabled(a.extension_sync_upgrade_prompt == Some(true)),
+                Some("extSync.privacy"),
+                on,
+                a.extension_sync_upgrade_prompt == Some(true),
+                move |s: &mut State| s.send(Command::SetSyncExtensionsEnabled { enabled: !on }),
             );
         }
     } else {
-        rows.item(
+        let detail = if a.error.as_deref() == Some("disconnected") {
+            String::new()
+        } else {
+            status(i, a, m.offline)
+        };
+        section.item(
             "sign-in",
             i.t("cloud.signIn"),
-            if a.error.as_deref() == Some("disconnected") {
-                String::new()
-            } else {
-                status(i, a, m.offline)
-            },
+            detail,
             sign_in(i, c, a, m.offline),
         );
     }
-    let mut list = col().w_full().gap(7.);
+    let mut list = col().w_full().gap(10.);
     let mut terms = String::new();
     for (key, glyph) in [
         ("cloud.syncLibrary", &icons::LIBRARY),
-        ("cloud.syncPin", &LOCK),
-        ("cloud.syncReading", &BOOK),
+        ("cloud.syncPin", &icons::LOCK),
+        ("cloud.syncReading", &icons::BOOK_OPEN),
         ("cloud.syncHistory", &icons::HISTORY),
         ("cloud.syncExtensions", &icons::EXTENSIONS),
-        ("cloud.syncLocker", &CLOUD),
+        ("cloud.syncLocker", &icons::CLOUD),
     ] {
         if key == "cloud.syncExtensions" && !extensions {
             continue;
@@ -1043,7 +1102,8 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
                 .key(key)
                 .w_full()
                 .gap(10.)
-                .child(icon(glyph, 16.).color(c.text_muted))
+                .center_y()
+                .child(icon(glyph, 16.).color(c.text_muted).a11y_hidden())
                 .child(
                     text(label)
                         .font(BODY)
@@ -1054,7 +1114,7 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
                 ),
         );
     }
-    rows.group("cloud.whatSyncs", &terms, list);
+    section.group("cloud.whatSyncs", &terms, list);
 }
 
 pub(super) const LANGUAGES: [(&str, &str); 19] = [
@@ -1102,7 +1162,8 @@ pub(super) fn languages(s: &State, c: &Colors, content: bool) -> El {
                 )
                 .child(
                     ActionButton::Secondary
-                        .build(c, format!("{label}   ▾"), |s: &mut State| {
+                        .trailing_icon(&icons::CHEVRON_DOWN)
+                        .build(c, label.to_owned(), |s: &mut State| {
                             s.settings.languages_open = !s.settings.languages_open
                         })
                         .key("languages"),
@@ -1114,31 +1175,30 @@ pub(super) fn languages(s: &State, c: &Colors, content: bool) -> El {
     }
     let mut list = row().w_full().flex_wrap().gap(6.);
     if content {
-        list = list.child(choice(
-            c,
-            "all",
-            i.t("onboarding.allLanguages"),
-            s.settings.prefs.content_languages.is_empty(),
-            |s| save(s, |p| p.content_languages.clear()),
-        ));
-    }
-    if !content {
+        list = list.child(
+            FilterChip::new(i.t("onboarding.allLanguages"))
+                .active(s.settings.prefs.content_languages.is_empty())
+                .key("all")
+                .build(c, |s: &mut State| {
+                    save(s, |p| p.content_languages.clear())
+                }),
+        );
+    } else {
         let lang = crate::system_language();
         let label = LANGUAGES
             .iter()
             .find(|(code, _)| *code == lang.locale())
             .map_or("English", |(_, name)| *name);
-        list = list.child(choice(
-            c,
-            "language-system",
-            i.t_args("language.systemDefaultNamed", &[("name", label)]),
-            s.settings.prefs.language.is_none(),
-            |s| {
-                s.i18n = crate::system_language();
-                s.settings.languages_open = false;
-                save(s, |p| p.language = None);
-            },
-        ));
+        list = list.child(
+            FilterChip::new(i.t_args("language.systemDefaultNamed", &[("name", label)]))
+                .active(s.settings.prefs.language.is_none())
+                .key("language-system")
+                .build(c, |s: &mut State| {
+                    s.i18n = crate::system_language();
+                    s.settings.languages_open = false;
+                    save(s, |p| p.language = None);
+                }),
+        );
     }
     for (code, name) in LANGUAGES {
         let on = if content {
@@ -1150,22 +1210,27 @@ pub(super) fn languages(s: &State, c: &Colors, content: bool) -> El {
         } else {
             s.settings.prefs.language.as_deref() == Some(code)
         };
-        list = list.child(choice(c, code, name.into(), on, move |s| {
-            if content {
-                save(s, |p| {
-                    if on {
-                        p.content_languages
-                            .retain(|v| !v.trim().eq_ignore_ascii_case(code))
+        list = list.child(
+            FilterChip::new(name.to_owned())
+                .active(on)
+                .key(code)
+                .build(c, move |s: &mut State| {
+                    if content {
+                        save(s, |p| {
+                            if on {
+                                p.content_languages
+                                    .retain(|v| !v.trim().eq_ignore_ascii_case(code))
+                            } else {
+                                p.content_languages.push(code.into())
+                            }
+                        });
                     } else {
-                        p.content_languages.push(code.into())
+                        s.i18n.set_locale(code);
+                        s.settings.languages_open = false;
+                        save(s, |p| p.language = Some(code.into()));
                     }
-                });
-            } else {
-                s.i18n.set_locale(code);
-                s.settings.languages_open = false;
-                save(s, |p| p.language = Some(code.into()));
-            }
-        }));
+                }),
+        );
     }
     body.child(list)
 }
@@ -1215,10 +1280,47 @@ const PALETTES: [(ColorTheme, &str, [u32; 3], [u32; 3]); 7] = [
     ),
 ];
 
-fn appearance(r: &mut Rows, s: &State, m: &ReaderState, onboarding: bool) {
-    let i = r.i;
-    let c = r.c;
-    r.choices(
+fn app_language_select(s: &State, t: &Theme, layer: &Rc<RefCell<Vec<El>>>) -> El {
+    let i = &s.i18n;
+    let c = &t.colors;
+    let system_locale = crate::system_language();
+    let system_name = LANGUAGES
+        .iter()
+        .find(|(code, _)| *code == system_locale.locale())
+        .map_or("English", |(_, name)| *name);
+    let selected = s.settings.prefs.language.as_deref().unwrap_or("system");
+    let mut select = OptionSelect::new("app-language", i.t("settings.appLanguage"))
+        .option(
+            "system",
+            i.t_args("language.systemDefaultNamed", &[("name", system_name)]),
+        );
+    for (code, name) in LANGUAGES {
+        select = select.option(code, name);
+    }
+    let _ = c;
+    let select = select
+        .current(Some(selected))
+        .build()
+        .open(s.settings.languages_open)
+        .on_toggle(|s: &mut State| s.settings.languages_open = !s.settings.languages_open)
+        .on_close(|s: &mut State| s.settings.languages_open = false)
+        .on_choose(move |s: &mut State, value: &str, _: &mut Tx| {
+            s.settings.languages_open = false;
+            if value == "system" {
+                s.i18n = crate::system_language();
+                save(s, |p| p.language = None);
+            } else {
+                s.i18n.set_locale(value);
+                save(s, |p| p.language = Some(value.to_owned()));
+            }
+        });
+    select.build(&t.kit, &mut layer.borrow_mut())
+}
+
+fn appearance(section: &mut Section, s: &State, m: &ReaderState, onboarding: bool) {
+    let i = section.i;
+    let c = section.c;
+    section.choices(
         "onboarding.theme",
         &[
             (ThemeMode::System, "theme.system"),
@@ -1228,7 +1330,7 @@ fn appearance(r: &mut Rows, s: &State, m: &ReaderState, onboarding: bool) {
         m.appearance.theme_mode,
         |s, theme_mode| s.send(Command::SetThemeMode { theme_mode }),
     );
-    r.switch("settings.pureBlack", "", s.settings.prefs.pure_black, |s| {
+    section.switch("settings.pureBlack", "", s.settings.prefs.pure_black, |s| {
         save(s, |p| p.pure_black = !p.pure_black)
     });
     let mut grid = row().w_full().flex_wrap().gap(6.);
@@ -1237,51 +1339,56 @@ fn appearance(r: &mut Rows, s: &State, m: &ReaderState, onboarding: bool) {
         let selected = m.appearance.color_theme == color_theme;
         let label = i.t(key);
         terms.push_str(&format!(" {label}"));
-        let colors = if c.bg_canvas.luminance() < 0.5 {
+        let swatches = if c.bg_canvas.luminance() < 0.5 {
             dark
         } else {
             light
         };
-        grid = grid.child(
-            col()
-                .key(key)
-                .min_w(96.)
-                .px(12.)
-                .py(12.)
-                .items_center()
-                .gap(9.)
-                .radius(9.)
-                .role("button")
-                .a11y_selected(selected)
-                .label(label.clone())
-                .focusable(true)
-                .on_press(move |s: &mut State| s.send(Command::SetColorTheme { color_theme }))
-                .fill(if selected {
-                    c.accent_soft
-                } else {
-                    c.bg_surface
-                })
-                .hover_fill(c.bg_surface_hover)
-                .child(row().gap(2.).children(
-                    colors.map(|rgb| el().size(18., 18.).radius(9.).fill(Color::srgb(rgb))),
-                ))
-                .child(
-                    text(label)
-                        .font(META)
-                        .color(if selected { c.accent } else { c.text_primary })
-                        .wrap(),
-                ),
-        );
+        let face = col()
+            .min_w(96.)
+            .px(12.)
+            .py(12.)
+            .items_center()
+            .gap(8.)
+            .radius(9.)
+            .fill(if selected {
+                c.accent_soft
+            } else {
+                c.bg_surface
+            })
+            .hover_fill(c.bg_surface_hover)
+            .focus_ring(2., 2., c.focus_ring)
+            .child(row().gap(2.).children(
+                swatches.map(|rgb| el().size(18., 18.).radius(9.).fill(Color::srgb(rgb))),
+            ))
+            .child(
+                text(label.clone())
+                    .font(META)
+                    .color(if selected { c.accent } else { c.text_primary })
+                    .wrap(),
+            );
+        let card = HeadlessButton::new(face)
+            .label(label)
+            .pressed(selected)
+            .on_press(move |s: &mut State| s.send(Command::SetColorTheme { color_theme }))
+            .build()
+            .key(key);
+        grid = grid.child(card);
     }
-    r.group("settings.colorPalette", &terms, grid);
+    section.group("settings.colorPalette", &terms, grid);
     if !onboarding {
-        let term = format!(
-            "{} {}",
+        let control = app_language_select(s, section.t, &section.layer);
+        let names = LANGUAGES.map(|(_, n)| n).join(" ");
+        let terms = format!("{} {names}", i.t("settings.appLanguage"));
+        section.frame(
+            "language",
+            &terms,
             i.t("settings.appLanguage"),
-            LANGUAGES.map(|(_, n)| n).join(" ")
+            None,
+            None,
+            Some(control),
         );
-        r.add("language", &term, languages(s, c, false).py(12.));
-        r.switch(
+        section.switch_hint(
             "settings.showNovelUpdates",
             "settings.showNovelUpdatesHint",
             s.settings.prefs.show_novel_updates,
@@ -1291,14 +1398,19 @@ fn appearance(r: &mut Rows, s: &State, m: &ReaderState, onboarding: bool) {
 }
 
 pub(super) fn welcome_appearance(s: &State, m: &ReaderState, t: &Theme) -> El {
-    let mut rows = Rows {
+    let layer = Rc::new(RefCell::new(Vec::<El>::new()));
+    let mut section = Section {
         i: &s.i18n,
         c: &t.colors,
+        t,
+        layer: layer.clone(),
         filter: "",
+        max_control: 420.,
         list: vec![],
     };
-    appearance(&mut rows, s, m, true);
-    col().w_full().children(rows.list)
+    appearance(&mut section, s, m, true);
+    let overlays = std::mem::take(&mut *layer.borrow_mut());
+    col().w_full().children(section.list).children(overlays)
 }
 
 /// The engine merges these keys with its latest state, including explicit nulls.
@@ -1312,7 +1424,7 @@ pub(super) fn changes<T: serde::Serialize>(old: &T, next: &T) -> serde_json::Val
     after
 }
 
-fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
+fn reader(section: &mut Section, m: &ReaderState, p: &DesktopPreferences) {
     let d = &m.reader_settings;
     // Resolve the rest of the preferences at the time of the event.
     fn update(s: &mut State, patch: impl FnOnce(&mut grimoire_core::DesktopReaderSettings)) {
@@ -1325,42 +1437,113 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
             )));
         }
     }
-    r.choices(
+    let i = section.i;
+    let c = section.c;
+    let swatches = row()
+        .flex_wrap()
+        .gap(6.)
+        .w(section.max_control.min(380.))
+        .children(
+            [
+                (
+                    None,
+                    "settings.auto",
+                    c.bg_canvas,
+                    c.text_primary,
+                ),
+                (
+                    Some(ReaderColorTheme::Light),
+                    "settings.readerLight",
+                    Color::srgb(0xffffff),
+                    Color::srgb(0x1a1a1f),
+                ),
+                (
+                    Some(ReaderColorTheme::Sepia),
+                    "settings.readerSepia",
+                    Color::srgb(0xfbf0d9),
+                    Color::srgb(0x4a3728),
+                ),
+                (
+                    Some(ReaderColorTheme::Dark),
+                    "settings.readerDark",
+                    Color::srgb(0x16161d),
+                    Color::srgb(0xd8dae6),
+                ),
+                (
+                    Some(ReaderColorTheme::Black),
+                    "settings.readerBlack",
+                    Color::srgb(0x000000),
+                    Color::srgb(0xcccccc),
+                ),
+            ]
+            .map(|(value, key, bg, fg)| {
+                ThemeSwatch::new(i.t(key), bg, fg)
+                    .selected(d.color_theme == value)
+                    .key(format!("reader-theme-{key}"))
+                    .build(c, move |s: &mut State| update(s, |d| d.color_theme = value))
+            }),
+        );
+    section.item_hint(
         "settings.readerTheme",
-        &[
-            (None, "settings.auto"),
-            (Some(ReaderColorTheme::Light), "settings.readerLight"),
-            (Some(ReaderColorTheme::Sepia), "settings.readerSepia"),
-            (Some(ReaderColorTheme::Dark), "settings.readerDark"),
-            (Some(ReaderColorTheme::Black), "settings.readerBlack"),
-        ],
-        d.color_theme,
-        |s, v| update(s, |d| d.color_theme = v),
+        i.t("settings.readerTheme"),
+        i.t("settings.readerThemeHint"),
+        swatches,
     );
-    r.choices(
+    let typefaces = [
+        (ReaderFont::Default, "settings.fontSans"),
+        (ReaderFont::Serif, "settings.fontSerif"),
+        (ReaderFont::Monospace, "settings.fontMono"),
+    ];
+    let labels: Vec<String> = typefaces.iter().map(|(_, key)| i.t(key)).collect();
+    let selected = typefaces
+        .iter()
+        .position(|(font, _)| *font == d.font)
+        .unwrap_or(0);
+    let font_values: Vec<ReaderFont> = typefaces.iter().map(|(font, _)| *font).collect();
+    let typeface_control = row()
+        .gap(8.)
+        .flex_wrap()
+        .items_center()
+        .child(
+            SegmentedTabs::new(&labels, Some(selected))
+                .key("settings.typeface-tabs")
+                .build(c, move |s: &mut State, index| {
+                    if let Some(font) = font_values.get(index) {
+                        save(s, |p| p.custom_font = None);
+                        update(s, |d| d.font = *font);
+                    }
+                }),
+        )
+        .child(
+            ActionButton::Secondary
+                .sm()
+                .build(
+                    c,
+                    p.custom_font
+                        .clone()
+                        .unwrap_or_else(|| i.t("detail.chooseFile")),
+                    |s: &mut State| {
+                        if let Some(path) = grimoire_platform::desktop::pick_font() {
+                            load_font(s, path, true);
+                        }
+                    },
+                )
+                .key("import-font"),
+        );
+    let terms = format!(
+        "{} {} {} {}",
+        i.t("settings.typeface"),
+        labels.join(" "),
+        i.t("detail.chooseFile"),
+        p.custom_font.clone().unwrap_or_default()
+    );
+    section.frame(
         "settings.typeface",
-        &[
-            (ReaderFont::Default, "settings.fontSans"),
-            (ReaderFont::Serif, "settings.fontSerif"),
-            (ReaderFont::Monospace, "settings.fontMono"),
-        ],
-        d.font,
-        |s, v| {
-            save(s, |p| p.custom_font = None);
-            update(s, |d| d.font = v)
-        },
-    );
-    r.item(
-        "custom-font",
-        r.i.t("settings.typeface"),
-        p.custom_font.clone().unwrap_or_default(),
-        ActionButton::Secondary
-            .build(r.c, r.i.t("detail.chooseFile"), |s: &mut State| {
-                if let Some(path) = grimoire_platform::desktop::pick_font() {
-                    load_font(s, path, true);
-                }
-            })
-            .key("import-font"),
+        &terms,
+        i.t("settings.typeface"),
+        None,
+        None,
+        Some(typeface_control),
     );
     let widths = [
         ("narrow", "settings.widthNarrow"),
@@ -1372,10 +1555,10 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         .iter()
         .find(|v| Some(v.0) == p.reader_width.as_deref())
         .map_or("standard", |v| v.0);
-    r.choices("settings.readingWidth", &widths, selected, |s, v| {
+    section.choices("settings.readingWidth", &widths, selected, |s, v| {
         save(s, |p| p.reader_width = Some(v.into()))
     });
-    r.choices(
+    section.choices(
         "settings.alignment",
         &[
             (ReaderTextAlign::Auto, "settings.auto"),
@@ -1387,7 +1570,7 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         d.text_align,
         |s, v| update(s, |d| d.text_align = v),
     );
-    r.step(
+    section.step(
         "settings.fontSize",
         format!("{} px", d.font_size),
         d.font_size,
@@ -1395,7 +1578,7 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         1,
         |s, v| update(s, |d| d.font_size = v),
     );
-    r.step(
+    section.step(
         "settings.lineHeight",
         format!("{:.1}", d.line_height_times10 as f32 / 10.),
         d.line_height_times10,
@@ -1403,7 +1586,7 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         1,
         |s, v| update(s, |d| d.line_height_times10 = v),
     );
-    r.step(
+    section.step(
         "settings.paragraphSpacing",
         format!("{} px", d.paragraph_spacing),
         d.paragraph_spacing,
@@ -1412,7 +1595,7 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         |s, v| update(s, |d| d.paragraph_spacing = v),
     );
     let margin = p.margins.unwrap_or(24);
-    r.step(
+    section.step(
         "reader.margins",
         format!("{margin} px"),
         margin,
@@ -1420,16 +1603,16 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         4,
         |s, v| save(s, |p| p.margins = Some(v)),
     );
-    r.choices(
+    section.choices(
         "reader.readingMode",
         &[(false, "reader.scroll"), (true, "reader.pages")],
         p.paginated,
         |s, v| save(s, |p| p.paginated = v),
     );
-    r.switch("reader.hideControls", "", p.hide_chrome, |s| {
+    section.switch("reader.hideControls", "", p.hide_chrome, |s| {
         save(s, |p| p.hide_chrome = !p.hide_chrome)
     });
-    r.choices(
+    section.choices(
         "settings.autoMark",
         &[
             (
@@ -1443,7 +1626,7 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         |s, v| update(s, |d| d.mark_as_read_strategy = v),
     );
     match d.mark_as_read_strategy {
-        MarkAsReadStrategy::Percent => r.step(
+        MarkAsReadStrategy::Percent => section.step(
             "settings.readThreshold",
             format!("{}%", d.mark_as_read_threshold),
             d.mark_as_read_threshold,
@@ -1451,9 +1634,8 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
             5,
             |s, v| update(s, |d| d.mark_as_read_threshold = v),
         ),
-        MarkAsReadStrategy::ParagraphsFromEnd => r.step(
+        MarkAsReadStrategy::ParagraphsFromEnd => section.step_plain(
             "settings.paragraphsFromEnd",
-            d.mark_as_read_paragraphs_from_end.to_string(),
             d.mark_as_read_paragraphs_from_end,
             0..=20,
             1,
@@ -1461,19 +1643,19 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         ),
         _ => {}
     }
-    r.switch(
+    section.switch_hint(
         "settings.hideImages",
         "settings.hideImagesHint",
         d.hide_inline_images,
         |s| update(s, |d| d.hide_inline_images = !d.hide_inline_images),
     );
-    r.switch(
+    section.switch(
         "reader.showChapterPercent",
         "",
         d.show_chapter_percent,
         |s| update(s, |d| d.show_chapter_percent = !d.show_chapter_percent),
     );
-    r.switch("reader.showBookPercent", "", d.show_book_percent, |s| {
+    section.switch("reader.showBookPercent", "", d.show_book_percent, |s| {
         update(s, |d| d.show_book_percent = !d.show_book_percent)
     });
 }
@@ -1534,9 +1716,22 @@ fn provider(s: &mut State, method: &'static str) {
         },
     );
 }
-fn read_aloud(r: &mut Rows, settings: &Settings) {
+fn provider_state_tone(key: &str) -> BannerTone {
+    match key {
+        "readAloud.verified" => BannerTone::Success,
+        "readAloud.missing" | "readAloud.emptyAccount" | "readAloud.noVoice" => BannerTone::Warn,
+        "readAloud.request" | "readAloud.auth" | "readAloud.plan" | "readAloud.limit"
+        | "readAloud.storage" => BannerTone::Danger,
+        _ => BannerTone::Info,
+    }
+}
+
+fn read_aloud(section: &mut Section, settings: &Settings) {
+    let i = section.i;
+    let c = section.c;
+    let t = section.t;
     let p = &settings.prefs;
-    r.switch(
+    section.switch_hint(
         "readAloud.engine",
         "readAloud.cloudSummary",
         p.cloud_speech,
@@ -1552,7 +1747,8 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
     if p.cloud_speech {
         let mut buttons = row().gap(8.).flex_wrap().child(
             ActionButton::Primary
-                .build(r.c, r.i.t("common.save"), |s: &mut State| {
+                .sm()
+                .build(c, i.t("common.save"), |s: &mut State| {
                     provider(s, "elevenLabsSet")
                 })
                 .disabled(settings.provider_busy || settings.cloud_key.text.trim().is_empty()),
@@ -1564,7 +1760,8 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
             ] {
                 buttons = buttons.child(
                     ActionButton::Secondary
-                        .build(r.c, r.i.t(key), move |s: &mut State| provider(s, method))
+                        .sm()
+                        .build(c, i.t(key), move |s: &mut State| provider(s, method))
                         .disabled(settings.provider_busy),
                 );
             }
@@ -1572,23 +1769,22 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
         let mut body = col()
             .gap(8.)
             .child(
-                text_input(&settings.cloud_key, BODY)
-                    .single_line()
-                    .secure()
-                    .key("cloud-voice-key")
+                SearchInput::secure(&settings.cloud_key, &i.t("readAloud.apiKey"))
                     .on_edit(|s: &mut State| &mut s.settings.cloud_key)
-                    .color(r.c.text_primary)
-                    .fill(r.c.bg_surface)
-                    .w_full()
-                    .padding(10.)
-                    .radius(6.)
-                    .label(r.i.t("readAloud.apiKey")),
+                    .build(&t.kit)
+                    .key("cloud-voice-key"),
             )
             .child(buttons);
         if let Some(key) = settings.provider_state {
-            body = body.child(text(r.i.t(key)).color(r.c.text_secondary).wrap());
+            body = body.child(
+                StatusBanner::new(provider_state_tone(key))
+                    .card()
+                    .role("status")
+                    .message(i.t(key))
+                    .build(c, &t.kit),
+            );
         }
-        r.group("readAloud.apiKey", "ElevenLabs", body);
+        section.group("readAloud.apiKey", "ElevenLabs", body);
         let models = [
             ("eleven_multilingual_v2", "Multilingual v2"),
             ("eleven_flash_v2_5", "Flash v2.5"),
@@ -1599,53 +1795,96 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
             .find(|(id, _)| Some(*id) == p.cloud_model.as_deref())
             .unwrap_or(&models[0])
             .0;
-        r.choices("readAloud.model", &models, selected, |s, id| {
+        section.choices("readAloud.model", &models, selected, |s, id| {
             save(s, |p| p.cloud_model = Some(id.to_owned()))
         });
-        let mut voices = row().flex_wrap().gap(6.);
-        for (id, name) in &settings.cloud_voices {
-            let value = id.clone();
-            voices = voices.child(choice(
-                r.c,
-                id,
-                name.clone(),
-                p.cloud_voice.as_ref() == Some(id),
-                move |s| save(s, |p| p.cloud_voice = Some(value.clone())),
-            ));
-        }
         if settings.cloud_voices.is_empty() {
             let label = if !settings.has_cloud_key {
-                r.i.t("readAloud.missing")
+                i.t("readAloud.missing")
             } else if p.cloud_voice.is_some() {
                 settings.cloud_voice_label().to_owned()
             } else {
-                r.i.t("readAloud.test")
+                i.t("readAloud.test")
             };
-            voices = text(label).w_full().color(r.c.text_secondary).wrap();
+            section.item(
+                "readAloud.voice",
+                i.t("readAloud.voice"),
+                label,
+                el(),
+            );
+        } else {
+            let mut voice_select =
+                OptionSelect::new("readAloud.cloud-voice", i.t("readAloud.voice"));
+            for (id, name) in &settings.cloud_voices {
+                voice_select = voice_select.option(id.clone(), name.clone());
+            }
+            let control = voice_select
+                .current(p.cloud_voice.as_deref())
+                .build()
+                .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+                    save(s, |p| p.cloud_voice = Some(id.to_owned()))
+                })
+                .build(&t.kit, &mut section.layer.borrow_mut());
+            let names = settings
+                .cloud_voices
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let terms = format!("{} {names}", i.t("readAloud.voice"));
+            section.frame(
+                "readAloud.voice",
+                &terms,
+                i.t("readAloud.voice"),
+                None,
+                None,
+                Some(control),
+            );
         }
-        r.group("readAloud.voice", "", voices);
     }
-    let mut list = row().w_full().flex_wrap().gap(5.).child(choice(
-        r.c,
-        "default",
-        r.i.t("readAloud.systemVoice"),
-        p.voice.is_none(),
-        |s| save(s, |p| p.voice = None),
-    ));
-    for name in &settings.voices {
-        let voice = name.clone();
-        list = list.child(choice(
-            r.c,
-            name,
-            name.clone(),
-            p.voice.as_ref() == Some(name),
-            move |s| save(s, |p| p.voice = Some(voice.clone())),
-        ));
+    if !p.cloud_speech {
+        let mut select = OptionSelect::new("readAloud.system-voice", i.t("readAloud.voice"))
+            .option("system", i.t("readAloud.systemVoice"));
+        for (index, name) in settings.voices.iter().enumerate() {
+            select = select.option(index.to_string(), name.clone());
+        }
+        let current = p
+            .voice
+            .as_ref()
+            .and_then(|voice| settings.voices.iter().position(|v| v == voice))
+            .map(|index| index.to_string())
+            .unwrap_or_else(|| "system".into());
+        let control = select
+            .current(Some(&current))
+            .build()
+            .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+                if id == "system" {
+                    save(s, |p| p.voice = None);
+                } else if let Ok(index) = id.parse::<usize>() {
+                    let value = s.settings.voices.get(index).cloned();
+                    save(s, |p| p.voice = value);
+                }
+            })
+            .build(&t.kit, &mut section.layer.borrow_mut());
+        let mut terms = i.t("readAloud.systemVoice");
+        for voice in &settings.voices {
+            terms.push(' ');
+            terms.push_str(voice);
+        }
+        terms.push_str(&format!(" {}", i.t("readAloud.voice")));
+        section.frame(
+            "readAloud.voice",
+            &terms,
+            i.t("readAloud.voice"),
+            None,
+            None,
+            Some(control),
+        );
     }
     let speed = p.rate.unwrap_or(10);
     #[cfg(not(target_os = "macos"))]
     let pitch = p.pitch.unwrap_or(10);
-    r.step(
+    section.step(
         "readAloud.speed",
         format!("{:.1}×", speed as f32 / 10.),
         speed,
@@ -1655,7 +1894,7 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
     );
     #[cfg(not(target_os = "macos"))]
     if !p.cloud_speech {
-        r.step(
+        section.step(
             "readAloud.pitch",
             format!("{:.1}", pitch as f32 / 10.),
             pitch,
@@ -1664,15 +1903,14 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
             |s, v| save(s, |p| p.pitch = Some(v)),
         );
     }
-    r.switch("readAloud.autoAdvance", "", p.auto_advance, |s| {
+    section.switch("readAloud.autoAdvance", "", p.auto_advance, |s| {
         save(s, |p| p.auto_advance = !p.auto_advance)
     });
-    if !p.cloud_speech {
-        r.group("readAloud.voice", &settings.voices.join(" "), list);
-    }
 }
 
-fn library(r: &mut Rows, m: &ReaderState) {
+fn library(section: &mut Section, m: &ReaderState) {
+    let i = section.i;
+    let c = section.c;
     fn update(s: &mut State, patch: impl FnOnce(&mut grimoire_core::LibraryUpdateSettings)) {
         if let Some(m) = &s.startup.state {
             let mut settings = m.library_update_settings.clone();
@@ -1684,17 +1922,17 @@ fn library(r: &mut Rows, m: &ReaderState) {
         }
     }
     let l = &m.library_update_settings;
-    r.switch("settings.checkOnLaunch", "", l.update_on_launch, |s| {
+    section.switch("settings.checkOnLaunch", "", l.update_on_launch, |s| {
         update(s, |l| l.update_on_launch = !l.update_on_launch)
     });
-    r.switch(
+    section.switch_hint(
         "settings.autoUpdates",
         "settings.libraryUpdatesHint",
         l.auto_update,
         |s| update(s, |l| l.auto_update = !l.auto_update),
     );
     if l.auto_update {
-        r.choices(
+        section.choices(
             "settings.frequency",
             &[
                 (1, "1 h"),
@@ -1709,10 +1947,10 @@ fn library(r: &mut Rows, m: &ReaderState) {
             |s, v| update(s, |l| l.interval_hours = v),
         );
         let hour = l.preferred_minutes.map_or(-1, |v| v / 60);
-        r.step(
+        section.step(
             "settings.preferredTime",
             if hour < 0 {
-                r.i.t("settings.anyTime")
+                i.t("settings.anyTime")
             } else {
                 format!("{hour:02}:{:02}", l.preferred_minutes.unwrap_or(0) % 60)
             },
@@ -1722,53 +1960,68 @@ fn library(r: &mut Rows, m: &ReaderState) {
             |s, v| update(s, |l| l.preferred_minutes = (v >= 0).then_some(v * 60)),
         );
     }
-    r.switch("settings.skipCompleted", "", l.skip_completed, |s| {
+    section.switch("settings.skipCompleted", "", l.skip_completed, |s| {
         update(s, |l| l.skip_completed = !l.skip_completed)
     });
-    r.switch("settings.skipUnread", "", l.skip_unread, |s| {
+    section.switch("settings.skipUnread", "", l.skip_unread, |s| {
         update(s, |l| l.skip_unread = !l.skip_unread)
     });
-    r.switch("settings.skipStarted", "", l.skip_started, |s| {
+    section.switch("settings.skipStarted", "", l.skip_started, |s| {
         update(s, |l| l.skip_started = !l.skip_started)
     });
-    let mut categories = row().w_full().flex_wrap().gap(6.).child(choice(
-        r.c,
-        "updates-all",
-        super::selection_label(r.i.t("common.all"), l.update_categories.is_empty()),
-        l.update_categories.is_empty(),
-        |s| update(s, |l| l.update_categories.clear()),
-    ));
-    for (id, name) in std::iter::once((-1, r.i.t("tasks.scopeUncategorized"))).chain(
+    let mut categories = row().w_full().flex_wrap().gap(6.).child(
+        FilterChip::new(super::selection_label(
+            i.t("common.all"),
+            l.update_categories.is_empty(),
+        ))
+        .active(l.update_categories.is_empty())
+        .key("updates-all")
+        .build(c, |s: &mut State| update(s, |l| l.update_categories.clear())),
+    );
+    let mut terms = i.t("common.all");
+    for (id, name) in std::iter::once((-1, i.t("tasks.scopeUncategorized"))).chain(
         m.categories
             .iter()
             .filter(|c| !c.is_hidden)
             .map(|c| (c.id, c.name.clone())),
     ) {
-        categories = categories.child(choice(
-            r.c,
-            &format!("updates-category-{id}"),
-            super::selection_label(name, l.update_categories.contains(&id)),
-            l.update_categories.contains(&id),
-            move |s| {
-                update(s, |l| {
-                    if l.update_categories.contains(&id) {
-                        l.update_categories.retain(|x| *x != id);
-                    } else {
-                        l.update_categories.push(id);
-                    }
-                })
-            },
-        ));
+        let selected = l.update_categories.contains(&id);
+        terms.push(' ');
+        terms.push_str(&name);
+        categories = categories.child(
+            FilterChip::new(super::selection_label(name, selected))
+                .active(selected)
+                .key(format!("updates-category-{id}"))
+                .build(c, move |s: &mut State| {
+                    update(s, |l| {
+                        if l.update_categories.contains(&id) {
+                            l.update_categories.retain(|x| *x != id);
+                        } else {
+                            l.update_categories.push(id);
+                        }
+                    })
+                }),
+        );
     }
-    r.group("settings.updateCategories", "", categories);
-    r.choices(
+    let title = i.t("settings.updateCategories");
+    let terms = format!("{title} {terms}");
+    let row = SettingRow::new(title.clone())
+        .control(categories.max_w(section.max_control))
+        .build(c);
+    section.add("settings.updateCategories", &terms, row);
+    section.choices(
         "settings.parallelChecks",
         &[(1, "1"), (2, "2"), (4, "4"), (6, "6"), (8, "8")],
         l.concurrency,
         |s, v| update(s, |l| l.concurrency = v),
     );
     if let Some(last) = &m.last_library_update {
-        r.setting("settings.lastUpdate", &timestamp(last.finished_at), el());
+        section.item(
+            "settings.lastUpdate",
+            i.t("settings.lastUpdate"),
+            timestamp(last.finished_at),
+            el(),
+        );
     }
 }
 
@@ -1781,6 +2034,9 @@ pub(crate) enum FileAction {
     Folder,
 }
 pub(crate) fn choose_file(s: &mut State, _: &mut Tx, action: FileAction) {
+    choose_file_plain(s, action)
+}
+fn choose_file_plain(s: &mut State, action: FileAction) {
     use grimoire_platform::desktop;
     let path = match action {
         FileAction::Upgrade => desktop::save_backup("before-upgrade.json.gz"),
@@ -1810,6 +2066,7 @@ pub(crate) fn choose_file(s: &mut State, _: &mut Tx, action: FileAction) {
     };
     s.send(cmd);
 }
+
 // The legacy notice mixes progress, paths, and exception text. Never interpolate it.
 fn backup_status(notice: &str) -> &'static str {
     if notice.starts_with("Writing ") {
@@ -1823,52 +2080,47 @@ fn backup_status(notice: &str) -> &'static str {
     }
 }
 
-fn backup(r: &mut Rows, m: &ReaderState) {
-    let i = r.i;
-    let c = r.c;
+fn backup(section: &mut Section, m: &ReaderState) {
+    let i = section.i;
+    let c = section.c;
+    let t = section.t;
     let b = &m.auto_backup;
-    let mut buttons = row().w_full().flex_wrap().gap(8.);
-    for (key, action, kind) in [
-        ("backup.create", FileAction::Backup, ActionButton::Primary),
-        (
-            "backup.restore",
-            FileAction::Restore,
-            ActionButton::Secondary,
-        ),
-    ] {
-        buttons = buttons.child(
-            kind.build(c, i.t(key), move |s: &mut State, tx: &mut Tx| {
-                choose_file(s, tx, action)
+    let mut buttons = row().gap(8.).flex_wrap().child(
+        ActionButton::Primary
+            .sm()
+            .build(c, i.t("backup.create"), move |s: &mut State, tx: &mut Tx| {
+                choose_file(s, tx, FileAction::Backup)
             })
-            .key(key)
+            .key("backup.create")
             .disabled(m.busy),
-        );
-    }
+    );
+    buttons = buttons.child(
+        ActionButton::Secondary
+            .sm()
+            .build(c, i.t("backup.restore"), move |s: &mut State, tx: &mut Tx| {
+                choose_file(s, tx, FileAction::Restore)
+            })
+            .key("backup.restore")
+            .disabled(m.busy),
+    );
+    let hint = format!("{} {}", i.t("backup.description"), i.t("backup.keepFiles"));
     let terms = format!(
-        "{} {} {}",
+        "{} {} {} {hint}",
         i.t("backup.create"),
         i.t("backup.restore"),
-        i.t("backup.description")
+        i.t("backup.title"),
     );
-    r.add(
-        "backup",
-        &terms,
-        col()
-            .w_full()
-            .gap(14.)
-            .py(12.)
-            .child(
-                text(format!(
-                    "{} {}",
-                    i.t("backup.description"),
-                    i.t("backup.keepFiles")
-                ))
-                .font(BODY)
-                .color(c.text_secondary)
-                .wrap(),
-            )
-            .child(buttons),
-    );
+    let top = row()
+        .w_full()
+        .gap(8.)
+        .center_y()
+        .px(12.)
+        .py(6.)
+        .radius(6.)
+        .hover_fill(c.row_hover)
+        .child(buttons)
+        .child(InfoTip::new(hint).build(c));
+    section.add("backup", &terms, top);
     let review_hint = || i.t_args("review.hint", &[("title", &i.t("review.title"))]);
     if m.omissions > 0 {
         let detail = i.t_args(
@@ -1879,100 +2131,88 @@ fn backup(r: &mut Rows, m: &ReaderState) {
             },
             &[("count", &m.omissions.to_string())],
         );
-        r.add(
-            "omissions",
-            &i.t("review.incomplete"),
-            col()
-                .w_full()
-                .gap(6.)
-                .py(12.)
-                .child(
-                    text(i.t("review.incomplete"))
-                        .font(TITLE)
-                        .color(c.text_primary)
-                        .wrap(),
-                )
-                .child(text(detail).font(BODY).color(c.text_secondary).wrap())
-                .children(m.backup_review.then(|| {
-                    text(review_hint())
-                        .font(BODY)
-                        .color(c.text_secondary)
-                        .wrap()
-                }))
-                .children(m.omission_warning.then(|| {
-                    row().child(
-                        ActionButton::Secondary
-                            .build(c, i.t("common.done"), |s: &mut State| {
-                                s.send(Command::AcknowledgeOmissions)
-                            })
-                            .key("acknowledge-omissions"),
-                    )
-                })),
-        );
+        let mut banner = StatusBanner::warn()
+            .card()
+            .key("omissions")
+            .title(i.t("review.incomplete"))
+            .message(detail.clone());
+        if m.omission_warning {
+            banner = banner.action(
+                ActionButton::Secondary
+                    .sm()
+                    .build(c, i.t("common.done"), |s: &mut State| {
+                        s.send(Command::AcknowledgeOmissions)
+                    })
+                    .key("acknowledge-omissions"),
+            );
+        }
+        let terms = format!("{} {detail}", i.t("review.incomplete"));
+        section.add("omissions", &terms, banner.build(c, &t.kit));
+        if m.backup_review {
+            let hint = review_hint();
+            let review = StatusBanner::info()
+                .card()
+                .key("omissions-review")
+                .message(hint.clone())
+                .build(c, &t.kit);
+            section.add("omissions-review", &hint, review);
+        }
     }
     if m.reviewed > 0 {
         let summary = i.t_args("review.restored", &[("count", &m.reviewed.to_string())]);
-        r.add(
-            "restore-review",
-            &summary,
-            text(summary.clone())
-                .font(BODY)
-                .color(c.text_primary)
-                .wrap(),
-        );
+        let banner = StatusBanner::success()
+            .card()
+            .key("restore-review")
+            .message(summary.clone())
+            .build(c, &t.kit);
+        section.add("restore-review", &summary, banner);
     }
     if m.backup_review && m.omissions == 0 {
         let hint = review_hint();
-        r.add(
-            "backup-review",
-            &hint,
-            text(hint.clone()).font(BODY).color(c.text_secondary).wrap(),
-        );
+        let banner = StatusBanner::info()
+            .card()
+            .key("backup-review")
+            .message(hint.clone())
+            .build(c, &t.kit);
+        section.add("backup-review", &hint, banner);
     }
     if m.upgrade_available {
-        r.add(
+        let actions = row()
+            .gap(8.)
+            .flex_wrap()
+            .child(
+                ActionButton::Secondary
+                    .sm()
+                    .build(c, i.t("common.save"), |s: &mut State, tx: &mut Tx| {
+                        choose_file(s, tx, FileAction::Upgrade)
+                    })
+                    .key("upgrade-save"),
+            )
+            .child(
+                ActionButton::Ghost
+                    .sm()
+                    .build(c, i.t("common.delete"), |s: &mut State| {
+                        s.modals.dialog = Some(Dialog::DeleteUpgrade);
+                    })
+                    .key("upgrade-delete"),
+            );
+        let banner = StatusBanner::info()
+            .card()
+            .key("upgrade")
+            .title(i.t("review.upgrade"))
+            .message(i.t("review.privacy"))
+            .action(actions)
+            .build(c, &t.kit);
+        section.add(
             "upgrade",
-            &i.t("review.upgrade"),
-            col()
-                .w_full()
-                .gap(8.)
-                .py(12.)
-                .child(
-                    text(i.t("review.upgrade"))
-                        .font(BODY)
-                        .color(c.text_primary)
-                        .wrap(),
-                )
-                .child(
-                    text(i.t("review.privacy"))
-                        .font(BODY)
-                        .color(c.text_secondary)
-                        .wrap(),
-                )
-                .child(
-                    row()
-                        .gap(8.)
-                        .flex_wrap()
-                        .child(
-                            ActionButton::Secondary
-                                .build(c, i.t("common.save"), |s: &mut State, tx: &mut Tx| {
-                                    choose_file(s, tx, FileAction::Upgrade)
-                                })
-                                .key("upgrade-save"),
-                        )
-                        .child(
-                            ActionButton::Ghost
-                                .build(c, i.t("common.delete"), |s: &mut State| {
-                                    s.modals.dialog = Some(Dialog::DeleteUpgrade);
-                                })
-                                .key("upgrade-delete"),
-                        ),
-                ),
+            &format!("{} {}", i.t("review.upgrade"), i.t("review.privacy")),
+            banner,
         );
     }
     if let Some(notice) = &m.backup_notice
         && !(m.reviewed > 0 && notice.starts_with("Restored "))
     {
+        let status = backup_status(notice);
         let n = if notice.starts_with("Backed up ")
             && let (Some(books), Some(imports)) = (m.backup_mergeable, m.backup_imports)
         {
@@ -1984,41 +2224,66 @@ fn backup(r: &mut Rows, m: &ReaderState) {
                 ],
             )
         } else {
-            i.t(backup_status(notice))
+            i.t(status)
         };
-        r.add(
-            "notice",
-            &n,
-            text(n.clone()).font(BODY).color(c.text_secondary).wrap(),
-        )
+        let tone = match status {
+            "errors.actionFailed" => BannerTone::Danger,
+            "common.done" => BannerTone::Success,
+            _ => BannerTone::Info,
+        };
+        let banner = StatusBanner::new(tone)
+            .card()
+            .key("notice")
+            .message(n.clone())
+            .build(c, &t.kit);
+        section.add("notice", &n, banner);
     }
-    r.setting(
+    section.switch_hint(
         "backup.automatic",
         "backup.automaticDescription",
-        switch(
-            c,
-            i.t("backup.automatic"),
-            b.enabled,
-            |s: &mut State, tx: &mut Tx| {
-                if let Some(m) = &s.startup.state {
-                    let mut b = m.auto_backup.clone();
-                    if !b.enabled && b.folder.is_empty() {
-                        return choose_file(s, tx, FileAction::Folder);
-                    }
-                    b.enabled = !b.enabled;
-                    s.send(Command::SetAutoBackupSettings(changes(&m.auto_backup, &b)));
+        b.enabled,
+        |s: &mut State| {
+            if let Some(m) = &s.startup.state {
+                let mut b = m.auto_backup.clone();
+                if !b.enabled && b.folder.is_empty() {
+                    return choose_file_plain(s, FileAction::Folder);
                 }
-            },
-        ),
+                b.enabled = !b.enabled;
+                s.send(Command::SetAutoBackupSettings(changes(&m.auto_backup, &b)));
+            }
+        },
     );
-    r.setting(
+    let folder_control = row()
+        .gap(10.)
+        .center_y()
+        .child(if b.folder.is_empty() {
+            el()
+        } else {
+            text(b.folder.clone())
+                .font(mono())
+                .dir(Direction::Ltr)
+                .color(c.text_secondary)
+                .wrap_anywhere()
+                .max_w(320.)
+                .selectable(true)
+        })
+        .child(
+            ActionButton::Secondary
+                .sm()
+                .build(c, i.t("backup.change"), |s: &mut State, tx: &mut Tx| {
+                    choose_file(s, tx, FileAction::Folder)
+                })
+                .key("backup-folder-change"),
+        );
+    section.frame(
         "backup.folder",
-        &b.folder,
-        ActionButton::Secondary.build(c, i.t("backup.change"), |s: &mut State, tx: &mut Tx| {
-            choose_file(s, tx, FileAction::Folder)
-        }),
+        &format!("{} {}", i.t("backup.folder"), b.folder),
+        i.t("backup.folder"),
+        None,
+        None,
+        Some(folder_control),
     );
-    r.choices(
+    section.choices(
         "backup.frequency",
         &[
             (6, "6 h"),
@@ -2036,33 +2301,38 @@ fn backup(r: &mut Rows, m: &ReaderState) {
             }
         },
     );
-    let mut detail = b
+    let next = b
         .next_at
         .map(|ms| i.t_args("backup.next", &[("time", &timestamp(ms))]))
-        .unwrap_or_default();
-    if let Some(last) = &m.last_auto_backup {
-        detail.push_str(&format!(
-            "\n{} · {}",
-            i.t(if !last.success {
-                "errors.actionFailed"
-            } else if last.skipped {
-                "backup.skipped"
-            } else {
-                "common.done"
-            }),
-            timestamp(last.at)
-        ));
-    }
-    r.item(
+        .unwrap_or_else(|| i.t("backup.automaticTitle"));
+    section.item(
         "backup.now",
-        i.t("backup.automaticTitle"),
-        detail,
+        next,
+        String::new(),
         ActionButton::Secondary
+            .sm()
             .build(c, i.t("backup.backUpNow"), |s: &mut State| {
                 s.send(Command::BackUpNow)
             })
+            .key("backup-now")
             .disabled(b.folder.is_empty() || m.auto_backup_running),
     );
+    if let Some(last) = &m.last_auto_backup {
+        let (key, tone) = if !last.success {
+            ("errors.actionFailed", BadgeTone::Danger)
+        } else if last.skipped {
+            ("backup.skipped", BadgeTone::Neutral)
+        } else {
+            ("common.done", BadgeTone::Success)
+        };
+        let badge = Badge::new(i.t(key)).tone(tone).build(c);
+        section.item(
+            "backup.last",
+            i.t("settings.lastUpdate"),
+            timestamp(last.at),
+            badge,
+        );
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -2155,8 +2425,10 @@ pub(super) fn biometric_button(s: &State, c: &Colors) -> Option<El> {
     )
 }
 
-fn privacy(r: &mut Rows, m: &ReaderState, s: &State) {
+fn privacy(section: &mut Section, m: &ReaderState, s: &State) {
     let settings = &s.settings;
+    let i = section.i;
+    let c = section.c;
     if let Some(p) = &settings.privacy {
         if p.configured {
             for (field, value, key, hint) in [
@@ -2173,7 +2445,7 @@ fn privacy(r: &mut Rows, m: &ReaderState, s: &State) {
                     "privacy.analyticsHint",
                 ),
             ] {
-                r.switch(key, hint, value, move |s| {
+                section.switch_hint(key, hint, value, move |s| {
                     privacy_query(
                         s,
                         "privacySet",
@@ -2183,47 +2455,158 @@ fn privacy(r: &mut Rows, m: &ReaderState, s: &State) {
             }
         }
         if !p.reports.is_empty() {
-            r.setting(
-                "privacy.reports",
-                &p.reports.len().to_string(),
-                ActionButton::Secondary
-                    .build(r.c, r.i.t("common.clear"), |s: &mut State| {
-                        privacy_query(s, "clearReports", serde_json::json!({}))
+            let mut children = Vec::new();
+            let default_idx = p.reports.len() - 1;
+            let mut terms = format!("{} {}", i.t("privacy.reports"), i.t("common.clear"));
+            for (idx, report) in p.reports.iter().enumerate().rev() {
+                let open = match &settings.reports_expanded {
+                    None => idx == default_idx,
+                    Some(set) => set.contains(&idx),
+                };
+                let summary = report.lines().next().unwrap_or_default().to_owned();
+                terms.push(' ');
+                terms.push_str(&summary);
+                let face = row()
+                    .w_full()
+                    .h(36.)
+                    .gap(8.)
+                    .center_y()
+                    .px(4.)
+                    .radius(6.)
+                    .hover_fill(c.row_hover)
+                    .hover_group()
+                    .focus_ring(2., 1., c.focus_ring)
+                    .child(
+                        icon(
+                            if open {
+                                &icons::CHEVRON_DOWN
+                            } else {
+                                &icons::CHEVRON_RIGHT
+                            },
+                            14.,
+                        )
+                        .color(c.text_secondary)
+                        .a11y_hidden(),
+                    )
+                    .child(
+                        text(summary.clone())
+                            .dir(Direction::Auto)
+                            .font(BODY)
+                            .color(c.text_primary)
+                            .grow(1.)
+                            .min_w(0.)
+                            .truncate(),
+                    );
+                let header = HeadlessButton::new(face)
+                    .label(summary)
+                    .expanded(open)
+                    .on_press(move |s: &mut State| {
+                        let mut set = s.settings.reports_expanded.take().unwrap_or_else(|| {
+                            let mut set = HashSet::new();
+                            set.insert(default_idx);
+                            set
+                        });
+                        if !set.remove(&idx) {
+                            set.insert(idx);
+                        }
+                        s.settings.reports_expanded = Some(set);
                     })
-                    .disabled(settings.saving_privacy),
-            );
-            for report in p.reports.iter().rev() {
-                r.group(
-                    "privacy.reports",
-                    "",
-                    text(report.clone())
-                        .font(META)
-                        .color(r.c.text_secondary)
-                        .wrap(),
-                );
+                    .build()
+                    .key(format!("privacy-report-{idx}"));
+                children.push(header);
+                if open {
+                    let body = report
+                        .split_once('\n')
+                        .map(|(_, rest)| rest)
+                        .unwrap_or(report.as_str())
+                        .to_owned();
+                    let pre = Card::new()
+                        .padding(10.)
+                        .child(
+                            text(body)
+                                .font(mono())
+                                .dir(Direction::Ltr)
+                                .color(c.text_secondary)
+                                .wrap()
+                                .wrap_anywhere()
+                                .selectable(true),
+                        )
+                        .build(c);
+                    let report_copy = report.clone();
+                    let saved_report = report.clone();
+                    let copied = i.t("privacy.copied");
+                    let actions = row()
+                        .gap(8.)
+                        .flex_wrap()
+                        .child(
+                            ActionButton::Secondary
+                                .sm()
+                                .build(c, i.t("privacy.copy"), move |s: &mut State, tx: &mut Tx| {
+                                    tx.copy(report_copy.clone());
+                                    s.toast_success(copied.clone());
+                                })
+                                .key(format!("privacy-copy-{idx}")),
+                        )
+                        .child(
+                            ActionButton::Secondary
+                                .sm()
+                                .build(c, i.t("common.save"), move |s: &mut State| {
+                                    let Some(path) = grimoire_platform::desktop::save_backup(
+                                        "grimoire-report.txt",
+                                    ) else {
+                                        return;
+                                    };
+                                    if std::fs::write(&path, saved_report.as_bytes()).is_ok() {
+                                        s.toast_success(s.i18n.t("common.done"));
+                                    } else {
+                                        s.toast_error(s.i18n.t("errors.actionFailed"));
+                                    }
+                                })
+                                .key(format!("privacy-save-{idx}")),
+                        );
+                    children.push(col().w_full().gap(8.).pb(8.).child(pre).child(actions));
+                }
             }
+            let clear = ActionButton::Ghost
+                .sm()
+                .build(c, i.t("common.clear"), |s: &mut State| {
+                    privacy_query(s, "clearReports", serde_json::json!({}))
+                })
+                .disabled(settings.saving_privacy)
+                .key("privacy-clear-reports");
+            let mut group = SettingGroup::new()
+                .title(i.t("privacy.reports"))
+                .action(clear);
+            for child in children {
+                group = group.child(child);
+            }
+            let group = group.build(c);
+            section.add("privacy.reports", &terms, group);
         }
     }
     if let Some(on) = settings.biometric
         && m.hidden_shelf_pin_configured
     {
-        r.setting(
-            "hidden.biometric",
-            if !on && !m.hidden_shelves_unlocked {
-                "hidden.biometricLockedHint"
-            } else {
-                ""
-            },
-            switch(r.c, r.i.t("hidden.biometric"), on, move |s: &mut State| {
+        let title = i.t("hidden.biometric");
+        let subtitle = (!on && !m.hidden_shelves_unlocked)
+            .then(|| i.t("hidden.biometricLockedHint"));
+        let control = Switch::new(on)
+            .disabled(!on && !m.hidden_shelves_unlocked)
+            .build(c, title.clone(), move |s: &mut State| {
                 biometric(s, Some(!on))
-            })
-            .disabled(!on && !m.hidden_shelves_unlocked),
+            });
+        let terms = format!("{title} {}", subtitle.clone().unwrap_or_default());
+        section.frame(
+            "hidden.biometric",
+            &terms,
+            title,
+            subtitle,
+            None,
+            Some(control),
         );
     }
-    let c = r.c;
-    let i = r.i;
     let enabled = m.history_recording;
-    r.switch(
+    section.switch_hint(
         "nav.incognito",
         "privacy.incognitoHint",
         !enabled,
@@ -2240,11 +2623,17 @@ fn privacy(r: &mut Rows, m: &ReaderState, s: &State) {
     } else {
         &[(Pin::Unlock, "hidden.unlockAction")]
     };
-    let mut terms = String::new();
+    let mut terms = if m.hidden_shelf_pin_configured {
+        i.t("hidden.pinSyncedHint")
+    } else {
+        i.t("hidden.noPinHint")
+    };
     for &(mode, key) in modes {
+        terms.push(' ');
         terms.push_str(&i.t(key));
         actions = actions.child(
             ActionButton::Secondary
+                .sm()
                 .build(c, i.t(key), move |s: &mut State| modals::pin(s, mode))
                 .key(key)
                 .disabled(m.busy),
@@ -2259,31 +2648,25 @@ fn privacy(r: &mut Rows, m: &ReaderState, s: &State) {
     if m.hidden_shelves_unlocked {
         actions = actions.child(
             ActionButton::Ghost
+                .sm()
                 .build(c, i.t("hidden.lockAction"), |s: &mut State| {
                     s.send(Command::LockHiddenShelves)
                 })
                 .key("lock"),
         );
     }
-    r.group(
-        "hidden.pinTitle",
-        &terms,
-        col()
-            .w_full()
-            .gap(10.)
-            .child(
-                text(i.t(if m.hidden_shelf_pin_configured {
-                    "hidden.pinSyncedHint"
-                } else {
-                    "hidden.noPinHint"
-                }))
-                .font(BODY)
-                .color(c.text_secondary)
-                .wrap(),
-            )
-            .child(actions),
-    );
+    let hint = if m.hidden_shelf_pin_configured {
+        i.t("hidden.pinSyncedHint")
+    } else {
+        i.t("hidden.noPinHint")
+    };
+    let row = SettingRow::new(i.t("hidden.pinTitle"))
+        .hint(hint)
+        .control(actions)
+        .build(c);
+    section.add("hidden.pinTitle", &terms, row);
 }
+
 
 fn github(s: &mut State, method: &'static str) {
     let Some(rpc) = s.rpc() else { return };
@@ -2315,9 +2698,9 @@ fn github(s: &mut State, method: &'static str) {
         },
     );
 }
-fn github_view(r: &mut Rows, g: &GithubStatus, offline: bool) {
-    let c = r.c;
-    let i = r.i;
+fn github_view(section: &mut Section, g: &GithubStatus, offline: bool) {
+    let c = section.c;
+    let i = section.i;
     let (label, method) = match g.status.as_str() {
         "starting" | "waiting" => ("common.cancel", "githubCancel"),
         "connected" | "storage" => ("cloud.signOut", "githubSignOut"),
@@ -2328,12 +2711,14 @@ fn github_view(r: &mut Rows, g: &GithubStatus, offline: bool) {
         "disabled" => i.t("settings.unavailable"),
         other => i.t(&format!("github.{other}")),
     };
-    r.item(
+    section.item(
         "github",
         g.username.clone().unwrap_or(status),
         i.t("github.hint"),
         ActionButton::Primary
+            .sm()
             .build(c, i.t(label), move |s: &mut State| github(s, method))
+            .key("github-action")
             .disabled(
                 method == "githubStart"
                     && (offline || matches!(g.status.as_str(), "" | "loading" | "disabled")),
@@ -2342,7 +2727,7 @@ fn github_view(r: &mut Rows, g: &GithubStatus, offline: bool) {
     if g.status == "connected"
         && let Some(quota) = &g.quota
     {
-        r.item("github.quota", i.t("github.quota"), quota.clone(), el());
+        section.item("github.quota", i.t("github.quota"), quota.clone(), el());
     }
     if g.status == "waiting"
         && let Some(code) = g.user_code.clone()
@@ -2352,7 +2737,7 @@ fn github_view(r: &mut Rows, g: &GithubStatus, offline: bool) {
             .gap(10.)
             .child(
                 text(code.clone())
-                    .font(grimoire_theme::DISPLAY)
+                    .font(DISPLAY)
                     .color(c.text_primary),
             )
             .child(
@@ -2373,15 +2758,17 @@ fn github_view(r: &mut Rows, g: &GithubStatus, offline: bool) {
                 .key("open-github"),
             );
         }
-        r.group("github.code", "", panel);
+        section.group("github.code", "", panel);
     }
 }
 
-fn network(r: &mut Rows, s: &State, m: &ReaderState) {
-    let i = r.i;
-    let c = r.c;
+
+fn network(section: &mut Section, s: &State, m: &ReaderState) {
+    let i = section.i;
+    let c = section.c;
+    let t = section.t;
     let offline = m.offline;
-    r.switch(
+    section.switch_hint(
         "settings.offlineMode",
         "settings.offlineModeHint",
         offline,
@@ -2399,13 +2786,15 @@ fn network(r: &mut Rows, s: &State, m: &ReaderState) {
             .map_or_else(|| source.name.clone(), |w| w.site.clone());
         let name = source.name.clone();
         let key = format!("cookies-{id}");
-        r.item(
+        section.item(
             &key,
             name.clone(),
             i.t("webMenu.clearCookies"),
-            ActionButton::Secondary.build(c, i.t("webMenu.clearCookies"), move |s: &mut State| {
-                s.modals.dialog = Some(Dialog::Cookies(id.clone(), name.clone(), site.clone()));
-            }),
+            ActionButton::Secondary
+                .sm()
+                .build(c, i.t("webMenu.clearCookies"), move |s: &mut State| {
+                    s.modals.dialog = Some(Dialog::Cookies(id.clone(), name.clone(), site.clone()));
+                }),
         );
     }
     if !m
@@ -2413,19 +2802,21 @@ fn network(r: &mut Rows, s: &State, m: &ReaderState) {
         .iter()
         .any(|source| source.has_session_cookies == Some(true))
     {
-        r.setting(
+        section.item(
             "webMenu.clearCookies",
-            "",
+            i.t("webMenu.clearCookies"),
+            String::new(),
             ActionButton::Secondary
+                .sm()
                 .build(c, i.t("common.clear"), |_: &mut State| {})
                 .disabled(true),
         );
     }
     let prefs = &s.settings.prefs;
-    r.switch("settings.doh", "", prefs.doh, |s| {
+    section.switch("settings.doh", "", prefs.doh, |s| {
         save(s, |p| p.doh = !p.doh)
     });
-    r.switch(
+    section.switch(
         "settings.systemProxy",
         "",
         prefs.system_proxy.unwrap_or(true),
@@ -2436,7 +2827,7 @@ fn network(r: &mut Rows, s: &State, m: &ReaderState) {
         },
     );
     let timeout = prefs.timeout_seconds.unwrap_or(30).clamp(5, 120);
-    r.step(
+    section.step(
         "settings.timeout",
         format!("{timeout} s"),
         timeout,
@@ -2444,35 +2835,26 @@ fn network(r: &mut Rows, s: &State, m: &ReaderState) {
         5,
         |s, v| save(s, |p| p.timeout_seconds = Some(v)),
     );
-    r.group(
-        "User-Agent",
-        "",
-        col()
-            .gap(8.)
-            .child(
-                text_input(&s.settings.user_agent, BODY)
-                    .key("user-agent")
-                    .single_line()
-                    .on_edit(|s: &mut State| &mut s.settings.user_agent)
-                    .color(c.text_primary)
-                    .fill(c.bg_surface)
-                    .w_full()
-                    .padding(10.)
-                    .radius(6.)
-                    .label("User-Agent"),
-            )
-            .child(
-                ActionButton::Secondary.build(c, i.t("common.save"), |s: &mut State| {
-                    let agent = s.settings.user_agent.text.trim().to_owned();
-                    if agent.len() <= 512 && agent.bytes().all(|b| (32..=126).contains(&b)) {
-                        save(s, |p| p.user_agent = agent);
-                    } else {
-                        s.failure = Some(s.i18n.t("errors.actionFailed"));
-                    }
-                }),
-            ),
+    let agent = SearchInput::text(&s.settings.user_agent, "User-Agent")
+        .on_edit(|s: &mut State| &mut s.settings.user_agent)
+        .build(&t.kit)
+        .key("user-agent");
+    let body = col().gap(8.).child(agent).child(
+        ActionButton::Secondary
+            .sm()
+            .build(c, i.t("common.save"), |s: &mut State| {
+                let agent = s.settings.user_agent.text.trim().to_owned();
+                if agent.len() <= 512 && agent.bytes().all(|b| (32..=126).contains(&b)) {
+                    save(s, |p| p.user_agent = agent);
+                } else {
+                    s.failure = Some(s.i18n.t("errors.actionFailed"));
+                }
+            })
+            .key("user-agent-save"),
     );
+    section.group("User-Agent", "", body);
 }
+
 
 #[derive(Default)]
 struct Storage {
@@ -2482,6 +2864,7 @@ struct Storage {
     cache: i64,
     other: i64,
 }
+
 fn storage_usage(dir: &Path) -> std::io::Result<Storage> {
     let mut result = Storage::default();
     let mut dirs = vec![dir.to_owned()];
@@ -2552,9 +2935,9 @@ pub(super) fn clear_cache(s: &mut State) {
         },
     );
 }
-fn storage(r: &mut Rows, s: &State) {
-    let i = r.i;
-    let c = r.c;
+fn storage(section: &mut Section, s: &State) {
+    let i = section.i;
+    let c = section.c;
     if let Some(u) = &s.settings.storage {
         for (key, size) in [
             ("nav.library", u.database),
@@ -2566,73 +2949,113 @@ fn storage(r: &mut Rows, s: &State) {
                 u.database + u.books + u.extensions + u.other + u.cache,
             ),
         ] {
-            r.setting(
+            section.item(
                 key,
-                "",
+                i.t(key),
+                String::new(),
                 text(bytes(size)).font(BODY).color(c.text_secondary),
             );
         }
         // Chapter illustrations share cover-cache. Only the engine knows which
         // hashes must be kept for offline chapters and in-flight downloads.
-        r.item(
+        let clear = ActionButton::Secondary
+            .sm()
+            .build(c, i.t("settings.clearCache"), |s: &mut State| {
+                s.modals.dialog = Some(Dialog::Cache)
+            })
+            .disabled(u.cache == 0)
+            .key("settings-clear-cache");
+        let terms = format!(
+            "{} {} {}",
+            i.t("settings.coverCache"),
+            bytes(u.cache),
+            i.t("settings.clearCoversMessage")
+        );
+        section.frame(
             "cache",
-            format!("{} · {}", i.t("settings.coverCache"), bytes(u.cache)),
-            i.t("settings.clearCoversMessage"),
-            ActionButton::Secondary
-                .build(c, i.t("settings.clearCache"), |s: &mut State| {
-                    s.modals.dialog = Some(Dialog::Cache)
-                })
-                .disabled(u.cache == 0),
+            &terms,
+            i.t("settings.coverCache"),
+            Some(bytes(u.cache)),
+            Some(i.t("settings.clearCoversMessage")),
+            Some(clear),
         );
     } else {
-        r.setting(
+        section.item(
             "settings.storageUnreadable",
-            "",
-            ActionButton::Secondary.build(c, i.t("common.retry"), refresh_storage),
+            i.t("settings.storageUnreadable"),
+            String::new(),
+            ActionButton::Secondary
+                .sm()
+                .build(c, i.t("common.retry"), refresh_storage),
         );
     }
     let dir = s.startup.data_dir.clone().unwrap_or_default();
-    r.item(
+    let folder_control = row()
+        .gap(10.)
+        .center_y()
+        .child(if dir.is_empty() {
+            el()
+        } else {
+            text(dir.clone())
+                .font(mono())
+                .dir(Direction::Ltr)
+                .color(c.text_secondary)
+                .wrap_anywhere()
+                .max_w(360.)
+                .selectable(true)
+        })
+        .child(
+            ActionButton::Secondary
+                .sm()
+                .build(
+                    c,
+                    i.t("settings.openFolder"),
+                    move |s: &mut State, tx: &mut Tx| {
+                        if let Some(dir) = &s.startup.data_dir {
+                            s.error = tx.open_path(dir).is_err()
+                        }
+                    },
+                )
+                .disabled(dir.is_empty())
+                .key("settings-open-folder"),
+        );
+    section.frame(
         "folder",
+        &format!("{} {dir}", i.t("settings.dataFolder")),
         i.t("settings.dataFolder"),
-        dir.clone(),
-        ActionButton::Secondary
-            .build(
-                c,
-                i.t("settings.openFolder"),
-                move |s: &mut State, tx: &mut Tx| {
-                    if let Some(dir) = &s.startup.data_dir {
-                        s.error = tx.open_path(dir).is_err()
-                    }
-                },
-            )
-            .disabled(dir.is_empty()),
+        None,
+        None,
+        Some(folder_control),
     );
 }
 
-fn tours(r: &mut Rows, p: &DesktopPreferences) {
+
+fn tours(section: &mut Section, p: &DesktopPreferences) {
+    let i = section.i;
+    let c = section.c;
     for (index, (id, _)) in modals::TOURS.iter().enumerate() {
         let done = p.completed_tours.iter().any(|k| k == id);
         let key = format!("tours.{id}.title");
-        r.setting(
-            &key,
-            if *id == "reader" {
-                "tours.reader.hint"
-            } else {
-                ""
-            },
-            ActionButton::Secondary.build(
-                r.c,
-                r.i.t(if done { "tours.replay" } else { "tours.start" }),
+        let title = i.t(&key);
+        let hint = (*id == "reader").then(|| i.t("tours.reader.hint"));
+        let action = ActionButton::Secondary
+            .sm()
+            .build(
+                c,
+                i.t(if done { "tours.replay" } else { "tours.start" }),
                 move |s: &mut State| modals::tour(s, index),
-            ),
-        );
+            )
+            .key(format!("tour-{id}"));
+        let terms = format!("{title} {}", hint.clone().unwrap_or_default());
+        section.frame(&key, &terms, title, None, hint, Some(action));
     }
-    r.setting(
+    section.item(
         "tours.resetAll",
-        "",
+        i.t("tours.resetAll"),
+        String::new(),
         ActionButton::Ghost
-            .build(r.c, r.i.t("tours.resetAll"), |s: &mut State| {
+            .sm()
+            .build(c, i.t("tours.resetAll"), |s: &mut State| {
                 save(s, |p| p.completed_tours.clear())
             })
             .disabled(p.completed_tours.is_empty()),
@@ -2640,19 +3063,35 @@ fn tours(r: &mut Rows, p: &DesktopPreferences) {
 }
 
 const REPO: &str = "https://github.com/Operation-Grimoire/grimoire-desktop";
-fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
-    let i = r.i;
-    let c = r.c;
-    r.item(
+
+fn link_url(c: &Colors, label: String, url: String, primary: bool) -> El {
+    (if primary {
+        ActionButton::Primary
+    } else {
+        ActionButton::Secondary
+    })
+    .build(c, label, move |s: &mut State, tx: &mut Tx| {
+        s.error = tx.open_url(&url).is_err();
+    })
+}
+
+fn about(section: &mut Section, s: &State, p: &DesktopPreferences, m: &ReaderState) {
+    let i = section.i;
+    let c = section.c;
+    let settings = &s.settings;
+    section.item(
         "app",
         i.t("settings.appName"),
         i.t_args(
             "settings.versionNamed",
             &[("version", grimoire_core::APP_VERSION)],
         ),
-        ActionButton::Secondary.build(c, i.t("settings.shortcuts"), |s: &mut State| {
-            s.modals.dialog = Some(Dialog::Shortcuts)
-        }),
+        ActionButton::Secondary
+            .sm()
+            .build(c, i.t("settings.shortcuts"), |s: &mut State| {
+                s.modals.dialog = Some(Dialog::Shortcuts)
+            })
+            .key("shortcuts"),
     );
     let channels = [
         ("stable", "settings.channelStable"),
@@ -2664,7 +3103,7 @@ fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
         .copied()
         .find(|v| v.0 == effective_channel(p.update_channel.as_deref(), grimoire_core::APP_VERSION))
         .unwrap_or(channels[2]);
-    r.choices("settings.updateChannel", &channels, channel, |s, v| {
+    section.choices("settings.updateChannel", &channels, channel, |s, v| {
         save(s, |p| p.update_channel = Some(v.into()));
         s.settings.offer = None;
         s.settings.checked = None;
@@ -2672,28 +3111,71 @@ fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
             check_updates(s, v, false);
         }
     });
-    r.item(
-        "updates",
-        i.t("settings.appUpdates"),
-        i.t_args("settings.updatesFromChannel", &[("channel", &i.t(label))]),
+    let status_text = if let Some(offer) = &settings.offer {
+        let version = offer.version().to_string();
+        if version != p.skipped_version {
+            i.t_args("settings.readyToInstall", &[("version", &version)])
+        } else {
+            i.t_args("settings.skippedAvailable", &[("version", &version)])
+        }
+    } else if !p.skipped_version.is_empty() {
+        i.t_args(
+            "settings.skippedAvailable",
+            &[("version", &p.skipped_version)],
+        )
+    } else {
+        i.t_args(
+            "settings.updatesFromChannel",
+            &[("channel", &i.t(label))],
+        )
+    };
+    let mut actions = row().gap(8.).flex_wrap();
+    if let Some(offer) = &settings.offer {
+        let version = offer.version().to_string();
+        if version != p.skipped_version {
+            actions = actions.child(
+                link_url(
+                    c,
+                    i.t("settings.whatsNew"),
+                    format!("{REPO}/releases/tag/v{version}"),
+                    false,
+                )
+                .key("app-update-whats-new"),
+            );
+        }
+    }
+    actions = actions.child(
         ActionButton::Primary
+            .sm()
             .build(c, i.t("settings.checkNow"), move |s: &mut State| {
                 check_updates(s, channel, true)
             })
+            .key("check-updates")
             .disabled(m.offline),
     );
+    section.item(
+        "updates",
+        i.t("settings.appUpdates"),
+        status_text,
+        actions,
+    );
     if !p.skipped_version.is_empty() {
-        r.setting(
+        section.item(
             "settings.skippedVersion",
-            &p.skipped_version,
-            ActionButton::Secondary.build(c, i.t("settings.offerAgain"), |s: &mut State| {
-                save(s, |p| p.skipped_version.clear())
-            }),
+            i.t("settings.skippedVersion"),
+            p.skipped_version.clone(),
+            ActionButton::Secondary
+                .sm()
+                .build(c, i.t("settings.offerAgain"), |s: &mut State| {
+                    save(s, |p| p.skipped_version.clear())
+                })
+                .key("offer-again"),
         );
     }
-    r.setting(
+    section.item(
         "settings.openSource",
-        "",
+        i.t("settings.openSource"),
+        String::new(),
         row()
             .gap(8.)
             .child(link(c, "GitHub".into(), REPO, false).key("repo"))
@@ -2879,40 +3361,45 @@ pub(super) fn download(s: &mut State) {
     });
     s.settings.transfer = Some(transfer.abort_handle());
 }
-fn populate(r: &mut Rows, tab: Tab, s: &State, m: &ReaderState) {
+fn populate(section: &mut Section, tab: Tab, s: &State, m: &ReaderState) {
     let p = &s.settings.prefs;
     match tab {
         Tab::Account => {
             if let Some(a) = &m.cloud {
-                account(r, m, a)
+                account(section, m, a)
             }
         }
-        Tab::Appearance => appearance(r, s, m, false),
-        Tab::Reader => reader(r, m, p),
-        Tab::ReadAloud => read_aloud(r, &s.settings),
+        Tab::Appearance => appearance(section, s, m, false),
+        Tab::Reader => reader(section, m, p),
+        Tab::ReadAloud => read_aloud(section, &s.settings),
         Tab::Library => {
-            library(r, m);
+            library(section, m);
             let unavailable = p.close_to_tray
                 && (s.tray.is_none()
                     || s.tray.as_ref().and_then(|t| t.host_shown()) == Some(false));
-            r.switch(
-                "settings.tray",
-                if unavailable {
-                    "settings.trayUnavailable"
-                } else {
-                    "settings.trayHint"
-                },
-                p.close_to_tray,
-                |s| save(s, |p| p.close_to_tray = !p.close_to_tray),
-            );
+            if unavailable {
+                section.switch(
+                    "settings.tray",
+                    "settings.trayUnavailable",
+                    p.close_to_tray,
+                    |s| save(s, |p| p.close_to_tray = !p.close_to_tray),
+                );
+            } else {
+                section.switch_hint(
+                    "settings.tray",
+                    "settings.trayHint",
+                    p.close_to_tray,
+                    |s| save(s, |p| p.close_to_tray = !p.close_to_tray),
+                );
+            }
         }
-        Tab::Backup => backup(r, m),
-        Tab::Privacy => privacy(r, m, s),
-        Tab::Github => github_view(r, &s.settings.github, m.offline),
-        Tab::Network => network(r, s, m),
-        Tab::Storage => storage(r, s),
-        Tab::Tours => tours(r, p),
-        Tab::About => about(r, p, m),
+        Tab::Backup => backup(section, m),
+        Tab::Privacy => privacy(section, m, s),
+        Tab::Github => github_view(section, &s.settings.github, m.offline),
+        Tab::Network => network(section, s, m),
+        Tab::Storage => storage(section, s),
+        Tab::Tours => tours(section, p),
+        Tab::About => about(section, s, p, m),
     }
 }
 
@@ -2979,6 +3466,31 @@ pub(crate) fn arabic_scene(s: &mut State) {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn privacy_reports_render_one_group_with_unique_rows() {
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| {
+            hardening_scene(s, Tab::Privacy, "en");
+            s.settings.privacy = Some(Privacy {
+                configured: true,
+                crashes: false,
+                analytics: false,
+                reports: vec!["First crash\nThread main".into(), "Second crash\nThread ui".into()],
+            });
+        });
+        rt.frame(0.);
+        let groups = rt
+            .elements()
+            .iter()
+            .filter(|e| e.key.as_deref() == Some("settings-privacy.reports"))
+            .count();
+        assert_eq!(groups, 1);
+        assert!(rt.find("privacy-report-1").is_some());
+        assert!(rt.find("privacy-copy-1").is_some());
+        assert!(rt.find("privacy-save-1").is_some());
+        assert!(rt.find("privacy-report-0").is_some());
+    }
 
     #[test]
     fn cloud_voice_ids_stay_out_of_display_labels() {
@@ -3254,9 +3766,12 @@ mod tests {
             assert!(rt.find(key).is_some(), "{key}")
         }
         for (key, _) in LANGUAGES {
-            assert!(rt.find(key).is_some(), "{key}")
+            assert!(
+                rt.find(&format!("app-language-option-{key}")).is_some(),
+                "{key}"
+            )
         }
-        rt.click("ar");
+        rt.click("app-language-option-ar");
         rt.frame(0.);
         assert!(rt.state.i18n.is_rtl());
         assert!(

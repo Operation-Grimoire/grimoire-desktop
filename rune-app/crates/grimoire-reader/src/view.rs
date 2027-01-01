@@ -9,6 +9,10 @@
 
 use std::rc::Rc;
 
+use grimoire_theme::components::{
+    ActionButton, ActionSize, FilterChip, IconButton, IconButtonKind, InfoTip, ProgressBar,
+};
+use grimoire_theme::{Theme, icons};
 use rune::{
     Align, Color, Cx, Direction, El, Key, KeyEvent, Link, ScrollSpec, SurfaceFit, TextHighlight,
     TextStyle, Tx, col, el, rich, row, text,
@@ -20,6 +24,48 @@ use crate::parser::footnote_index;
 use crate::theme::{
     Palette, ReaderColorTheme, ReaderFont, ReaderWidth, ReadingMode, TextAlign, ThemeColors,
 };
+
+fn color_theme(palette: Palette) -> grimoire_theme::ColorTheme {
+    use grimoire_theme::ColorTheme as C;
+    match palette {
+        Palette::Default => C::Default,
+        Palette::Grimoire => C::Grimoire,
+        Palette::Ocean => C::Ocean,
+        Palette::Sunset => C::Sunset,
+        Palette::Forest => C::Forest,
+        Palette::Rose => C::Rose,
+        Palette::Midnight => C::Midnight,
+    }
+}
+
+/// The shared component theme tuned to the reader's resolved page colors.
+fn chrome_theme(m: &ReaderModel, resolved: &ThemeColors) -> Theme {
+    let mut theme = Theme::new_with(color_theme(m.palette), resolved.dark, m.amoled);
+    let c = &mut theme.colors;
+    c.bg_canvas = resolved.bg;
+    c.bg_sidebar = resolved.bg;
+    c.bg_surface = resolved.surface;
+    c.bg_surface_hover = resolved.surface;
+    c.bg_elevated = resolved.surface;
+    c.header_glass = resolved.bar_bg;
+    c.text_primary = resolved.fg;
+    c.text_secondary = resolved.muted;
+    c.text_muted = resolved.muted;
+    c.border_hairline = resolved.border;
+    c.border_strong = resolved.border;
+    c.accent = resolved.accent;
+    c.accent_strong = resolved.accent;
+    c.accent_soft = resolved.accent_soft;
+    c.accent_fg = resolved.accent_fg;
+    c.focus_ring = resolved.accent;
+    c.row_hover = resolved.accent_soft;
+    c.row_active = resolved.accent_soft;
+    c.control_bg = resolved.surface;
+    c.control_bg_hover = resolved.surface;
+    c.control_border = resolved.border;
+    c.control_border_hover = resolved.border;
+    theme
+}
 
 /// How the view reaches the [`ReaderModel`] inside the host state.
 pub struct ReaderLens<S: 'static> {
@@ -39,16 +85,32 @@ const UI_SMALL: TextStyle = TextStyle::new(12.0, 500.0);
 
 /// Builds the whole reader screen: top bar, text, bottom bar, drawers.
 pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El {
+    reader_view_sized(s, cx, lens, None)
+}
+
+/// Like [`reader_view`], with an explicit height for hosts that draw their own window
+/// titlebar above the reader surface.
+pub fn reader_view_sized<S: 'static>(
+    s: &S,
+    cx: &mut Cx<S>,
+    lens: ReaderLens<S>,
+    height: Option<f32>,
+) -> El {
     let m = (lens.get)(s);
-    let (vw, vh) = rune::memo::layout_size("reader")
-        .filter(|size| size[0] > 0. && size[1] > 0.)
-        .map_or_else(|| cx.window_size(), |size| (size[0], size[1]));
+    let (vw, vh) = if let Some(height) = height {
+        (cx.window_size().0, height.max(1.0))
+    } else {
+        rune::memo::layout_size("reader")
+            .filter(|size| size[0] > 0. && size[1] > 0.)
+            .map_or_else(|| cx.window_size(), |size| (size[0], size[1]))
+    };
     m.set_viewport(vw, vh);
     let theme = if m.follow_system {
         crate::theme::resolve_theme(m.reader_theme, m.palette, cx.system_dark(), m.amoled)
     } else {
         m.theme()
     };
+    let ct = chrome_theme(m, &theme);
     let flow = m.flow();
 
     let content = match m.settings.mode {
@@ -59,23 +121,40 @@ pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El
     let mut root = col()
         .key("reader")
         .w_full()
-        .h_full()
-        .fill(theme.bg)
+        .fill(theme.bg);
+    root = if let Some(height) = height {
+        root.h(height.max(1.0)).max_h(height.max(1.0))
+    } else {
+        root.grow(1.).min_h(0.)
+    };
+    root = root
         .focusable(true)
         .on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| handle_key((lens.get_mut)(s), k, tx))
         .child(content);
     if m.read_only { return root; }
     if m.chrome_visible {
-        root = root.child(bottom_bar(m, lens, &theme));
-        root = root.child(top_bar(m, lens, &theme, vw));
+        root = root.child(bottom_bar(m, lens, &theme, &ct, vh));
+        root = root.child(top_bar(m, lens, &theme, &ct));
     } else {
-        root = root.on_press(move |s: &mut S, tx: &mut Tx| {
-            if tx.text_selection().is_none() && tx.virtual_document_selection().is_none() {
-                (lens.get_mut)(s).chrome_visible = true;
-            }
-        }).child(bar_button("show-controls", "☰", &theme, false,
-            move |s: &mut S, _| (lens.get_mut)(s).chrome_visible = true)
-            .label(m.strings.toggle_controls.clone()).absolute(8.,8.));
+        let progress = progress_bar(m, &theme, &ct, 2.)
+            .key("progress-track")
+            .absolute(0., 0.);
+        let show = IconButton::new(&icons::LIST, m.strings.toggle_controls.clone())
+            .variant(IconButtonKind::Control)
+            .size(ActionSize::Md)
+            .tooltip(m.strings.toggle_controls.clone())
+            .key("show-controls")
+            .build(&ct.colors, move |s: &mut S| {
+                (lens.get_mut)(s).chrome_visible = true
+            });
+        root = root
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                if tx.text_selection().is_none() && tx.virtual_document_selection().is_none() {
+                    (lens.get_mut)(s).chrome_visible = true;
+                }
+            })
+            .child(progress)
+            .child(show.absolute(8., 8.));
     }
     if m.settings_open {
         let backdrop = el()
@@ -85,10 +164,12 @@ pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El
             .h((vh - ReaderModel::TOP_BAR_H).max(0.))
             .fill(Color::srgb(0x000000).alpha(0.2))
             .on_press(move |s: &mut S, _: &mut Tx| (lens.get_mut)(s).settings_open = false);
-        root = root.child(backdrop).child(settings_drawer(m, lens, &theme));
+        root = root
+            .child(backdrop)
+            .child(settings_drawer(m, lens, &theme, &ct));
     }
     if m.find.borrow().open {
-        root = root.child(find_bar(m, lens, &theme));
+        root = root.child(find_bar(m, lens, &theme, &ct));
     }
     root
 }
@@ -239,6 +320,7 @@ fn continuous<S: 'static>(
             col()
                 .key("reader-rows")
                 .w_full()
+                .pb(ReaderModel::BOTTOM_BAR_H)
                 .selection_group(true)
                 .virtual_rows(
                     count,
@@ -751,37 +833,62 @@ const MODEL_TOP: f32 = ReaderModel::TOP_BAR_H;
 // Chrome
 // ---------------------------------------------------------------------------------------------
 
-fn bar_button<S: 'static>(
-    key: &'static str,
-    label: &str,
-    t: &ThemeColors,
-    active: bool,
-    f: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    el().key(key)
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .h(32.0)
-        .px(10.0)
-        .radius(8.0)
-        .items_center()
-        .justify_center()
-        .fill(if active {
-            t.accent_soft
-        } else {
-            Color::srgb(0x000000).alpha(0.0)
-        })
-        .hover_fill(t.accent_soft)
-        .on_press(f)
-        .child(text(label.to_owned()).font(UI.lh(18.0)).color(t.fg))
+fn progress_fraction(m: &ReaderModel) -> f32 {
+    if m.settings.mode == ReadingMode::Paginated {
+        (m.page.get() as f32 + 1.0) / m.page_count() as f32
+    } else {
+        m.place() as f32
+    }
 }
 
-fn top_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors, vw: f32) -> El {
-    let compact = vw < 760.0;
-    let back = bar_button("back", &m.strings.back, t, false, move |s: &mut S, _| {
-        (lens.get_mut)(s).push_event(ReaderEvent::Back)
-    });
+fn progress_bar(
+    m: &ReaderModel,
+    t: &ThemeColors,
+    ct: &Theme,
+    height: f32,
+) -> El {
+    ProgressBar::determinate(progress_fraction(m).clamp(0.0, 1.0))
+        .height(height)
+        .color(t.accent)
+        .label(m.strings.chapter(m.info.number, m.info.total))
+        .build(&ct.colors)
+}
+
+fn chrome_button<S: 'static>(
+    c: &grimoire_theme::Colors,
+    key: &'static str,
+    glyph: &'static rune::Icon,
+    label: String,
+    active: bool,
+    action: impl Fn(&mut S) + 'static,
+) -> El {
+    IconButton::new(glyph, label.clone())
+        .variant(if active {
+            IconButtonKind::Control
+        } else {
+            IconButtonKind::Ghost
+        })
+        .size(ActionSize::Md)
+        .tooltip(label)
+        .key(key)
+        .build(c, action)
+}
+
+fn top_bar<S: 'static>(
+    m: &ReaderModel,
+    lens: ReaderLens<S>,
+    t: &ThemeColors,
+    ct: &Theme,
+) -> El {
+    let c = &ct.colors;
+    let back = chrome_button(
+        c,
+        "back",
+        &icons::ARROW_LEFT,
+        m.strings.back.clone(),
+        false,
+        move |s: &mut S| (lens.get_mut)(s).push_event(ReaderEvent::Back),
+    );
     let title = col()
         .grow(1.0)
         .min_w(0.0)
@@ -800,12 +907,13 @@ fn top_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors, vw
                 .color(t.muted)
                 .truncate(),
         );
-    let find = bar_button(
+    let find = chrome_button(
+        c,
         "find",
-        &m.strings.search,
-        t,
+        &icons::SEARCH,
+        m.strings.search.clone(),
         m.find.borrow().open,
-        move |s: &mut S, _| {
+        move |s: &mut S| {
             let m = (lens.get_mut)(s);
             if m.find.borrow().open {
                 m.close_find()
@@ -814,49 +922,71 @@ fn top_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors, vw
             }
         },
     );
-    let settings = bar_button(
+    let listen = chrome_button(
+        c,
+        "read-aloud",
+        &icons::AUDIO,
+        m.strings.read_aloud.clone(),
+        m.speech.is_some(),
+        move |s: &mut S| (lens.get_mut)(s).push_event(ReaderEvent::ToggleReadAloud),
+    );
+    let picker = chrome_button(
+        c,
+        "chapters",
+        &icons::LIST,
+        m.strings.chapters.clone(),
+        false,
+        move |s: &mut S| (lens.get_mut)(s).push_event(ReaderEvent::OpenChapterPicker),
+    );
+    let mark_label = if m.info.read {
+        m.strings.mark_unread.clone()
+    } else {
+        m.strings.mark_read.clone()
+    };
+    let mark = IconButton::new(&icons::CHECK, mark_label.clone())
+        .variant(if m.info.read {
+            IconButtonKind::Primary
+        } else {
+            IconButtonKind::Ghost
+        })
+        .size(ActionSize::Md)
+        .tooltip(mark_label)
+        .key("mark-read")
+        .build(c, move |s: &mut S| {
+            (lens.get_mut)(s).push_event(ReaderEvent::ToggleRead)
+        });
+    let settings = chrome_button(
+        c,
         "settings",
-        &m.strings.settings,
-        t,
+        &icons::SLIDERS_HORIZONTAL,
+        m.strings.settings.clone(),
         m.settings_open,
-        move |s: &mut S, _| {
+        move |s: &mut S| {
             let m = (lens.get_mut)(s);
             m.settings_open = !m.settings_open;
-            if m.settings_open { m.close_find(); }
+            if m.settings_open {
+                m.close_find();
+            }
         },
     );
-    let listen = bar_button(
-        "read-aloud",
-        &m.strings.read_aloud,
-        t,
-        m.speech.is_some(),
-        move |s: &mut S, _| (lens.get_mut)(s).push_event(ReaderEvent::ToggleReadAloud),
+    let bar = mirror(
+        row()
+            .key("top-bar")
+            .w_full()
+            .h(ReaderModel::TOP_BAR_H)
+            .px(12.0)
+            .gap(2.0)
+            .items_center()
+            .fill(t.bar_bg)
+            .child(back)
+            .child(title)
+            .child(find)
+            .child(listen)
+            .child(picker)
+            .child(mark)
+            .child(settings),
+        m.strings.rtl,
     );
-    let picker = bar_button(
-        "chapters",
-        &m.strings.chapters,
-        t,
-        false,
-        move |s: &mut S, _| (lens.get_mut)(s).push_event(ReaderEvent::OpenChapterPicker),
-    );
-    let mut bar = row()
-        .key("top-bar")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h(ReaderModel::TOP_BAR_H)
-        .px(12.0)
-        .gap(2.0)
-        .items_center()
-        .fill(t.bar_bg)
-        .child(back)
-        .child(title);
-    if !compact {
-        bar = bar.child(find).child(listen).child(picker);
-    }
-    let mark = bar_button("mark-read", if m.info.read { "✓" } else { "○" }, t, m.info.read,
-        move |s: &mut S, _| (lens.get_mut)(s).push_event(ReaderEvent::ToggleRead))
-        .label(if m.info.read {m.strings.mark_unread.clone()} else {m.strings.mark_read.clone()});
-    bar = mirror(bar.child(mark).child(settings), m.strings.rtl);
     col()
         .key("top-bar-wrap")
         .absolute(0.0, 0.0)
@@ -866,8 +996,14 @@ fn top_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors, vw
         .child(el().w_full().h(1.0).fill(t.border))
 }
 
-fn bottom_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -> El {
-    let place = m.place();
+fn bottom_bar<S: 'static>(
+    m: &ReaderModel,
+    lens: ReaderLens<S>,
+    t: &ThemeColors,
+    ct: &Theme,
+    vh: f32,
+) -> El {
+    let c = &ct.colors;
     let chapter = m.strings.chapter(m.info.number, m.info.total);
     let mut parts = vec![chapter];
     if m.settings.mode == ReadingMode::Paginated {
@@ -886,43 +1022,36 @@ fn bottom_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors)
                 .replace("{percent}", &percent.to_string()),
         );
     }
-    let label = parts.join(" · ");
-    let prev = nav_button(
-        "bar-prev",
-        &m.strings.previous_chapter,
-        t,
-        false,
-        m.info.has_previous,
-        move |s: &mut S, _| (lens.get_mut)(s).push_event(ReaderEvent::PreviousChapter),
-    )
-    .disabled(!m.info.has_previous);
-    let next = nav_button(
-        "bar-next",
-        &m.strings.next_chapter,
-        t,
-        false,
-        m.info.has_next,
-        move |s: &mut S, _| (lens.get_mut)(s).push_event(ReaderEvent::NextChapter),
-    )
-    .disabled(!m.info.has_next);
-    let fraction = if m.settings.mode == ReadingMode::Paginated {
-        (m.page.get() as f32 + 1.0) / m.page_count() as f32
-    } else {
-        place as f32
-    };
-    let track = mirror(row(), m.strings.rtl)
-        .key("progress-track")
-        .w_full()
-        .h(3.0)
-        .fill(t.border)
-        .child(
-            el().key("progress-fill")
-                .w_frac(fraction.clamp(0.0, 1.0))
-                .h(3.0)
-                .fill(t.accent),
-        );
+    let prev_label = m.strings.previous_chapter.clone();
+    let prev = IconButton::new(&icons::CHEVRON_LEFT, prev_label.clone())
+        .variant(IconButtonKind::Ghost)
+        .size(ActionSize::Sm)
+        .tooltip(prev_label)
+        .mirror_in_rtl(true)
+        .disabled(!m.info.has_previous)
+        .key("bar-prev")
+        .build(c, move |s: &mut S| {
+            (lens.get_mut)(s).push_event(ReaderEvent::PreviousChapter)
+        });
+    let next_label = m.strings.next_chapter.clone();
+    let next = IconButton::new(&icons::CHEVRON_RIGHT, next_label.clone())
+        .variant(IconButtonKind::Ghost)
+        .size(ActionSize::Sm)
+        .tooltip(next_label)
+        .mirror_in_rtl(true)
+        .disabled(!m.info.has_next)
+        .key("bar-next")
+        .build(c, move |s: &mut S| {
+            (lens.get_mut)(s).push_event(ReaderEvent::NextChapter)
+        });
+    let mut meta = row().key("progress-label").gap(14.0).items_center();
+    for part in parts {
+        meta = meta.child(text(part).font(UI.lh(18.0)).color(t.muted));
+    }
+    let track = progress_bar(m, t, ct, 3.0).key("progress-track");
     col()
         .key("bottom-bar")
+        .absolute(0.0, (vh - ReaderModel::BOTTOM_BAR_H).max(0.0))
         .w_full()
         .h(ReaderModel::BOTTOM_BAR_H)
         .fill(t.bar_bg)
@@ -937,18 +1066,19 @@ fn bottom_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors)
                     .justify_between(),
                 m.strings.rtl,
             )
-            .children([
-                prev,
-                text(label)
-                    .key("progress-label")
-                    .font(UI.lh(18.0))
-                    .color(t.muted),
-                next,
-            ]),
+            .child(prev)
+            .child(mirror(meta, m.strings.rtl))
+            .child(next),
         )
 }
 
-fn find_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -> El {
+fn find_bar<S: 'static>(
+    m: &ReaderModel,
+    lens: ReaderLens<S>,
+    t: &ThemeColors,
+    ct: &Theme,
+) -> El {
+    let c = &ct.colors;
     let (query, active) = {
         let f = m.find.borrow();
         (f.query.clone(), f.active)
@@ -959,36 +1089,62 @@ fn find_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -
     } else if n == 0 {
         m.strings.no_matches.clone()
     } else {
-        m.strings.find_position.replace("{current}", &(active+1).to_string()).replace("{total}", &n.to_string())
+        m.strings
+            .find_position
+            .replace("{current}", &(active + 1).to_string())
+            .replace("{total}", &n.to_string())
     };
-    let prev = bar_button(
-        "find-prev",
-        &m.strings.previous_match,
-        t,
-        false,
-        move |s: &mut S, tx| {
+    let input = rune::text_input(&m.find_input, UI.lh(18.0))
+        .key("find-query")
+        .single_line()
+        .label(m.strings.find_placeholder.clone())
+        .placeholder(m.strings.find_placeholder.clone(), t.muted)
+        .dir(Direction::Auto)
+        .min_w(0.0)
+        .grow(1.0)
+        .color(t.fg)
+        .on_mount(|_: &mut S, tx: &mut Tx| tx.focus("find-query", true))
+        .on_edit(move |s: &mut S| &mut (lens.get_mut)(s).find_input)
+        .on_input_change(move |s: &mut S, tx: &mut Tx| {
+            let m = (lens.get_mut)(s);
+            m.set_find_query(&m.find_input.text.clone());
+            m.reveal_active_match(tx);
+        })
+        .on_key_preview(move |s: &mut S, key: &KeyEvent, tx: &mut Tx| {
+            matches!(key.key, Key::Enter | Key::Escape)
+                && handle_key((lens.get_mut)(s), key, tx)
+        });
+    let prev_label = m.strings.previous_match.clone();
+    let prev = IconButton::new(&icons::CHEVRON_UP, prev_label.clone())
+        .variant(IconButtonKind::Ghost)
+        .size(ActionSize::Sm)
+        .tooltip(prev_label)
+        .key("find-prev")
+        .build(c, move |s: &mut S, tx: &mut Tx| {
             let m = (lens.get_mut)(s);
             if m.find_step(false).is_some() {
                 m.reveal_active_match(tx);
             }
-        },
-    );
-    let next = bar_button(
-        "find-next",
-        &m.strings.next_match,
-        t,
-        false,
-        move |s: &mut S, tx| {
+        });
+    let next_label = m.strings.next_match.clone();
+    let next = IconButton::new(&icons::CHEVRON_DOWN, next_label.clone())
+        .variant(IconButtonKind::Ghost)
+        .size(ActionSize::Sm)
+        .tooltip(next_label)
+        .key("find-next")
+        .build(c, move |s: &mut S, tx: &mut Tx| {
             let m = (lens.get_mut)(s);
             if m.find_step(true).is_some() {
                 m.reveal_active_match(tx);
             }
-        },
-    );
-    let close = bar_button("find-close", "✕", t, false, move |s: &mut S, _| {
-        (lens.get_mut)(s).close_find()
-    })
-    .label(m.strings.close_find.clone());
+        });
+    let close_label = m.strings.close_find.clone();
+    let close = IconButton::new(&icons::CLOSE, close_label.clone())
+        .variant(IconButtonKind::Ghost)
+        .size(ActionSize::Sm)
+        .tooltip(close_label)
+        .key("find-close")
+        .build(c, move |s: &mut S| (lens.get_mut)(s).close_find());
     mirror(row(), m.strings.rtl)
         .key("find-bar")
         .absolute(0.0, ReaderModel::TOP_BAR_H + 10.0)
@@ -1005,93 +1161,86 @@ fn find_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -
                 .radius(12.0)
                 .fill(t.surface)
                 .border(1.0, t.border)
-                .children([
-                    rune::text_input(&m.find_input, UI.lh(18.0))
-                        .key("find-query")
-                        .single_line()
-                        .label(m.strings.find_placeholder.clone())
-                        .placeholder(m.strings.find_placeholder.clone(), t.muted)
-                        .dir(Direction::Auto)
-                        .min_w(0.).grow(1.).color(t.fg)
-                        .on_mount(|_: &mut S, tx: &mut Tx| tx.focus("find-query", true))
-                        .on_edit(move |s: &mut S| &mut (lens.get_mut)(s).find_input)
-                        .on_input_change(move |s: &mut S, tx| {
-                            let m = (lens.get_mut)(s);
-                            m.set_find_query(&m.find_input.text.clone());
-                            m.reveal_active_match(tx);
-                        })
-                        .on_key_preview(move |s: &mut S, key, tx| {
-                            matches!(key.key, Key::Enter | Key::Escape)
-                                && handle_key((lens.get_mut)(s), key, tx)
-                        }),
+                .child(input)
+                .child(
                     text(status)
                         .key("find-status")
                         .font(UI_SMALL.lh(16.0))
                         .color(t.muted),
-                    prev,
-                    next,
-                    close,
-                ]),
+                )
+                .child(prev)
+                .child(next)
+                .child(close),
         )
 }
 
-fn chip<S: 'static>(
-    key: String,
-    label: &str,
-    t: &ThemeColors,
-    on: bool,
-    f: impl Fn(&mut S) + 'static,
-) -> El {
-    el().key(key)
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .a11y_selected(on)
-        .h(30.0)
-        .px(10.0)
-        .radius(8.0)
-        .items_center()
-        .justify_center()
-        .fill(if on { t.accent } else { t.surface })
-        .hover_fill(if on { t.accent } else { t.accent_soft })
-        .on_press(move |s: &mut S, _tx: &mut Tx| f(s))
-        .child(text(label.to_owned()).font(UI_SMALL.lh(16.0)).color(if on {
-            t.accent_fg
-        } else {
-            t.fg
-        }))
+fn drawer_row(label: &str, ct: &Theme, content: El) -> El {
+    drawer_row_hint(label, ct, None, content)
 }
 
-fn drawer_row(label: &str, t: &ThemeColors, content: El) -> El {
-    col().w_full().gap(6.0).children([
+fn drawer_row_hint(label: &str, ct: &Theme, hint: Option<String>, content: El) -> El {
+    let c = &ct.colors;
+    let mut title = row().items_center().gap(4.0).child(
         text(label.to_owned())
-            .font(TextStyle::new(11.0, 600.0).lh(14.0))
-            .color(t.muted),
-        content,
-    ])
+            .font(grimoire_theme::CAPTION)
+            .color(c.text_secondary),
+    );
+    if let Some(hint) = hint {
+        title = title.child(InfoTip::new(hint).build(c));
+    }
+    col().w_full().gap(6.0).child(title).child(content)
 }
 
-fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -> El {
+fn settings_drawer<S: 'static>(
+    m: &ReaderModel,
+    lens: ReaderLens<S>,
+    t: &ThemeColors,
+    ct: &Theme,
+) -> El {
+    let c = &ct.colors;
     let st = &m.settings;
-    let stepper =
-        |key: &'static str, name: &str, value: String, dec: fn(&mut ReaderModel), inc: fn(&mut ReaderModel)| {
-            row().w_full().gap(8.0).items_center().children([
-                chip(format!("{key}-dec"), "−", t, false, move |s: &mut S| {
-                    dec((lens.get_mut)(s))
-                }).label(m.strings.decrease_named.replace("{name}", name)),
+    let stepper = |key: &'static str,
+                   name: &str,
+                   value: String,
+                   dec: fn(&mut ReaderModel),
+                   inc: fn(&mut ReaderModel)| {
+        let dec_label = m.strings.decrease_named.replace("{name}", name);
+        let inc_label = m.strings.increase_named.replace("{name}", name);
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(
+                IconButton::new(&icons::MINUS, dec_label.clone())
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .tooltip(dec_label)
+                    .key(format!("{key}-dec"))
+                    .build(c, move |s: &mut S| dec((lens.get_mut)(s))),
+            )
+            .child(
                 text(value)
                     .font(UI.lh(18.0))
-                    .color(t.fg)
+                    .color(c.text_primary)
                     .grow(1.0)
                     .align(Align::Center),
-                chip(format!("{key}-inc"), "+", t, false, move |s: &mut S| {
-                    inc((lens.get_mut)(s))
-                }).label(m.strings.increase_named.replace("{name}", name)),
-            ])
-        };
-    let margins = stepper("margin", &m.strings.margins, st.margin_x.to_string(),
+            )
+            .child(
+                IconButton::new(&icons::PLUS, inc_label.clone())
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .tooltip(inc_label)
+                    .key(format!("{key}-inc"))
+                    .build(c, move |s: &mut S| inc((lens.get_mut)(s))),
+            )
+    };
+    let margins = stepper(
+        "margin",
+        &m.strings.margins,
+        st.margin_x.to_string(),
         |m| m.update_settings(|s| s.margin_x -= 4.),
-        |m| m.update_settings(|s| s.margin_x = (s.margin_x + 4.).min(96.)));
+        |m| m.update_settings(|s| s.margin_x = (s.margin_x + 4.).min(96.)),
+    );
     let size = stepper(
         "size",
         &m.strings.font_size,
@@ -1103,7 +1252,11 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
         "lh",
         &m.strings.line_height,
         format!("{:.1}", st.line_height_times10 as f32 / 10.0),
-        |m| m.update_settings(|s| s.line_height_times10 = s.line_height_times10.saturating_sub(1)),
+        |m| {
+            m.update_settings(|s| {
+                s.line_height_times10 = s.line_height_times10.saturating_sub(1)
+            })
+        },
         |m| m.update_settings(|s| s.line_height_times10 += 1),
     );
     let spacing = stepper(
@@ -1111,7 +1264,9 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
         &m.strings.paragraph_spacing,
         (st.paragraph_spacing as u32).to_string(),
         |m| m.update_settings(|s| s.paragraph_spacing -= 2.0),
-        |m| m.update_settings(|s| s.paragraph_spacing = (s.paragraph_spacing + 2.).min(32.)),
+        |m| {
+            m.update_settings(|s| s.paragraph_spacing = (s.paragraph_spacing + 2.).min(32.))
+        },
     );
     let width = mirror(row(), m.strings.rtl)
         .w_full()
@@ -1125,13 +1280,12 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
                 (&m.strings.width_full, ReaderWidth::Full),
             ]
             .map(|(label, w)| {
-                chip(
-                    format!("w-{w:?}"),
-                    label,
-                    t,
-                    (st.max_width - w.px()).abs() < 1.0,
-                    move |s: &mut S| (lens.get_mut)(s).update_settings(|x| x.max_width = w.px()),
-                )
+                FilterChip::new(label.to_owned())
+                    .active((st.max_width - w.px()).abs() < 1.0)
+                    .key(format!("w-{w:?}"))
+                    .build(c, move |s: &mut S| {
+                        (lens.get_mut)(s).update_settings(|x| x.max_width = w.px())
+                    })
             }),
         );
     let align = mirror(row(), m.strings.rtl)
@@ -1147,13 +1301,12 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
                 (&m.strings.align_right, TextAlign::Right),
             ]
             .map(|(label, a)| {
-                chip(
-                    format!("a-{a:?}"),
-                    label,
-                    t,
-                    st.align == a,
-                    move |s: &mut S| (lens.get_mut)(s).update_settings(|x| x.align = a),
-                )
+                FilterChip::new(label.to_owned())
+                    .active(st.align == a)
+                    .key(format!("a-{a:?}"))
+                    .build(c, move |s: &mut S| {
+                        (lens.get_mut)(s).update_settings(|x| x.align = a)
+                    })
             }),
         );
     let fonts = mirror(row(), m.strings.rtl)
@@ -1168,25 +1321,50 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
             ]
             .map(|(label, f)| {
                 let on = st.font == f;
-                chip(format!("f-{f:?}"), label, t, on, move |s: &mut S| {
-                    (lens.get_mut)(s).update_settings(|x| x.font = f.clone())
-                })
+                FilterChip::new(label.to_owned())
+                    .active(on)
+                    .key(format!("f-{f:?}"))
+                    .build(c, move |s: &mut S| {
+                        (lens.get_mut)(s).update_settings(|x| x.font = f.clone())
+                    })
             }),
         );
     let custom = match &st.font {
         ReaderFont::Custom(name) => name.as_str(),
         _ => &m.strings.choose_file,
     };
-    let fonts = fonts.child(chip("f-custom".into(), custom, t, matches!(st.font, ReaderFont::Custom(_)),
-        move |s: &mut S| (lens.get_mut)(s).push_event(ReaderEvent::ChooseFont)));
-    let speech = mirror(row(), m.strings.rtl).gap(6.).flex_wrap()
-        .child(chip("drawer-listen".into(), &m.strings.read_aloud, t, m.speech.is_some(), move |s: &mut S| {
-            let m = (lens.get_mut)(s);
-            m.settings_open = false;
-            m.push_event(ReaderEvent::ToggleReadAloud);
-        }))
-        .children(m.speech.is_some().then(|| chip("drawer-stop".into(), &m.strings.stop, t, false,
-            move |s: &mut S| (lens.get_mut)(s).push_event(ReaderEvent::StopReadAloud))));
+    let fonts = fonts.child(
+        FilterChip::new(custom.to_owned())
+            .active(matches!(st.font, ReaderFont::Custom(_)))
+            .key("f-custom")
+            .build(c, move |s: &mut S| {
+                (lens.get_mut)(s).push_event(ReaderEvent::ChooseFont)
+            }),
+    );
+    let speech = mirror(row(), m.strings.rtl)
+        .gap(6.)
+        .flex_wrap()
+        .child(
+            ActionButton::Ghost
+                .sm()
+                .leading_icon(&icons::AUDIO)
+                .selected(m.speech.is_some())
+                .key("drawer-listen")
+                .build(c, m.strings.read_aloud.clone(), move |s: &mut S| {
+                    let m = (lens.get_mut)(s);
+                    m.settings_open = false;
+                    m.push_event(ReaderEvent::ToggleReadAloud);
+                }),
+        )
+        .children(m.speech.is_some().then(|| {
+            ActionButton::Ghost
+                .sm()
+                .leading_icon(&icons::STOP)
+                .key("drawer-stop")
+                .build(c, m.strings.stop.clone(), move |s: &mut S| {
+                    (lens.get_mut)(s).push_event(ReaderEvent::StopReadAloud)
+                })
+        }));
     let mode = mirror(row(), m.strings.rtl)
         .w_full()
         .flex_wrap()
@@ -1197,13 +1375,12 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
                 (&m.strings.pages, ReadingMode::Paginated),
             ]
             .map(|(label, md)| {
-                chip(
-                    format!("m-{md:?}"),
-                    label,
-                    t,
-                    st.mode == md,
-                    move |s: &mut S| (lens.get_mut)(s).update_settings(|x| x.mode = md),
-                )
+                FilterChip::new(label.to_owned())
+                    .active(st.mode == md)
+                    .key(format!("m-{md:?}"))
+                    .build(c, move |s: &mut S| {
+                        (lens.get_mut)(s).update_settings(|x| x.mode = md)
+                    })
             }),
         );
     let dir = mirror(row(), m.strings.rtl)
@@ -1217,53 +1394,107 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
                 (&m.strings.right_to_left, Some(true)),
             ]
             .map(|(label, d)| {
-                chip(
-                    format!("d-{d:?}"),
-                    label,
-                    t,
-                    st.rtl == d,
-                    move |s: &mut S| (lens.get_mut)(s).update_settings(|x| x.rtl = d),
-                )
+                FilterChip::new(label.to_owned())
+                    .active(st.rtl == d)
+                    .key(format!("d-{d:?}"))
+                    .build(c, move |s: &mut S| {
+                        (lens.get_mut)(s).update_settings(|x| x.rtl = d)
+                    })
             }),
         );
+    let auto_colors = crate::theme::palette_colors(m.palette, m.app_dark, m.amoled);
+    let theme_choice = |key: String,
+                        label: String,
+                        bg: Color,
+                        fg: Color,
+                        selected: bool,
+                        th: Option<ReaderColorTheme>| {
+        let face = el()
+            .key(key)
+            .role("button")
+            .label(label.clone())
+            .focusable(true)
+            .a11y_selected(selected)
+            .h(34.0)
+            .px(12.0)
+            .center()
+            .radius(8.0)
+            .fill(bg)
+            .border(
+                if selected { 2.0 } else { 1.0 },
+                if selected { c.accent } else { c.border_hairline },
+            )
+            .hover(bg)
+            .child(
+                text(label)
+                    .truncate()
+                    .font(UI_SMALL.lh(16.0))
+                    .color(fg),
+            );
+        face.on_press(move |s: &mut S| {
+            let m = (lens.get_mut)(s);
+            m.reader_theme = th;
+            m.push_event(ReaderEvent::SettingsChanged(m.settings.clone()));
+        })
+    };
     let themes = mirror(row(), m.strings.rtl)
         .w_full()
         .flex_wrap()
         .gap(6.0)
-        .children(
-            [
-                (&m.strings.auto, None),
-                (&m.strings.reader_light, Some(ReaderColorTheme::Light)),
-                (&m.strings.reader_sepia, Some(ReaderColorTheme::Sepia)),
-                (&m.strings.reader_dark, Some(ReaderColorTheme::Dark)),
-                (&m.strings.reader_black, Some(ReaderColorTheme::Black)),
-            ]
-            .map(|(label, th)| {
-                chip(
-                    format!("t-{th:?}"),
-                    label,
-                    t,
-                    m.reader_theme == th,
-                    move |s: &mut S| {
-                        let m = (lens.get_mut)(s);
-                        m.reader_theme = th;
-                        m.push_event(ReaderEvent::SettingsChanged(m.settings.clone()));
-                    },
-                )
-            }),
-        );
+        .children([
+            theme_choice(
+                "t-None".into(),
+                m.strings.auto.clone(),
+                auto_colors.bg,
+                auto_colors.fg,
+                m.reader_theme.is_none(),
+                None,
+            ),
+            theme_choice(
+                "t-Some(Light)".into(),
+                m.strings.reader_light.clone(),
+                Color::srgb(0xffffff),
+                Color::srgb(0x1a1a1f),
+                m.reader_theme == Some(ReaderColorTheme::Light),
+                Some(ReaderColorTheme::Light),
+            ),
+            theme_choice(
+                "t-Some(Sepia)".into(),
+                m.strings.reader_sepia.clone(),
+                Color::srgb(0xfbf0d9),
+                Color::srgb(0x4a3728),
+                m.reader_theme == Some(ReaderColorTheme::Sepia),
+                Some(ReaderColorTheme::Sepia),
+            ),
+            theme_choice(
+                "t-Some(Dark)".into(),
+                m.strings.reader_dark.clone(),
+                Color::srgb(0x16161d),
+                Color::srgb(0xd8dae6),
+                m.reader_theme == Some(ReaderColorTheme::Dark),
+                Some(ReaderColorTheme::Dark),
+            ),
+            theme_choice(
+                "t-Some(Black)".into(),
+                m.strings.reader_black.clone(),
+                Color::srgb(0x000000),
+                Color::srgb(0xcccccc),
+                m.reader_theme == Some(ReaderColorTheme::Black),
+                Some(ReaderColorTheme::Black),
+            ),
+        ]);
     let palettes = mirror(row(), m.strings.rtl)
         .w_full()
         .gap(8.0)
         .children(Palette::ALL.map(|p| {
-            let c = crate::theme::palette_colors(p, true, false).accent;
+            let color = crate::theme::palette_colors(p, true, false).accent;
             el().key(format!("p-{}", p.key()))
                 .role("button")
                 .label(m.strings.palette(p).to_owned())
                 .focusable(true)
                 .size(26.0, 26.0)
                 .radius(13.0)
-                .fill(c)
+                .fill(color)
                 .border(
                     if m.palette == p { 3.0 } else { 1.0 },
                     if m.palette == p { t.fg } else { t.border },
@@ -1291,22 +1522,26 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
         .h((vh - ReaderModel::TOP_BAR_H - 2.0).max(1.0))
         .scroll(ScrollSpec::default())
         .padding(16.0)
-        .fill(t.bar_bg.alpha(1.0))
-        .border(1.0, t.border)
+        .fill(c.bg_surface)
+        .border(1.0, c.border_hairline)
         .radius(14.0)
         .child(col().w_full().gap(14.0).children([
-            drawer_row(&m.strings.font_size, t, size),
-            drawer_row(&m.strings.line_height, t, lh),
-            drawer_row(&m.strings.paragraph_spacing, t, spacing),
-            drawer_row(&m.strings.typeface, t, fonts),
-            drawer_row(&m.strings.margins, t, margins),
-            drawer_row(&m.strings.reading_width, t, width),
-            drawer_row(&m.strings.alignment, t, align),
-            drawer_row(&m.strings.direction, t, dir),
-            drawer_row(&m.strings.reading_mode, t, mode),
-            drawer_row(&m.strings.reader_theme, t, themes),
-            drawer_row(&m.strings.color_palette, t, palettes)
-                .children(m.reader_theme.is_some().then(||text(m.strings.theme_hint.clone()).font(UI_SMALL).color(t.muted).wrap())),
+            drawer_row(&m.strings.font_size, ct, size),
+            drawer_row(&m.strings.line_height, ct, lh),
+            drawer_row(&m.strings.paragraph_spacing, ct, spacing),
+            drawer_row(&m.strings.typeface, ct, fonts),
+            drawer_row(&m.strings.margins, ct, margins),
+            drawer_row(&m.strings.reading_width, ct, width),
+            drawer_row(&m.strings.alignment, ct, align),
+            drawer_row(&m.strings.direction, ct, dir),
+            drawer_row(&m.strings.reading_mode, ct, mode),
+            drawer_row_hint(
+                &m.strings.reader_theme,
+                ct,
+                m.reader_theme.is_some().then(|| m.strings.theme_hint.clone()),
+                themes,
+            ),
+            drawer_row(&m.strings.color_palette, ct, palettes),
             speech,
         ]))
 }
