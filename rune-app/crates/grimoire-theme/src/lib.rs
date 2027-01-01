@@ -542,19 +542,29 @@ mod tests {
     #[test]
     fn content_chrome_padding_tracks_sidebar_side() {
         use rune::ChromeInsets;
-        // Windows LTR: controls on the content's trailing edge.
+        // Windows LTR, expanded sidebar: controls cover the content's trailing edge.
+        components::set_chrome_sidebar_width(228.);
         components::set_chrome_state(ChromeInsets::new(0., 138., 32.), false);
         assert_eq!(components::content_chrome_padding(), (0., 138.));
-        // Windows RTL: controls stay over the right sidebar; content is on the left.
+        // Windows RTL, expanded sidebar: the 228px right rail covers the 138px caption area.
         components::set_chrome_state(ChromeInsets::new(0., 138., 32.), true);
         assert_eq!(components::content_chrome_padding(), (0., 0.));
-        // macOS LTR: traffic lights sit over the left sidebar.
+        // Windows RTL, compact 60px rail: the remaining 78px of caption buttons spills onto content.
+        components::set_chrome_sidebar_width(60.);
+        assert_eq!(components::content_chrome_padding(), (0., 78.));
+        // macOS LTR, expanded sidebar: traffic lights sit over the left sidebar.
+        components::set_chrome_sidebar_width(228.);
         components::set_chrome_state(ChromeInsets::new(78., 0., 28.), false);
         assert_eq!(components::content_chrome_padding(), (0., 0.));
-        // macOS RTL: traffic lights sit over the right sidebar; left content is clear.
+        // macOS LTR, compact rail: 18px of traffic lights spill onto content.
+        components::set_chrome_sidebar_width(60.);
+        assert_eq!(components::content_chrome_padding(), (18., 0.));
+        // macOS-like left inset in RTL always pads the content's left edge.
+        components::set_chrome_sidebar_width(228.);
         components::set_chrome_state(ChromeInsets::new(78., 0., 28.), true);
         assert_eq!(components::content_chrome_padding(), (78., 0.));
         components::set_chrome_state(ChromeInsets::default(), false);
+        components::set_chrome_sidebar_width(228.);
     }
 
     #[test]

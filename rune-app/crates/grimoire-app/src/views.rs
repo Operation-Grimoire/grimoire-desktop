@@ -40,6 +40,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let i = &s.i18n;
     let insets = cx.chrome_insets();
     set_chrome_state(insets, i.is_rtl());
+    set_chrome_sidebar_width(if s.collapsed { 60. } else { 228. });
     cx.focus_ring(2., 1., c.focus_ring);
     let mut body = col().w_full().h_full().fill(c.bg_canvas);
     let window_chrome = !matches!(s.route, Route::Reader { .. });

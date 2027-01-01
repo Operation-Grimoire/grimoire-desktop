@@ -1,5 +1,5 @@
 //! Headers, layout columns, empty states, badges, banners, progress, covers and book cards.
-use super::chrome_state;
+use super::content_chrome_padding;
 use crate::icons;
 use crate::{BODY, CAPTION, Colors, META, TITLE, radius, space};
 use rune::{
@@ -59,12 +59,9 @@ impl PageHeader {
         self
     }
     pub fn build(self, c: &Colors) -> El {
-        let (insets, rtl) = chrome_state();
-        let (left, right) = if rtl {
-            (space::PAGE + insets.leading, space::PAGE)
-        } else {
-            (space::PAGE, space::PAGE + insets.trailing)
-        };
+        let (chrome_left, chrome_right) = content_chrome_padding();
+        let left = space::PAGE + chrome_left;
+        let right = space::PAGE + chrome_right;
         let mut bar = row()
             .w_full()
             .h(PAGE_HEADER_HEIGHT)

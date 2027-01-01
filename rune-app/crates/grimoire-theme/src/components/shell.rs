@@ -6,17 +6,26 @@ use grimoire_core::{Route, SettingsTab};
 use grimoire_i18n::I18n;
 use rune::{ChromeInsets, El, Icon, TextStyle, col, el, icon, row, text};
 use rune_headless::Button as HeadlessButton;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
     static CHROME: RefCell<(ChromeInsets, bool)> =
         RefCell::new((ChromeInsets::default(), false));
+    static SIDEBAR_WIDTH: Cell<f32> = const { Cell::new(228.) };
 }
 
 /// Publish the window's chrome insets and layout direction for the current view build so
 /// `PageHeader` can keep controls clear of the OS window buttons.
 pub fn set_chrome_state(insets: ChromeInsets, rtl: bool) {
     CHROME.with(|cell| *cell.borrow_mut() = (insets, rtl));
+}
+
+/// Publish the sidebar's current width so caption clearance reflects how much of the window
+/// edge the sidebar covers (the compact 60px rail leaves more of a trailing caption area exposed).
+pub fn set_chrome_sidebar_width(width: f32) {
+    SIDEBAR_WIDTH.with(|cell| {
+        cell.set(if width.is_finite() { width.max(0.) } else { 228. });
+    });
 }
 
 pub(crate) fn chrome_state() -> (ChromeInsets, bool) {
@@ -27,10 +36,17 @@ pub(crate) fn chrome_state() -> (ChromeInsets, bool) {
 /// its controls. Use with `El::window_drag()` on top-of-content headers.
 pub fn content_chrome_padding() -> (f32, f32) {
     let (insets, rtl) = chrome_state();
+    let sidebar = SIDEBAR_WIDTH.with(|cell| cell.get());
     if rtl {
-        (insets.leading, 0.)
+        (
+            insets.leading,
+            (insets.trailing - sidebar).max(0.),
+        )
     } else {
-        (0., insets.trailing)
+        (
+            (insets.leading - sidebar).max(0.),
+            insets.trailing,
+        )
     }
 }
 
