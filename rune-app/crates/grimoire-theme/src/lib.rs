@@ -562,6 +562,7 @@ mod tests {
             .key("selection-action");
         let content = rune::col().grow(1.).min_h(0.).child(
             components::SelectionBar::new()
+                .window_chrome()
                 .key("selection-bar")
                 .title("Selected")
                 .count(1)
