@@ -170,62 +170,37 @@ fn resume_command(id: i64, fallback: bool) -> Command {
 }
 
 
-fn row_menu(
+fn menu_trigger(
     s: &State,
-    t: &Theme,
-    layer: &Rc<RefCell<Vec<El>>>,
+    c: &grimoire_theme::Colors,
     key: &str,
-    open: impl Fn(&mut State) + 'static,
-    remove: impl Fn(&mut State) + 'static,
+    menu_id: &str,
+    title: &str,
 ) -> El {
-    let trigger = IconButton::new(&icons::MORE, s.i18n.t("common.actionsFor"))
+    let more_label = s
+        .i18n
+        .t_args("common.actionsFor", &[("name", title)]);
+    let trigger = IconButton::new(&icons::MORE, more_label.clone())
         .variant(IconButtonKind::Ghost)
         .size(ActionSize::Sm)
-        .tooltip(s.i18n.t("common.actionsFor"))
+        .tooltip(more_label)
         .key(format!("history-more-{key}"))
-        .build(&t.colors, {
-            let key = key.to_owned();
+        .build(c, {
+            let menu_id = menu_id.to_owned();
             move |s: &mut State| {
-                s.history.entry = if s.history.entry.as_deref() == Some(&key) {
+                s.history.entry = if s.history.entry.as_deref() == Some(&menu_id) {
                     None
                 } else {
-                    Some(key.clone())
+                    Some(menu_id.clone())
                 }
             }
         });
-    let menu = Menu::new(format!("history-menu-{key}"))
-        .label(s.i18n.t("common.actionsFor"))
-        .trigger(trigger)
-        .open(s.history.entry.as_deref() == Some(key))
-        .placement(Placement::BottomEnd)
-        .on_close(|s: &mut State| s.history.entry = None)
-        .item(
-            MenuItem::new(s.i18n.t("history.openDetails"))
-                .key(format!("history-open-{key}"))
-                .on_select(move |s: &mut State| {
-                    s.history.entry = None;
-                    open(s);
-                }),
-        )
-        .item(
-            MenuItem::new(s.i18n.t("history.removeEntry"))
-                .key(format!("history-remove-{key}"))
-                .danger(true)
-                .on_select(move |s: &mut State| {
-                    s.history.entry = None;
-                    remove(s);
-                }),
-        );
-    menu.build(&t.kit, &mut layer.borrow_mut())
+    row()
+        .key(format!("history-menu-{menu_id}-trigger"))
+        .child(trigger)
 }
 
-fn render(
-    s: &State,
-    m: &ReaderState,
-    t: &Theme,
-    layer: &Rc<RefCell<Vec<El>>>,
-    item: &Row,
-) -> El {
+fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {
     let i = &s.i18n;
     let c = &t.colors;
     match *item {
@@ -250,15 +225,9 @@ fn render(
             let detail = chapter_name(&e.chapter_title, e.chapter_number);
             let thumbnail = book.and_then(|b| b.novel.thumbnail_url.as_deref());
             let key = id.to_string();
+            let menu_id = format!("reading-{id}");
             let cover = cover_thumb(s, c, thumbnail, &title);
-            let trigger = row_menu(
-                s,
-                t,
-                layer,
-                &key,
-                move |s| s.send(resume_command(id, true)),
-                move |s| s.send(Command::RemoveHistory { id }),
-            );
+            let trigger = menu_trigger(s, c, &key, &menu_id, &title);
             ListRow::new(title)
                 .height(64.)
                 .leading(cover)
@@ -293,30 +262,10 @@ fn render(
                 })
                 .unwrap_or_else(|| i.t("history.sourceNotInstalled"));
             let key = e.key();
+            let menu_id = format!("browsing-{key}");
             let title = e.title.clone();
             let cover = cover_thumb(s, c, e.cover.as_deref(), &title);
-            let open_source = e.source.clone();
-            let open_url = e.url.clone();
-            let open_title = e.title.clone();
-            let remove_key = key.clone();
-            let trigger = row_menu(
-                s,
-                t,
-                layer,
-                &key,
-                move |s| {
-                    s.send(Command::OpenBrowsedNovel {
-                        source_id: open_source.clone(),
-                        novel_url: open_url.clone(),
-                        title: open_title.clone(),
-                    })
-                },
-                move |s| {
-                    if !s.browse.retain_visits(|v| v.key() != remove_key) {
-                        s.failure = Some(s.i18n.t("errors.actionFailed"));
-                    }
-                },
-            );
+            let trigger = menu_trigger(s, c, &key, &menu_id, &title);
             let source = e.source.clone();
             let url = e.url.clone();
             let title = e.title.clone();
@@ -348,7 +297,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
     let c = &t.colors;
     let h = &s.history;
     let (rows, any) = visible(s, m);
-    let layer = Rc::new(RefCell::new(Vec::<El>::new()));
+    let mut layer = Vec::new();
     let search = SearchInput::field(&h.query, &i.t("history.searchPlaceholder"))
         .on_edit(|s: &mut State| &mut s.history.query)
         .build(&t.kit)
@@ -398,7 +347,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     s.history.confirm = true;
                 }),
         )
-        .build(&t.kit, &mut layer.borrow_mut());
+        .build(&t.kit, &mut layer);
     let actions = row()
         .gap(12.)
         .center_y()
@@ -459,10 +408,72 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         }
         page = page.child(empty.build(c));
     } else {
-        let rows_layer = layer.clone();
-        page = page.child(list("history-list", rows, t, move |s, m, t, item| {
-            render(s, m, t, &rows_layer, item)
-        }));
+        page = page.child(list("history-list", rows, t, render));
+    }
+    if let Some(entry) = &h.entry {
+        let menu_id = entry.clone();
+        let (title, open, remove, key) = if let Some(id_str) = menu_id.strip_prefix("reading-") {
+            let id = id_str.parse::<i64>().unwrap_or_default();
+            let title = m
+                .history
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.novel_title.clone())
+                .unwrap_or_default();
+            let open: Box<dyn Fn(&mut State)> =
+                Box::new(move |s| s.send(Command::OpenHistoryBook { id }));
+            let remove: Box<dyn Fn(&mut State)> =
+                Box::new(move |s| s.send(Command::RemoveHistory { id }));
+            (title, open, remove, id_str.to_owned())
+        } else if let Some(visit_key) = menu_id.strip_prefix("browsing-") {
+            let visit = s.browse.recent.iter().find(|v| v.key() == visit_key);
+            let title = visit.map(|v| v.title.clone()).unwrap_or_default();
+            let (source, url, name) = visit
+                .map(|v| (v.source.clone(), v.url.clone(), v.title.clone()))
+                .unwrap_or_default();
+            let open: Box<dyn Fn(&mut State)> = Box::new(move |s| {
+                s.send(Command::OpenBrowsedNovel {
+                    source_id: source.clone(),
+                    novel_url: url.clone(),
+                    title: name.clone(),
+                })
+            });
+            let remove_key = visit_key.to_owned();
+            let remove: Box<dyn Fn(&mut State)> = Box::new(move |s| {
+                if !s.browse.retain_visits(|v| v.key() != remove_key) {
+                    s.failure = Some(s.i18n.t("errors.actionFailed"));
+                }
+            });
+            (title, open, remove, visit_key.to_owned())
+        } else {
+            let open: Box<dyn Fn(&mut State)> = Box::new(|_| {});
+            let remove: Box<dyn Fn(&mut State)> = Box::new(|_| {});
+            (String::new(), open, remove, String::new())
+        };
+        let label = i.t_args("common.actionsFor", &[("name", &title)]);
+        let menu = Menu::new(format!("history-menu-{menu_id}"))
+            .label(label)
+            .open(true)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.history.entry = None)
+            .item(
+                MenuItem::new(i.t("history.openDetails"))
+                    .key(format!("history-open-{key}"))
+                    .on_select(move |s: &mut State| {
+                        s.history.entry = None;
+                        open(s);
+                    }),
+            )
+            .item(
+                MenuItem::new(i.t("history.removeEntry"))
+                    .key(format!("history-remove-{key}"))
+                    .danger(true)
+                    .on_select(move |s: &mut State| {
+                        s.history.entry = None;
+                        remove(s);
+                    }),
+            );
+        menu.build_overlay(&t.kit, &mut layer);
     }
     if h.confirm {
         let (title, detail) = if h.browsing {
@@ -494,12 +505,11 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 }
             },
             |s: &mut State| s.history.confirm = false,
-            &mut layer.borrow_mut(),
+            &mut layer,
         );
     }
-    let overlays = std::mem::take(&mut *layer.borrow_mut());
-    if !overlays.is_empty() {
-        page = page.children(overlays);
+    if !layer.is_empty() {
+        page = page.children(layer);
     }
     page
 }
@@ -597,6 +607,21 @@ pub(super) mod tests {
         assert!(rt.find("history-entry-2550").is_some());
         assert!(rt.find("history-entry-0").is_none());
         assert!(rt.elements().len() < 550);
+    }
+
+    #[test]
+    fn row_overflow_menu_opens_for_the_clicked_entry() {
+        let mut rt = crate::desktop()
+            .with_state(scene(sample(), "en"))
+            .headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("history-more-0");
+        rt.frame(0.);
+        assert!(rt.find("history-remove-0").is_some());
+        assert!(rt.find("history-open-0").is_some());
+        rt.click("history-remove-0");
+        rt.frame(0.);
+        assert!(rt.state.history.entry.is_none());
     }
 
     #[test]

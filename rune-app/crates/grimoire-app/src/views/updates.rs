@@ -463,13 +463,7 @@ fn header_row(
         .child(actions)
 }
 
-fn chapter_row(
-    s: &State,
-    m: &ReaderState,
-    t: &Theme,
-    layer: &Rc<RefCell<Vec<El>>>,
-    e: &UpdateEntry,
-) -> El {
+fn chapter_row(s: &State, m: &ReaderState, t: &Theme, e: &UpdateEntry) -> El {
     let i = &s.i18n;
     let c = &t.colors;
     let id = e.id;
@@ -536,40 +530,11 @@ fn chapter_row(
                 Some(id)
             }
         });
-    let mut menu = Menu::new(format!("updates-entry-{id}"))
-        .label(i.t("updates.moreActions"))
-        .trigger(trigger)
-        .open(s.updates.entry == Some(id))
-        .placement(Placement::BottomEnd)
-        .on_close(|s: &mut State| s.updates.close())
-        .item(
-            MenuItem::new(i.t("updates.removeFromList"))
-                .key("updates-remove")
-                .on_select(move |s: &mut State| {
-                    s.updates.close();
-                    s.send(Command::RemoveUpdates { ids: vec![id] })
-                }),
-        );
-    if !e.locked {
-        let read = !e.read;
-        menu = menu.item(
-            MenuItem::new(i.t(if read {
-                "updates.markRead"
-            } else {
-                "updates.markUnread"
-            }))
-            .key("updates-mark")
-            .on_select(move |s: &mut State| {
-                s.updates.close();
-                s.send(Command::MarkUpdatesRead {
-                    ids: vec![id],
-                    read,
-                })
-            }),
-        );
-    }
-    let trigger = menu.build(&t.kit, &mut layer.borrow_mut());
-    trailing = trailing.child(trigger);
+    trailing = trailing.child(
+        row()
+            .key(format!("updates-entry-{id}-trigger"))
+            .child(trigger),
+    );
     let row = ListRow::new(chapter)
         .height(40.)
         .leading(el().w(48.))
@@ -581,19 +546,13 @@ fn chapter_row(
     }
 }
 
-fn render(
-    s: &State,
-    m: &ReaderState,
-    t: &Theme,
-    layer: &Rc<RefCell<Vec<El>>>,
-    item: &Row,
-) -> El {
+fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {
     let i = &s.i18n;
     let c = &t.colors;
     match item {
         Row::Date(date) => DayGroupHeader::new(day_label(i, *date)).build(c),
         Row::Header { index, group } => header_row(s, m, c, &m.updates[*index], group),
-        Row::Chapter { index } => chapter_row(s, m, t, layer, &m.updates[*index]),
+        Row::Chapter { index } => chapter_row(s, m, t, &m.updates[*index]),
         Row::Toggle(key, n) => {
             let label = if s.updates.expanded.contains(key) {
                 i.t("updates.showFewer")
@@ -872,7 +831,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 .disabled(m.offline || m.library.is_empty()),
         );
     }
-    let layer = Rc::new(RefCell::new(Vec::<El>::new()));
+    let mut layer = Vec::new();
     if issues || !m.updates.is_empty() {
         let trigger = IconButton::new(&icons::MORE, i.t("updates.moreActions"))
             .variant(IconButtonKind::Ghost)
@@ -898,7 +857,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     s.updates.clear = true;
                 }),
             );
-        actions = actions.child(menu.build(&t.kit, &mut layer.borrow_mut()));
+        actions = actions.child(menu.build(&t.kit, &mut layer));
     }
     let mut page = col()
         .grow(1.)
@@ -930,10 +889,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 )
             })
             .collect();
-        let rows_layer = layer.clone();
-        page = page.child(list("updates-problems", Rc::new(rows), t, move |s, m, t, item| {
-            render(s, m, t, &rows_layer, item)
-        }));
+        page = page.child(list("updates-problems", Rc::new(rows), t, render));
     } else if feed.rows.is_empty() {
         let filtered = !m.updates.is_empty();
         let mut empty = EmptyState::new(
@@ -964,10 +920,44 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         page = page.child(empty.build(c));
     } else {
         let rows = feed.rows.clone();
-        let rows_layer = layer.clone();
-        page = page.child(list("updates-list", rows, t, move |s, m, t, item| {
-            render(s, m, t, &rows_layer, item)
-        }));
+        page = page.child(list("updates-list", rows, t, render));
+    }
+    if let Some(id) = u.entry
+        && let Some(e) = m.updates.iter().find(|e| e.id == id)
+    {
+        let mut menu = Menu::new(format!("updates-entry-{id}"))
+            .label(i.t("updates.moreActions"))
+            .open(true)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.updates.close());
+        if !e.locked {
+            let read = !e.read;
+            menu = menu.item(
+                MenuItem::new(i.t(if read {
+                    "updates.markRead"
+                } else {
+                    "updates.markUnread"
+                }))
+                .key("updates-mark")
+                .on_select(move |s: &mut State| {
+                    s.updates.close();
+                    s.send(Command::MarkUpdatesRead {
+                        ids: vec![id],
+                        read,
+                    })
+                }),
+            );
+        }
+        menu = menu.item(
+            MenuItem::new(i.t("updates.removeFromList"))
+                .key("updates-remove")
+                .danger(true)
+                .on_select(move |s: &mut State| {
+                    s.updates.close();
+                    s.send(Command::RemoveUpdates { ids: vec![id] })
+                }),
+        );
+        menu.build_overlay(&t.kit, &mut layer);
     }
     if u.clear {
         let (title, msg, action) = if issues {
@@ -997,13 +987,12 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     Command::ClearUpdates
                 })
             },
-            |s| s.updates.close(),
-            &mut layer.borrow_mut(),
+            |s: &mut State| s.updates.close(),
+            &mut layer,
         );
     }
-    let overlays = std::mem::take(&mut *layer.borrow_mut());
-    if !overlays.is_empty() {
-        page = page.children(overlays);
+    if !layer.is_empty() {
+        page = page.children(layer);
     }
     page
 }
@@ -1198,6 +1187,21 @@ pub(super) mod tests {
                 assert!(ids.contains(&5100) && !ids.contains(&0));
             }
         }
+    }
+
+    #[test]
+    fn row_overflow_menu_opens_for_the_clicked_update() {
+        let mut rt = crate::desktop()
+            .with_state(scene(sample(false), "en"))
+            .headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.frame(0.);
+        rt.click("updates-more-0");
+        rt.frame(0.);
+        assert!(rt.find("updates-remove").is_some());
+        assert!(rt.find("updates-mark").is_some());
+        rt.click("updates-remove");
+        rt.frame(0.);
+        assert!(rt.state.updates.entry.is_none());
     }
 
     #[test]

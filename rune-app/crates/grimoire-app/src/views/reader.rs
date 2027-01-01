@@ -610,7 +610,11 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.reader.picking && matches!(&k.key,rune::Key::Text(ch) if ch=="c") && !k.mods.cmd {
+    if s.reader.picking
+        && !tx.text_focused()
+        && matches!(&k.key, rune::Key::Text(ch) if ch == "c")
+        && !k.mods.cmd
+    {
         s.reader.picking = false;
         tx.focus("chapters", true);
         return true;
@@ -638,7 +642,7 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
                 tx.wake_after(std::time::Duration::from_millis(1));
                 return true;
             }
-            _ => return false,
+            _ => return !matches!(&k.key, rune::Key::Tab),
         }
     }
     if s.reader.picking {
@@ -737,8 +741,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         grimoire_theme::TITLEBAR + 1.
     };
-    let available_height = (cx.window_size().1 - title_offset).max(1.);
-    let mut root = reader::reader_view_sized(s, cx, lens, Some(available_height));
+    let mut root = reader::reader_view_sized(s, cx, lens, Some(title_offset));
     if s.startup.state.as_ref().is_some_and(|m| m.recovery_open) {
         let ct = chrome_theme(s);
         let c = &ct.colors;
@@ -860,7 +863,20 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             })
             .key("speech-voice");
         if cloud {
-            trigger = trigger.help(s.i18n.t("readAloud.missing"));
+            let tip = if !s.settings.has_cloud_key {
+                s.i18n.t("readAloud.missing")
+            } else if s.settings.prefs.cloud_voice.is_none() {
+                s.i18n.t("readAloud.noVoice")
+            } else {
+                s.i18n.t_args(
+                    "cloud.introFindLater",
+                    &[
+                        ("settings", &s.i18n.t("settings.title")),
+                        ("account", &s.i18n.t("readAloud.title")),
+                    ],
+                )
+            };
+            trigger = trigger.help(tip);
         }
         let mut menu = Menu::new("speech-voice-menu")
             .label(voice_label)
@@ -930,10 +946,13 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             "detail.readOf",
             &[("read", &read.to_string()), ("total", &total.to_string())],
         );
-        let mut sheet = Sheet::new("chapter-picker", s.i18n.t("reader.chapters"))
-            .width(348.)
-            .close_label(s.i18n.t("reader.closeChapters"))
-            .on_close_fn(|s: &mut State| s.reader.picking = false)
+        let mut header = col()
+            .key("chapter-header")
+            .w_full()
+            .sticky_top(0.)
+            .fill(c.bg_elevated)
+            .pb(8.)
+            .gap(8.)
             .child(
                 row()
                     .w_full()
@@ -946,8 +965,13 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .on_edit(|s: &mut State| &mut s.reader.toc_filter)
                 .build(&ct.kit)
                 .key("toc-filter");
-            sheet = sheet.child(filter);
+            header = header.child(filter);
         }
+        let mut sheet = Sheet::new("chapter-picker", s.i18n.t("reader.chapters"))
+            .width(348.)
+            .close_label(s.i18n.t("reader.closeChapters"))
+            .on_close_fn(|s: &mut State| s.reader.picking = false)
+            .child(header);
         let list = col()
             .key("chapter-scroll")
             .w_full()
@@ -1117,10 +1141,10 @@ fn lightbox(s: &State, cx: &Cx<State>) -> Vec<El> {
                     }),
             )
             .child(
-                IconButton::new(&icons::REFRESH_CW, s.i18n.t("lightbox.preview"))
+                IconButton::new(&icons::REFRESH_CW, s.i18n.t("library.resetView"))
                     .variant(IconButtonKind::Ghost)
                     .size(ActionSize::Sm)
-                    .tooltip(s.i18n.t("lightbox.preview"))
+                    .tooltip(s.i18n.t("library.resetView"))
                     .key("lightbox-reset")
                     .build(c, |s: &mut State| s.reader.lightbox_zoom = None),
             )
@@ -1138,7 +1162,6 @@ fn lightbox(s: &State, cx: &Cx<State>) -> Vec<El> {
                                 url,
                                 path: path.to_string_lossy().into_owned(),
                             });
-                            s.toast_success(s.i18n.t("reader.imageSaved"));
                         }
                     }),
             )
@@ -1152,21 +1175,23 @@ fn lightbox(s: &State, cx: &Cx<State>) -> Vec<El> {
             );
         let img_w = ((w - 80.) * zoom).max(120.);
         let img_h = ((h - 160.) * zoom).max(80.);
-        let body = col()
+        let fits = img_w <= w - 40. && img_h <= h - 120.;
+        let mut body = col()
             .key("lightbox-scroll")
             .w_full()
             .grow(1.)
             .min_h(0.)
-            .items_center()
-            .justify_center()
-            .scroll(rune::ScrollSpec::default())
-            .padding(16.)
-            .child(
-                el()
-                    .w(img_w)
-                    .h(img_h)
-                    .pixels_fit(&image.pixels, rune::SurfaceFit::Fit),
-            );
+            .scroll_xy()
+            .padding(16.);
+        if fits {
+            body = body.items_center().justify_center();
+        }
+        let body = body.child(
+            el()
+                .w(img_w)
+                .h(img_h)
+                .pixels_fit(&image.pixels, rune::SurfaceFit::Fit),
+        );
         let title_offset = if cx.is_full_screen() {
             0.
         } else {
@@ -1180,6 +1205,34 @@ fn lightbox(s: &State, cx: &Cx<State>) -> Vec<El> {
             .role("dialog")
             .label(alt.clone())
             .fill(Color::BLACK.alpha(0.92))
+            .modal_trap()
+            .on_escape(|s: &mut State, _: &mut Tx| s.reader.lightbox = None)
+            .on_key(|s: &mut State, key: &KeyEvent, tx: &mut Tx| match &key.key {
+                rune::Key::Escape => {
+                    s.reader.lightbox = None;
+                    true
+                }
+                rune::Key::Text(ch) if ch == "+" || ch == "=" => {
+                    let zoom = s.reader.lightbox_zoom.unwrap_or(1.0);
+                    s.reader.lightbox_zoom = Some((zoom + 0.25).min(3.0));
+                    tx.wake_after(std::time::Duration::from_millis(1));
+                    true
+                }
+                rune::Key::Text(ch) if ch == "-" => {
+                    let zoom = s.reader.lightbox_zoom.unwrap_or(1.0);
+                    s.reader.lightbox_zoom = Some((zoom - 0.25).max(0.5));
+                    tx.wake_after(std::time::Duration::from_millis(1));
+                    true
+                }
+                rune::Key::Text(ch) if ch == "0" => {
+                    s.reader.lightbox_zoom = None;
+                    tx.wake_after(std::time::Duration::from_millis(1));
+                    true
+                }
+                rune::Key::Tab => false,
+                _ => true,
+            })
+            .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("lightbox-close", true))
             .child(toolbar)
             .child(body);
         layer.push(overlay);
@@ -1601,6 +1654,42 @@ mod tests {
         rt.frame(0.);
         assert!(rt.find("verify-source").is_none() && rt.find("incognito-banner").is_none());
     }
+    #[test]
+    fn reader_chrome_fits_below_shell_banners() {
+        let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(false, 1.));
+        rt.update(|s, _| {
+            s.scene("en", false);
+            let mut snap = s.startup.clone();
+            let mut m = projection();
+            m.history_recording = false;
+            m.place_offer = Some(core::PlaceOffer::Opened);
+            m.browser_challenge = Some(core::BrowserChallenge {
+                site: "example.org".into(),
+                url: "https://example.org/".into(),
+                retryable: true,
+                error: None,
+            });
+            snap.state = Some(Arc::new(m));
+            s.receive(snap);
+        });
+        rt.frame(0.);
+        rt.frame(0.016);
+        let bottom = rt.find("bottom-bar").expect("bottom bar");
+        let (_, y) = (bottom.0, bottom.1);
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("bottom-bar"))
+            .unwrap();
+        assert!(
+            y + element.rect[3] / 2. <= 720.5,
+            "bottom bar {}..{} in a 720px window",
+            element.rect[1],
+            element.rect[1] + element.rect[3]
+        );
+        assert!(y > 0.);
+    }
+
     #[test]
     fn book_alignment_and_private_only_read_are_scoped() {
         let mut m = projection();

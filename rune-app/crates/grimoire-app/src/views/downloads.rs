@@ -873,12 +873,23 @@ fn queue_banner(s: &State, m: &ReaderState, q: &DownloadQueue, t: &Theme) -> Opt
             .icon(&icons::ALERT_TRIANGLE)
             .message(message)
             .trailing(counts);
-        if let Some(source) = source.cloned() {
-            let url = m
-                .browser_challenge
-                .as_ref()
-                .map(|challenge| challenge.url.clone())
-                .or_else(|| source.web.as_ref().map(|w| w.base_url.clone()));
+        let verifying = matches!(key, "queue.verify" | "queue.limitedVerification");
+        if verifying
+            && let Some(source) = source.cloned()
+            && source.web.is_some()
+        {
+            let url = source.web.as_ref().map(|web| {
+                let challenge = m.browser_challenge.as_ref().filter(|challenge| {
+                    challenge.site == web.site
+                        || web
+                            .mirror_sites
+                            .as_ref()
+                            .is_some_and(|sites| sites.contains(&challenge.site))
+                });
+                challenge
+                    .map(|challenge| challenge.url.clone())
+                    .unwrap_or_else(|| web.base_url.clone())
+            });
             banner = banner.action(
                 ActionButton::Secondary
                     .sm()
@@ -1442,6 +1453,11 @@ pub(super) mod tests {
         assert!(rt.find("downloads-resume").is_some());
         let mut m = sample();
         m.sources[0].name = "Northstar".into();
+        m.sources[0].web = Some(grimoire_core::SourceWeb {
+            base_url: "https://example.org".into(),
+            site: "example.org".into(),
+            ..Default::default()
+        });
         m.downloads.as_mut().unwrap()[0].notice = Some("queue.verify".into());
         let mut rt = crate::desktop()
             .with_state(scene(m, "en"))
@@ -1449,6 +1465,14 @@ pub(super) mod tests {
         rt.frame(0.);
         assert!(rt.find("downloads-status").is_some());
         assert!(rt.find("downloads-verify").is_some());
+        let mut m = sample();
+        m.downloads.as_mut().unwrap()[0].notice = Some("queue.limited".into());
+        let mut rt = crate::desktop()
+            .with_state(scene(m, "en"))
+            .headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.frame(0.);
+        assert!(rt.find("downloads-status").is_some());
+        assert!(rt.find("downloads-verify").is_none());
     }
 
     #[test]

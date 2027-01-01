@@ -46,7 +46,7 @@ pub struct Settings {
     github: GithubStatus,
     privacy: Option<Privacy>,
     cloud_key: TextEdit,
-    has_cloud_key: bool,
+    pub(crate) has_cloud_key: bool,
     provider_busy: bool,
     provider_state: Option<&'static str>,
     cloud_voices: Vec<(String, String)>,

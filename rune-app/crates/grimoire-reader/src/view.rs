@@ -88,21 +88,22 @@ pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El
     reader_view_sized(s, cx, lens, None)
 }
 
-/// Like [`reader_view`], with an explicit height for hosts that draw their own window
-/// titlebar above the reader surface.
+/// Like [`reader_view`], with an optional top inset reserved by host chrome (such as a
+/// custom window titlebar). The reader's measured layout height already excludes any bars
+/// stacked above it; the inset is subtracted so overlays and pagination match the visible area.
 pub fn reader_view_sized<S: 'static>(
     s: &S,
     cx: &mut Cx<S>,
     lens: ReaderLens<S>,
-    height: Option<f32>,
+    top_inset: Option<f32>,
 ) -> El {
     let m = (lens.get)(s);
-    let (vw, vh) = if let Some(height) = height {
-        (cx.window_size().0, height.max(1.0))
-    } else {
-        rune::memo::layout_size("reader")
-            .filter(|size| size[0] > 0. && size[1] > 0.)
-            .map_or_else(|| cx.window_size(), |size| (size[0], size[1]))
+    let (vw, measured_h) = rune::memo::layout_size("reader")
+        .filter(|size| size[0] > 0. && size[1] > 0.)
+        .map_or_else(|| cx.window_size(), |size| (size[0], size[1]));
+    let vh = match top_inset {
+        Some(inset) => (measured_h - inset).max(1.0),
+        None => measured_h,
     };
     m.set_viewport(vw, vh);
     let theme = if m.follow_system {
@@ -121,13 +122,9 @@ pub fn reader_view_sized<S: 'static>(
     let mut root = col()
         .key("reader")
         .w_full()
-        .fill(theme.bg);
-    root = if let Some(height) = height {
-        root.h(height.max(1.0)).max_h(height.max(1.0))
-    } else {
-        root.grow(1.).min_h(0.)
-    };
-    root = root
+        .grow(1.)
+        .min_h(0.)
+        .fill(theme.bg)
         .focusable(true)
         .on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| handle_key((lens.get_mut)(s), k, tx))
         .child(content);
