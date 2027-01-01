@@ -862,7 +862,8 @@ class DesktopLibraryMirror(
         /** Another edition's chapter took the place of [previous]. That one was the last to say when its chapter was read here. */
         fun replaced(previous: SyncRecord.ChapterState, record: SyncRecord.ChapterState) {
             val key = libraryRow(record.novelId) ?: return
-            if (sources.hasNovel(key) && !isOfAnother(key, record.chapterUrl, previous.chapterTitle, previous.hlc)) SourceChapters.noteChange(sql, previous, record)
+            if (sources.hasNovel(key) && !isOfAnother(key, record.chapterUrl, previous.chapterTitle, previous.hlc) &&
+                !isOfAnother(key, record.chapterUrl, record.chapterTitle, record.hlc)) SourceChapters.noteChange(sql, previous, record)
             if (!sources.has(key, record.chapterUrl)) return
             if (isOfAnother(key, record.chapterUrl, record.chapterTitle, record.hlc) &&
                 !isOfAnother(key, record.chapterUrl, previous.chapterTitle, previous.hlc)) {
