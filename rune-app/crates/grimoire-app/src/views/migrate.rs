@@ -944,11 +944,13 @@ fn search_view(
                     .a11y_hidden(),
             );
             let choice = m.clone();
-            let built = row.build_button(c, move |s: &mut State| {
-                if !offline {
-                    choose(s, choice.clone());
-                }
-            });
+            let built = row
+                .build_button(c, move |s: &mut State| {
+                    if !offline {
+                        choose(s, choice.clone());
+                    }
+                })
+                .focus_within_ring(2., 1., c.focus_ring);
             list = list.child(if offline { built.opacity(0.5) } else { built });
         }
     } else if sum.as_ref().is_none_or(|x| x.waiting > 0) {

@@ -2784,7 +2784,12 @@ fn chapters_section(
                 .map_or_else(|| format!("row-{n}"), |(ch, _)| format!("ch-{}", ch.url));
             key.into()
         },
-        move |s: &State, n| col().w_full().child(chapter_row(s, n, &colors, compact)),
+        move |s: &State, n| {
+            col()
+                .w_full()
+                .focus_within_ring(2., 1., colors.focus_ring)
+                .child(chapter_row(s, n, &colors, compact))
+        },
     ));
     section
 }

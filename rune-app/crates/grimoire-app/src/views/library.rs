@@ -1616,6 +1616,7 @@ fn card_list(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) 
         }),
     ));
     line.build_button(c, open_book_handler(id))
+        .focus_within_ring(2., 1., c.focus_ring)
 }
 
 fn viewport(s: &State, visible: Vec<usize>, c: Colors, width: f32) -> El {
