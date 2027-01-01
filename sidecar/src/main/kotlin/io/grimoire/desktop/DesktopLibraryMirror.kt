@@ -1476,7 +1476,10 @@ class DesktopLibraryMirror(
             // A place from before the book was taken out, not collected until it came back, has the time it had then.
             val before = if (PROGRESS in fields) placesBefore(key, chapterProgress(key)).filter { placedId <= it.note } else emptyList()
             // Moved in since: also where that ends at the same place, it is a new one.
-            if (PROGRESS in fields && before.isEmpty()) forgetPlacesBefore(key)
+            if (PROGRESS in fields) {
+                if (before.isEmpty()) forgetPlacesBefore(key)
+                forgetPlacesUnsent(key, placedId)
+            }
             if (before.isNotEmpty() && ENTERED !in fields && NEW !in fields) {
                 val since = fields - PROGRESS - BACKFILL
                 sayBefore(novelId, key, since)
@@ -1485,7 +1488,7 @@ class DesktopLibraryMirror(
             }
             if (ENTERED in fields) {
                 // That it came to another address since is no news of it either.
-                val since = fields - ENTERED - BACKFILL - NEW
+                val since = (fields - ENTERED - BACKFILL - NEW).let { if (before.isEmpty()) it else it - PROGRESS }
                 sayBefore(novelId, key, since)
                 if (since.isNotEmpty()) chapterChanged(novelId, chapterRow(key), since, at)
                 return
@@ -1517,10 +1520,19 @@ class DesktopLibraryMirror(
 
         private val placesUnsent = HashMap<NovelKey, Map<String, List<KeptPlace>>>()
 
-        /** Whether the [place] in the chapter at [key] had not gone to the account when this computer signed out. */
-        private fun wasUnsent(key: ChapterKey, place: Double): Boolean = placesUnsent.getOrPut(key.novel) {
+        /** The [place] in the chapter at [key] as it was when this computer signed out, or none when it had gone to the account or changed since. */
+        private fun placesUnsent(key: ChapterKey, place: Double?): List<KeptPlace> = placesUnsent.getOrPut(key.novel) {
             UnsentPlaces.of(sql, key.novel).mapNotNull { kept -> urlOf(key.novel, kept)?.let { it to kept } }.groupBy({ it.first }, { it.second })
-        }[key.url].orEmpty().any { samePlace(it.fraction, place) }
+        }[key.url].orEmpty().filter { place != null && samePlace(it.fraction, place) }
+
+        /** The reader moved in the chapter, as the note [placedId] says. */
+        private fun forgetPlacesUnsent(key: ChapterKey, placedId: Long) {
+            placesUnsent(key, null)
+            val all = placesUnsent.getValue(key.novel)
+            val gone = all[key.url]?.filter { it.note < placedId }?.ifEmpty { null } ?: return
+            UnsentPlaces.forget(sql, key.novel, gone.mapTo(HashSet()) { it.url })
+            placesUnsent[key.novel] = all + (key.url to all.getValue(key.url) - gone.toSet())
+        }
 
         private fun forgetPlacesBefore(key: ChapterKey) {
             placesBefore(key, null)
@@ -1538,9 +1550,10 @@ class DesktopLibraryMirror(
         /**
          * When the reader was last at the [place] in the chapter at [key]: as it was opened last. In a book that was taken out
          * of the library and came back, a place that is as it was then is from before that, however often it was opened since.
+         * So is one that had not gone at a sign-out.
          */
         private fun placedAt(key: ChapterKey, place: Double?): Long? {
-            val before = placesBefore(key, place)
+            val before = placesBefore(key, place) + placesUnsent(key, place)
             return if (before.isEmpty()) openedAt(key) else before.minOf { it.openedAt ?: 0L }.takeIf { it in 1..latestKnown() }
         }
 
@@ -1649,8 +1662,8 @@ class DesktopLibraryMirror(
                     place == null || samePlace(last.progress?.fraction ?: 0.0, place) -> null
                     // Marking it unread set the place too.
                     mark != null && !row.read -> Hlc.newest(mark, opened)
+                    placesUnsent(key, place).isNotEmpty() -> opened
                     place == 0.0 -> opened.takeIf { backAtStart }
-                    wasUnsent(key, place) -> opened
                     else -> Hlc.newest(signedOut, opened)
                 }
                 place == null || place <= 0.0 -> decision?.place

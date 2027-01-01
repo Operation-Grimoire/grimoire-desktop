@@ -2,6 +2,126 @@
   "about": "Timelines of Desktop beside those of continue-sync-vectors-first.json, in the same words. New words: \"install\": signed in, and nothing of the library was collected yet. \"collectPage\": one page of it was. \"lose\": the chapter has no read state of its own any more, as in a book that was deleted and added again. \"dated\": the second that a first read says. \"noDate\": the account has no first read of these chapters. \"movesBefore\": the phone moves to lasting chapter addresses before this step, as it sees nothing at them until then.",
   "vectors": [
     {
+      "name": "unsent-place-and-an-opening-after-the-sign-out",
+      "steps": [
+        {"at": 0, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 1, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 2, "device": "phone", "do": "sync"},
+        {"at": 3, "device": "desktop", "do": "sync"},
+        {"at": 5, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.6},
+        {"at": 7, "device": "desktop", "do": "open", "chapter": 3},
+        {"at": 8, "device": "desktop", "do": "scroll", "chapter": 3, "fraction": 0.9},
+        {"at": 9, "device": "desktop", "do": "sync"},
+        {"at": 10, "device": "phone", "do": "signOut"},
+        {"at": 20, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 30, "device": "phone", "do": "signIn"},
+        {"at": 40, "device": "desktop", "do": "sync"},
+        {"do": "expect", "place": {"3": 0.9}}
+      ]
+    },
+    {
+      "name": "unsent-place-in-the-queue-and-an-opening-after-the-sign-out",
+      "steps": [
+        {"at": 0, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 1, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 2, "device": "phone", "do": "sync"},
+        {"at": 3, "device": "desktop", "do": "sync"},
+        {"at": 5, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.6},
+        {"at": 6, "device": "phone", "do": "collect"},
+        {"at": 7, "device": "desktop", "do": "open", "chapter": 3},
+        {"at": 8, "device": "desktop", "do": "scroll", "chapter": 3, "fraction": 0.9},
+        {"at": 9, "device": "desktop", "do": "sync"},
+        {"at": 10, "device": "phone", "do": "signOut"},
+        {"at": 20, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 30, "device": "phone", "do": "signIn"},
+        {"at": 40, "device": "desktop", "do": "sync"},
+        {"do": "expect", "place": {"3": 0.9}}
+      ]
+    },
+    {
+      "name": "unsent-start-and-an-opening-after-the-sign-out",
+      "steps": [
+        {"at": 0, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 1, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 2, "device": "phone", "do": "sync"},
+        {"at": 3, "device": "desktop", "do": "sync"},
+        {"at": 4, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 5, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.0},
+        {"at": 10, "device": "phone", "do": "signOut"},
+        {"at": 20, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 30, "device": "phone", "do": "signIn"},
+        {"at": 40, "device": "desktop", "do": "sync"},
+        {"do": "expect", "place": {"3": 0.0}}
+      ]
+    },
+    {
+      "name": "place-that-was-unsent-once-is-new-after-another-sign-out",
+      "steps": [
+        {"at": 0, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 1, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 2, "device": "phone", "do": "sync"},
+        {"at": 3, "device": "desktop", "do": "sync"},
+        {"at": 5, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.6},
+        {"at": 10, "device": "phone", "do": "signOut"},
+        {"at": 12, "device": "phone", "do": "signIn"},
+        {"at": 13, "device": "desktop", "do": "sync"},
+        {"at": 14, "device": "desktop", "do": "open", "chapter": 3},
+        {"at": 15, "device": "desktop", "do": "scroll", "chapter": 3, "fraction": 0.9},
+        {"at": 16, "device": "desktop", "do": "sync"},
+        {"at": 17, "device": "phone", "do": "sync"},
+        {"at": 20, "device": "phone", "do": "signOut"},
+        {"at": 21, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 22, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.6},
+        {"at": 30, "device": "phone", "do": "signIn"},
+        {"at": 40, "device": "desktop", "do": "sync"},
+        {"do": "expect", "place": {"3": 0.6}}
+      ]
+    },
+    {
+      "name": "place-that-was-unsent-once-and-moved-while-signed-in",
+      "steps": [
+        {"at": 0, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 1, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 2, "device": "phone", "do": "sync"},
+        {"at": 3, "device": "desktop", "do": "sync"},
+        {"at": 5, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.6},
+        {"at": 10, "device": "phone", "do": "signOut"},
+        {"at": 12, "device": "phone", "do": "signIn"},
+        {"at": 13, "device": "desktop", "do": "sync"},
+        {"at": 14, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 15, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.8},
+        {"at": 16, "device": "phone", "do": "sync"},
+        {"at": 17, "device": "desktop", "do": "sync"},
+        {"at": 20, "device": "phone", "do": "signOut"},
+        {"at": 21, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 22, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.6},
+        {"at": 30, "device": "phone", "do": "signIn"},
+        {"at": 40, "device": "desktop", "do": "sync"},
+        {"do": "expect", "place": {"3": 0.6}}
+      ]
+    },
+    {
+      "name": "unsent-place-before-the-removal-in-pages",
+      "signedOut": ["phone"],
+      "steps": [
+        {"at": 4, "device": "phone", "do": "install"},
+        {"at": 5, "device": "phone", "do": "open", "chapter": 3},
+        {"at": 6, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 10, "device": "phone", "do": "remove"},
+        {"at": 20, "device": "desktop", "do": "open", "chapter": 3},
+        {"at": 21, "device": "desktop", "do": "scroll", "chapter": 3, "fraction": 0.9},
+        {"at": 22, "device": "desktop", "do": "sync"},
+        {"at": 30, "device": "phone", "do": "add"},
+        {"at": 31, "device": "phone", "do": "collectPage"},
+        {"at": 32, "device": "phone", "do": "collectPage"},
+        {"at": 33, "device": "phone", "do": "collectPage"},
+        {"at": 35, "device": "phone", "do": "signIn"},
+        {"at": 36, "device": "desktop", "do": "sync"},
+        {"at": 37, "device": "phone", "do": "sync"},
+        {"do": "expect", "place": {"3": 0.9}}
+      ]
+    },
+    {
       "name": "same-place-again-after-a-removal",
       "steps": [
         {"at": 0, "device": "phone", "do": "open", "chapter": 3},
