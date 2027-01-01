@@ -3480,15 +3480,20 @@ class ReaderModel(
 
     private suspend fun runAutoBackup() {
         // A manual backup or restore is running; the next tick tries again.
-        if (closing.get() || !backupLock.tryLock()) return
-        try {
+        synchronized(operationLock) {
+            if (closing.get() || !backupLock.tryLock()) return
             mutable.update { it.copy(autoBackupRunning = true) }
+        }
+        try {
             val status = withContext(Dispatchers.IO) { writeAutoBackup(state.value.autoBackup) }
             if (!closing.get()) runCatching { library.setLastAutoBackup(status) }
             mutable.update { it.copy(lastAutoBackup = status, manualBackupReview = null) }
         } finally {
-            mutable.update { it.copy(autoBackupRunning = false) }
-            backupLock.unlock()
+            // Together, as [backUpNow] sees them: a backup asked for as soon as this one shows as done finds the lock free.
+            synchronized(operationLock) {
+                backupLock.unlock()
+                mutable.update { it.copy(autoBackupRunning = false) }
+            }
         }
     }
 
