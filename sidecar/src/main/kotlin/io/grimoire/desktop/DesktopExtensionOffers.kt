@@ -98,9 +98,8 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
         val dismissed = JdbcSyncSql(db).query("SELECT COUNT(DISTINCT kind) FROM local_extension_dismissals WHERE kind LIKE 'dismissed:%'") {
             it.long(0)!!
         }.single()
-        // The shared planner's showUnavailableNote requires another row. Desktop also shows the note on its own.
-        val unavailable = plan.offers.showUnavailableNote || plan.offers.unavailableExtensions.isNotEmpty()
-        if (next.isEmpty() && dismissed == 0L && !unavailable) null else JSONObject()
+        val unavailable = plan.offers.showUnavailableNote && next.isNotEmpty()
+        if (next.isEmpty() && dismissed == 0L) null else JSONObject()
             .put("hiddenCount", dismissed).put("restoreToken", plan.generation.toString()).put("offers", rows)
             .put("unavailableOnDesktopCount", if (unavailable) 1 else 0)
     }

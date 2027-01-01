@@ -247,7 +247,7 @@ class ExtensionSyncServiceTest {
         } }
     }
 
-    @Test fun unavailableExtensionAloneShowsANoteOnlyWhileUnlockedAndEnabled() = live { service ->
+    @Test fun unavailableExtensionOnlyShowsANoteAlongsideAnOffer() = live { service ->
         Device(service).use { a -> Device(service).use { b ->
             a.start()
             b.start()
@@ -256,15 +256,20 @@ class ExtensionSyncServiceTest {
             a.sync()
             b.add()
             b.sync()
+            val missing = "io.grimoire.extension.missing"
+            val id = (SyncRepoUrls.classify(url) as SyncRepoUrl.Eligible).repoId
+            b.store.transaction {
+                put(SyncRecord.Source(checkNotNull(SyncRepoUrls.sourceIdForPackage(missing)), missing, true,
+                    seq = 3, hlc = Hlc(1_700_000_000_000, 0, "dev_remote"), repoId = id), state()!!.generation)
+            }
+            val note = checkNotNull(b.ext.offers.json())
+            assertEquals(1, note.getJSONArray("offers").length())
+            assertEquals(1, note.getInt("unavailableOnDesktopCount"))
+
             val empty = JSONObject(String(catalog())).put("extensions", JSONArray()).toString().toByteArray()
             b.exec("UPDATE extension_repositories SET catalog=? WHERE repository=?", empty, repo)
-            val note = checkNotNull(b.ext.offers.json())
-            assertEquals(0, note.getJSONArray("offers").length())
-            assertEquals(0, note.getInt("hiddenCount"))
-            assertEquals(1, note.getInt("unavailableOnDesktopCount"))
-            b.library.storeLegacyHiddenShelfPin("135790")
             assertNull(b.ext.offers.json())
-            b.exec("DELETE FROM settings WHERE name=?", HiddenShelfLock.PIN)
+            b.exec("UPDATE extension_repositories SET catalog=? WHERE repository=?", catalog(), repo)
             b.desktop.setExtensions(false, false)
             assertNull(b.ext.offers.json())
         } }

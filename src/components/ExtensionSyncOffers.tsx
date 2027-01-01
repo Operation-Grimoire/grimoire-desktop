@@ -50,6 +50,7 @@ export function ExtensionSyncOffersCard({
   onRestore: () => void;
 }) {
   const { t } = useI18n();
+  if (sync.offers.length === 0 && sync.hiddenCount === 0) return null;
   const unavailableCount = sync.unavailableOnDesktopCount ?? 0;
 
   const singleTrustedOffer =
@@ -174,7 +175,7 @@ export function ExtensionSyncOffersCard({
           <Button size="sm" variant="ghost" disabled={busy} onClick={onRestore}>{t("controls.restore")}</Button>
         </div>
       )}
-      {unavailableCount > 0 && (
+      {sync.offers.length > 0 && unavailableCount > 0 && (
         <p className="mt-3 text-meta text-muted-foreground">
           {t("extSync.unavailable")}
         </p>
