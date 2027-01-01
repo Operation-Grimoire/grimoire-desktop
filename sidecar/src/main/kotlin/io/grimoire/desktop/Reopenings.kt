@@ -179,6 +179,17 @@ internal object OutsideLibrary {
     )
 
     fun settle(sql: SyncSql, key: NovelKey) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(name(key)))
+
+    /** After what time the openings of the book at [key] were made outside the library, or null when none of them wait. */
+    fun since(sql: SyncSql, key: NovelKey): Long? =
+        sql.query("SELECT value FROM settings WHERE name = ?", listOf(name(key))) { it.text(0)?.toLongOrNull() }.firstOrNull()
+
+    /** For another account. It heard of no opening: one in the library goes as at a first sign-in, and so does any other once its book comes in. */
+    fun forgetAccount(sql: SyncSql) {
+        val inLibrary = "SELECT '$PREFIX' || source_id || ':' || novel_url FROM books WHERE favorite = 1"
+        sql.execute("DELETE FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX' AND name IN ($inLibrary)")
+        sql.execute("UPDATE settings SET value = '0' WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'")
+    }
 }
 
 /** A place in the chapter at [url], with the last opening of the chapter when it was kept, and the last [note] of sync until then. */

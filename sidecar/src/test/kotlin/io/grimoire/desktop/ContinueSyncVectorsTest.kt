@@ -315,6 +315,8 @@ class ContinueSyncVectorsTest {
                 "signOut" -> device.signOut()
                 // The chapter is as a new one, as in a book that was deleted and added again.
                 "lose" -> device.exec("DELETE FROM reading_states WHERE chapter_url = ?", device.url(step.getInt("chapter")))
+                "prepare" -> device.library.prepareReadingState(ChapterKey(key, device.url(step.getInt("chapter")))) {}
+                "rate" -> device.exec("UPDATE books SET user_rating = 8")
                 "remove" -> device.library.favorite(key, false)
                 "add", "undo" -> device.library.favorite(key, true)
                 "restart" -> devices[name] = device.restart()
@@ -356,7 +358,7 @@ class ContinueSyncVectorsTest {
             step.optJSONObject("finished")?.let { all ->
                 for (n in all.keys()) {
                     val finished = all.getBoolean(n)
-                    val held = states(n.toInt()).filter { it.read || it.firstReadAt != null || it.progress == null }.maxByOrNull { it.hlc }
+                    val held = states(n.toInt()).filter { it.read || it.firstReadAt != null || it.progress == null || saidUnread(it) }.maxByOrNull { it.hlc }
                     assertEquals("$n is finished in the account", finished, held?.read == true)
                     for (device in on) assertEquals("$n is finished on ${device.name}", finished, device.url(n.toInt()) in device.library.book(key)!!.readChapters)
                 }
@@ -370,6 +372,10 @@ class ContinueSyncVectorsTest {
         }
 
         private fun states(n: Int) = service.live().values.filterIsInstance<SyncRecord.ChapterState>().filter { chapterAt(it.chapterUrl) == n }
+
+        /** At a lasting address "unread" is said only by who marked the chapter so. Under a number it comes with every place. */
+        private fun saidUnread(record: SyncRecord.ChapterState) = record.chapterUrl in lasting &&
+            service.pushed.any { it is SyncEdit.PutChapterState && it.chapterId == record.chapterId && it.read?.read == false }
 
         private fun sentResumes() = service.pushed.count { it is SyncEdit.PutResume }
 

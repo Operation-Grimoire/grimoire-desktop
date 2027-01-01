@@ -113,6 +113,29 @@ class FirstSignInTest {
         assertTrue(computer.library.extensionWrite { c -> c.query("SELECT name FROM settings WHERE name LIKE 'account_known%'") { it.getString(1) } }.isEmpty())
     }
 
+    /** The two ways a book can be when another account comes: put back, and still out of the library. */
+    @Test fun anotherAccountHearsNothingOfARemoval() {
+        for (back in listOf(true, false)) {
+            val computer = Computer()
+            at(1); computer.signIn(service())
+            at(10); computer.open(3); computer.scroll(3, 0.5)
+            at(11); computer.sync()
+            at(12); computer.library.favorite(key, false)
+            at(30); computer.open(3)
+            if (back) computer.library.favorite(key, true)
+            val other = service()
+            val peer = Computer()
+            at(20); peer.open(3); peer.scroll(3, 0.75); peer.signIn(other, "two")
+            at(40); computer.signIn(other, "two")
+            if (!back) {
+                at(41); computer.library.favorite(key, true); computer.sync()
+            }
+            assertEquals("its place has the time of the opening, put back $back", 30.0, second(other.chapter(3)), 0.0)
+            assertEquals(0.5, other.chapter(3)!!.progress!!.fraction, 1e-6)
+            assertEquals("Continue, put back $back", 30.0, second(other.resume()), 0.0)
+        }
+    }
+
     @Test fun theSameAccountIsToldWhatChangedAlsoAfterASecondSignOut() {
         val service = service()
         val computer = Computer()

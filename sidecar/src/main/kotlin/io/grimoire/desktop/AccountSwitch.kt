@@ -90,7 +90,9 @@ internal class LibraryAccount(private val sql: SyncSql, private val clock: SyncC
             sql.execute("DELETE FROM sync_category_rows")
             SignIns.clear(sql)
             SourceChapters.forgetDecisions(sql)
-            SourceChapters.forgetWentBack(sql)
+            SourceChapters.forgetChanges(sql)
+            RetainedPlaces.clear(sql)
+            OutsideLibrary.forgetAccount(sql)
             sql.execute("DELETE FROM settings WHERE name = ?", listOf(DesktopLibraryMirror.SIGNED_OUT_AT))
         }
         sql.execute(

@@ -31,7 +31,7 @@ internal class SourceChapters(private val sql: SyncSql) {
 
         companion object {
             fun of(sql: SyncSql, record: SyncRecord.ChapterState) = Decision(
-                record.hlc.takeIf { record.isMarked },
+                markedAt(sql, record),
                 record.hlc.takeIf { isPlaced(sql, record) }, record.chapterUrl,
             )
         }
@@ -230,29 +230,46 @@ internal class SourceChapters(private val sql: SyncSql) {
          * Whether somebody ever read the chapter. Without that, "unread" is no decision of theirs: the record is of a place.
          * One without a place either can only be of a mark, of a chapter that nobody knows the first read of.
          */
-        val SyncRecord.ChapterState.isMarked get() = read || firstReadAt != null || progress == null
+        private val SyncRecord.ChapterState.isMarked get() = read || firstReadAt != null || progress == null
+
+        /**
+         * When the mark that the [record] has was made, or null when it has none. An "unread" that the record does not show is
+         * known by the change to it ([noteChange]), and stays one when only the place changes after that.
+         */
+        fun markedAt(sql: SyncSql, record: SyncRecord.ChapterState): Hlc? = if (record.isMarked) record.hlc else
+            sql.query("SELECT value FROM settings WHERE name = ?", listOf(WENT_UNREAD + record.chapterId)) { it.text(0) }.firstOrNull()?.let(::decodeHlc)
 
         private const val WENT_BACK = "went_back:"
+        private const val WENT_UNREAD = "went_unread:"
 
         /**
          * The account's [record] of a chapter of a source EPUB took the place of [previous], about the same chapter. That it is
-         * at the start now, and was not, is a place: the reader went back there.
+         * at the start now, and was not, is a place: the reader went back there. That it is not finished any more is a mark.
          */
-        fun noteWentBack(sql: SyncSql, previous: SyncRecord.ChapterState, record: SyncRecord.ChapterState) {
+        fun noteChange(sql: SyncSql, previous: SyncRecord.ChapterState, record: SyncRecord.ChapterState) {
+            if (record.isMarked) forgetUnread(sql, record.chapterId)
+            else if (previous.read) sql.execute(
+                "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", listOf(WENT_UNREAD + record.chapterId, encodeHlc(record.hlc)),
+            )
             if (record.read || record.progress?.fraction != 0.0 || (previous.progress?.fraction ?: 0.0) <= 0.0) return
             sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", listOf(WENT_BACK + record.chapterId, encodeHlc(record.hlc)))
         }
 
+        /** The account took the record of the chapter back. */
+        fun forgetUnread(sql: SyncSql, chapterId: String) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(WENT_UNREAD + chapterId))
+
         /** For another account. */
-        fun forgetWentBack(sql: SyncSql) = sql.execute("DELETE FROM settings WHERE substr(name, 1, ${WENT_BACK.length}) = '$WENT_BACK'")
+        fun forgetChanges(sql: SyncSql) {
+            for (prefix in listOf(WENT_BACK, WENT_UNREAD)) sql.execute("DELETE FROM settings WHERE substr(name, 1, ${prefix.length}) = '$prefix'")
+        }
 
         /**
          * Whether the [record] says where the reader was. At the start of a chapter they were only if it says "unread" too, has
-         * the chapter's lasting address, or changed to that ([noteWentBack]): under a number, a chapter that nobody was in says 0 as well.
+         * the chapter's lasting address, or changed to that ([noteChange]): under a number, a chapter that nobody was in says 0 as well.
          */
         fun isPlaced(sql: SyncSql, record: SyncRecord.ChapterState): Boolean {
             val fraction = record.progress?.fraction ?: return false
-            return fraction > 0.0 || !record.read && (record.isMarked || hasLastingAddress(record.chapterUrl) ||
+            return fraction > 0.0 || !record.read && (markedAt(sql, record) != null || hasLastingAddress(record.chapterUrl) ||
                 sql.query("SELECT value FROM settings WHERE name = ?", listOf(WENT_BACK + record.chapterId)) { it.text(0) }.firstOrNull() == encodeHlc(record.hlc))
         }
     }

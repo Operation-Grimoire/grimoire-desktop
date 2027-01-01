@@ -1,6 +1,5 @@
 package io.grimoire.desktop
 
-import io.grimoire.desktop.SourceChapters.Companion.isMarked
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.ChapterProgress
 import io.grimoire.reading.sync.Hlc
@@ -136,7 +135,7 @@ internal object LastKnown {
                 if (edit.progress != null) moved += edit.chapterUrl
                 val isRead = edit.read?.read ?: continue
                 // One that says all there is to say has "unread" in it also for a chapter nobody read.
-                if (isRead || edit.firstReadAt != null || edit.progress == null || records.chapterState(edit.chapterId)?.isMarked == true) {
+                if (isRead || edit.firstReadAt != null || edit.progress == null || records.chapterState(edit.chapterId)?.let { SourceChapters.markedAt(sql, it) } != null) {
                     keep(edit.chapterUrl, isRead, stamp, edit.chapterTitle)
                 }
             }

@@ -1,7 +1,6 @@
 package io.grimoire.desktop
 
 import io.grimoire.api.model.novel.Chapter
-import io.grimoire.desktop.SourceChapters.Companion.isMarked
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.StoredChapterContent
@@ -344,7 +343,7 @@ internal class SourceEdition private constructor(
                 here[url]?.let { known = known.with(it) }
                 for ((edit, hlc) in waiting[url].orEmpty()) if (!ofAnother(url, edit.chapterTitle, hlc)) {
                     // One that says all there is to say has "unread" in it also for a chapter nobody read.
-                    val marked = edit.read != null && (edit.read!!.read || edit.firstReadAt != null || edit.progress == null || own?.isMarked == true)
+                    val marked = edit.read != null && (edit.read!!.read || edit.firstReadAt != null || edit.progress == null || own?.let { SourceChapters.markedAt(sql, it) } != null)
                     known = known.with(SourceChapters.Decision(hlc.takeIf { marked }, hlc.takeIf { edit.progress != null }, url))
                 }
                 own?.let { record ->
