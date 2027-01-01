@@ -4,7 +4,7 @@ use grimoire_core::{BookRef, Category, Command, ReaderState, Route, SavedBook};
 use grimoire_i18n::I18n;
 use grimoire_theme::{
     BODY, CAPTION, Colors, DISPLAY, META, TITLE, Theme,
-    components::{ActionButton, EmptyState, ModalDialog, PinInput, SearchInput, ShellAction},
+    components::{ActionButton, EmptyState, ModalDialog, PinInput, SearchInput, ShellAction, content_chrome_padding},
     icons, radius, space,
 };
 use rune::{
@@ -478,13 +478,16 @@ fn top(_: &mut State, tx: &mut Tx) {
 
 fn toolbar(s: &State, m: &ReaderState, t: &Theme, width: f32, populated: bool) -> El {
     let (l, i, c) = (&s.library, &s.i18n, &t.colors);
+    let (chrome_left, chrome_right) = content_chrome_padding();
     let mut bar = row()
         .key("library-toolbar")
         .w_full()
         .h(74.)
-        .px(space::PAGE)
+        .pl(space::PAGE + chrome_left)
+        .pr(space::PAGE + chrome_right)
         .gap(6.)
         .center_y()
+        .window_drag()
         .child(
             text(i.t("library.title"))
                 .font(DISPLAY)

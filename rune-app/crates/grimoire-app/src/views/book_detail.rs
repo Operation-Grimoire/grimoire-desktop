@@ -9,7 +9,7 @@ use grimoire_core::{
 };
 use grimoire_theme::{
     BODY, Colors, DISPLAY, META, TITLE, Theme,
-    components::{ActionButton, InlineAlert, ModalDialog, ShellAction},
+    components::{ActionButton, InlineAlert, ModalDialog, ShellAction, content_chrome_padding},
     icons, radius, space,
 };
 use rune::{
@@ -1747,13 +1747,16 @@ fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
             );
     }
     let overflow = menu.build(&theme.kit, layer);
+    let (chrome_left, chrome_right) = content_chrome_padding();
     let mut bar = row()
         .key("bd-header")
         .w_full()
         .h(space::TOOLBAR)
-        .px(12.)
+        .pl(12. + chrome_left)
+        .pr(12. + chrome_right)
         .gap(4.)
         .center_y()
+        .window_drag()
         .child(icon_button(
             c,
             &ARROW_LEFT,

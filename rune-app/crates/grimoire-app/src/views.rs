@@ -42,6 +42,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     set_chrome_state(insets, i.is_rtl());
     cx.focus_ring(2., 1., c.focus_ring);
     let mut body = col().w_full().h_full().fill(c.bg_canvas);
+    let window_chrome = !matches!(s.route, Route::Reader { .. });
     #[cfg(target_os = "macos")]
     crate::menu::refresh(s);
     let visit_notice = s.browser_notice().filter(|_| {
@@ -66,9 +67,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .build(c, i.t("common.close"), State::dismiss_error)
                 .key("model-error-dismiss")
         };
+        let mut banner = StatusBanner::danger().key("model-error");
+        if window_chrome {
+            banner = banner.window_chrome();
+        }
         body = body.child(
-            StatusBanner::danger()
-                .key("model-error")
+            banner
                 .message(message)
                 .action(action)
                 .build(c, &theme.kit),
@@ -78,16 +82,26 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         && s.startup.startup_phase == StartupPhase::Running
     {
         if !model.history_recording {
+            let (chrome_left, chrome_right) = if window_chrome {
+                content_chrome_padding()
+            } else {
+                (0., 0.)
+            };
+            let mut banner = row()
+                .key("incognito-banner")
+                .w_full()
+                .min_h(32.)
+                .center_y()
+                .pl(16. + chrome_left)
+                .pr(16. + chrome_right)
+                .py(4.)
+                .gap(12.)
+                .fill(c.accent_soft);
+            if window_chrome {
+                banner = banner.window_drag();
+            }
             body = body.child(
-                row()
-                    .key("incognito-banner")
-                    .w_full()
-                    .min_h(32.)
-                    .center_y()
-                    .px(16.)
-                    .py(4.)
-                    .gap(12.)
-                    .fill(c.accent_soft)
+                banner
                     .role("status")
                     .child(
                         row()
@@ -147,7 +161,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             // A download can register its retry while the browser is already open.
             // The engine also clears a detection that has no action on close.
             body = body.child(
-                StatusBanner::warn()
+                {
+                    let mut banner = StatusBanner::warn();
+                    if window_chrome {
+                        banner = banner.window_chrome();
+                    }
+                    banner
+                }
                     .message(visit_notice.cloned().unwrap_or_else(|| {
                         i.t_args("sourceBrowser.verifyTitle", &[("source", &source.name)])
                     }))

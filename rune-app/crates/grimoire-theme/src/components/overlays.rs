@@ -361,10 +361,29 @@ impl ToastCard {
         self
     }
     pub fn build(self, c: &Colors) -> El {
+        let composite = |tint: Color| {
+            let a = tint.a.clamp(0., 1.);
+            Color {
+                r: tint.r * a + c.bg_elevated.r * (1. - a),
+                g: tint.g * a + c.bg_elevated.g * (1. - a),
+                b: tint.b * a + c.bg_elevated.b * (1. - a),
+                a: 1.,
+            }
+        };
         let (fill, ink, glyph, role) = match self.tone {
-            ToastTone::Success => (c.success_soft, c.accent, &icons::CHECK_CIRCLE, "status"),
+            ToastTone::Success => (
+                composite(c.success_soft),
+                c.success,
+                &icons::CHECK_CIRCLE,
+                "status",
+            ),
             ToastTone::Info => (c.bg_elevated, c.text_secondary, &icons::INFO, "status"),
-            ToastTone::Error => (c.danger_soft, c.danger, &icons::ALERT_CIRCLE, "alert"),
+            ToastTone::Error => (
+                composite(c.danger_soft),
+                c.danger,
+                &icons::ALERT_CIRCLE,
+                "alert",
+            ),
         };
         let mut card = row()
             .key(self.key)

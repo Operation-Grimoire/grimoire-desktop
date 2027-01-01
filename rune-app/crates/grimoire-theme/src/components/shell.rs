@@ -23,6 +23,17 @@ pub(crate) fn chrome_state() -> (ChromeInsets, bool) {
     CHROME.with(|cell| *cell.borrow())
 }
 
+/// Physical left/right padding a full-width content bar needs so OS window buttons do not cover
+/// its controls. Use with `El::window_drag()` on top-of-content headers.
+pub fn content_chrome_padding() -> (f32, f32) {
+    let (insets, rtl) = chrome_state();
+    if rtl {
+        (insets.leading, 0.)
+    } else {
+        (0., insets.trailing)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum ShellAction {
     Navigate(Route),
@@ -203,8 +214,11 @@ impl AppShell<'_> {
             .px(if compact { 8. } else { 12. })
             .pb(12.)
             .gap(2.)
-            .fill(c.bg_sidebar)
-            .child(brand);
+            .fill(c.bg_sidebar);
+        if compact && side_inset > 0. {
+            sidebar = sidebar.child(el().h(insets.height).w_full());
+        }
+        sidebar = sidebar.child(brand);
         if compact {
             sidebar = sidebar.child(
                 row()

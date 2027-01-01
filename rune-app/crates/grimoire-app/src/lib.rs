@@ -41,7 +41,8 @@ pub struct ToastEntry {
     pub message: String,
     pub tone: ToastTone,
     pub action: Option<ToastAction>,
-    pub born: f64,
+    /// First poll time that saw this toast; `None` until the next poll.
+    pub born: Option<f64>,
     pub duration: f64,
 }
 
@@ -85,7 +86,6 @@ pub struct State {
     last_queue_saved: i64,
     pub toasts: Vec<ToastEntry>,
     next_toast: u64,
-    clock: f64,
     alerts: lifecycle::Alerts,
     focused: bool,
     deletion_seq: u64,
@@ -145,7 +145,6 @@ impl Default for State {
             last_queue_saved: 0,
             toasts: Vec::new(),
             next_toast: 1,
-            clock: 0.,
             alerts: Default::default(),
             focused: true,
             deletion_seq: 0,
@@ -559,7 +558,7 @@ impl State {
             message,
             tone,
             action,
-            born: self.clock,
+            born: None,
             duration,
         });
     }
@@ -576,15 +575,19 @@ impl State {
         }
     }
     fn poll_toasts(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
-        self.clock = now;
         let before = self.toasts.len();
+        for toast in &mut self.toasts {
+            if toast.born.is_none() {
+                toast.born = Some(now);
+            }
+        }
         self.toasts
-            .retain(|toast| now - toast.born < toast.duration);
+            .retain(|toast| toast.born.is_some_and(|born| now - born < toast.duration));
         let changed = before != self.toasts.len();
         if let Some(next) = self
             .toasts
             .iter()
-            .map(|toast| toast.born + toast.duration)
+            .filter_map(|toast| toast.born.map(|born| born + toast.duration))
             .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
         {
             tx.wake_at(next);

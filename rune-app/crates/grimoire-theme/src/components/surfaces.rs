@@ -391,6 +391,7 @@ pub struct StatusBanner {
     close: Option<TxHandler>,
     close_label: Option<String>,
     role: Option<&'static str>,
+    window_chrome: bool,
 }
 impl StatusBanner {
     pub fn new(tone: BannerTone) -> Self {
@@ -406,6 +407,7 @@ impl StatusBanner {
             close: None,
             close_label: None,
             role: None,
+            window_chrome: false,
         }
     }
     pub fn info() -> Self {
@@ -465,6 +467,12 @@ impl StatusBanner {
     }
     pub fn close_label(mut self, label: impl Into<String>) -> Self {
         self.close_label = Some(label.into());
+        self
+    }
+    /// Mark this as a top-of-window banner: reserves the OS window-button inset and drags the
+    /// window from its empty areas.
+    pub fn window_chrome(mut self) -> Self {
+        self.window_chrome = true;
         self
     }
     pub fn build(self, c: &Colors, kit: &Kit) -> El {
@@ -530,6 +538,13 @@ impl StatusBanner {
         let mut built = alert.build(kit);
         if appearance == CalloutAppearance::Banner {
             built = built.min_h(32.);
+        }
+        if self.window_chrome && appearance == CalloutAppearance::Banner {
+            let (left, right) = super::content_chrome_padding();
+            built = built
+                .pl(12. + left)
+                .pr(12. + right)
+                .window_drag();
         }
         if let Some(key) = self.key {
             built = built.key(key);
