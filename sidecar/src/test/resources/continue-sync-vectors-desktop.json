@@ -2,6 +2,77 @@
   "about": "Timelines of Desktop beside those of continue-sync-vectors-first.json, in the same words. New words: \"prepare\": the reader shows the chapter, which makes a row that says nothing. \"rate\": the book gets a rating. \"install\": signed in, and nothing of the library was collected yet. \"collectPage\": one page of it was. \"lose\": the chapter has no read state of its own any more, as in a book that was deleted and added again. \"dated\": the second that a first read says. \"noDate\": the account has no first read of these chapters. \"movesBefore\": the phone moves to lasting chapter addresses before this step, as it sees nothing at them until then.",
   "vectors": [
     {
+      "name": "undated-finish-of-a-chapter-never-heard-of-beside-two-records-of-another",
+      "steps": [
+        {"at": 0, "device": "phone", "do": "read", "chapters": [1]},
+        {"at": 1, "device": "phone", "do": "sync"},
+        {"at": 2, "device": "desktop", "do": "sync"},
+        {"at": 4, "device": "desktop", "do": "read", "chapters": [3]},
+        {"at": 5, "device": "desktop", "do": "unread", "chapters": [3]},
+        {"at": 6, "device": "phone", "do": "sync"},
+        {"at": 10, "device": "phone", "do": "signOut"},
+        {"at": 20, "device": "phone", "do": "read", "chapters": [3], "undated": true},
+        {"at": 25, "device": "desktop", "do": "sync"},
+        {"at": 30, "device": "phone", "do": "signIn"},
+        {"at": 40, "device": "desktop", "do": "sync"},
+        {"do": "expect", "finished": {"3": true}}
+      ]
+    },
+    {
+      "name": "place-and-finish-within-a-second",
+      "signedOut": ["phone"],
+      "movesBefore": 6,
+      "steps": [
+        {"at": 5, "device": "phone", "do": "install"},
+        {"at": 10, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.25},
+        {"at": 10.2, "device": "desktop", "do": "open", "chapter": 3},
+        {"at": 10.4, "device": "desktop", "do": "scroll", "chapter": 3, "fraction": 0.75},
+        {"at": 10.45, "device": "desktop", "do": "sync"},
+        {"at": 10.8, "device": "phone", "do": "read", "chapters": [3]},
+        {"at": 40, "device": "phone", "do": "signIn"},
+        {"at": 41, "device": "desktop", "do": "sync"},
+        {"at": 42, "device": "phone", "do": "sync"},
+        {"do": "expect", "finished": {"3": true}, "place": {"3": 0.75}}
+      ]
+    },
+    {
+      "name": "place-and-finish-within-a-second-in-pages",
+      "signedOut": ["phone"],
+      "movesBefore": 9,
+      "steps": [
+        {"at": 5, "device": "phone", "do": "install"},
+        {"at": 10, "device": "phone", "do": "scroll", "chapter": 3, "fraction": 0.25},
+        {"at": 10.2, "device": "desktop", "do": "open", "chapter": 3},
+        {"at": 10.4, "device": "desktop", "do": "scroll", "chapter": 3, "fraction": 0.75},
+        {"at": 10.45, "device": "desktop", "do": "sync"},
+        {"at": 10.8, "device": "phone", "do": "read", "chapters": [3]},
+        {"at": 39, "device": "phone", "do": "collectPage"},
+        {"at": 39, "device": "phone", "do": "collectPage"},
+        {"at": 39, "device": "phone", "do": "collectPage"},
+        {"at": 40, "device": "phone", "do": "signIn"},
+        {"at": 41, "device": "desktop", "do": "sync"},
+        {"at": 42, "device": "phone", "do": "sync"},
+        {"do": "expect", "finished": {"3": true}, "place": {"3": 0.75}}
+      ]
+    },
+    {
+      "name": "undated-finish-without-a-place-taken-back-and-read-on-in",
+      "steps": [
+        {"at": 2, "device": "desktop", "do": "read", "chapters": [3], "undated": true},
+        {"at": 3, "device": "desktop", "do": "sync"},
+        {"at": 4, "device": "phone", "do": "sync"},
+        {"at": 10, "device": "desktop", "do": "unread", "chapters": [3]},
+        {"at": 11, "device": "desktop", "do": "sync"},
+        {"at": 12, "device": "phone", "do": "sync"},
+        {"at": 14, "device": "desktop", "do": "open", "chapter": 3},
+        {"at": 15, "device": "desktop", "do": "scroll", "chapter": 3, "fraction": 0.5},
+        {"at": 16, "device": "desktop", "do": "sync"},
+        {"at": 17, "device": "phone", "do": "sync"},
+        {"at": 18, "device": "desktop", "do": "sync"},
+        {"do": "expect", "finished": {"3": false}, "place": {"3": 0.5}}
+      ]
+    },
+    {
       "name": "opening-a-chapter-without-a-row-is-no-unread",
       "steps": [
         {"at": 1, "device": "phone", "do": "read", "chapters": [3]},

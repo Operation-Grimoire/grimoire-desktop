@@ -5,6 +5,8 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.ChapterProgress
+import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.RecordKind
 import io.grimoire.reading.sync.RecordRef
 import io.grimoire.reading.sync.SqlSyncStore
@@ -111,6 +113,29 @@ class FirstSignInTest {
         assertFalse("nobody knows here when it became unread, but it was", other.chapter(2)!!.read)
         assertTrue("no unread is said", other.pushed.none { it is SyncEdit.PutChapterState && it.chapterUrl == "/c/2" && it.read != null })
         assertTrue(computer.library.extensionWrite { c -> c.query("SELECT name FROM settings WHERE name LIKE 'account_known%'") { it.getString(1) } }.isEmpty())
+    }
+
+    /** An unread without a date, seen under an old number of an EPUB, keeps its time when a place comes after it. */
+    @Test fun anUnreadWithoutADateOutlastsAPlace() {
+        fun record(read: Boolean, second: Int, place: Double?) = SyncRecord.ChapterState(
+            chapterId = SyncIds.chapterId(novelId, "/n/first/2"), novelId = novelId, chapterUrl = "/n/first/2", read = read, firstReadAt = null,
+            progress = place?.let(::ChapterProgress), seq = second.toLong(), hlc = Hlc(BASE + second * 1000L, 0, "dev_other"), chapterTitle = "Chapter 3",
+        )
+        val finish = record(true, 5, null)
+        val unread = record(false, 10, null)
+        val place = record(false, 15, 0.5)
+        Computer().library.extensionWrite { connection ->
+            val sql = JdbcSyncSql(connection)
+            SourceChapters.noteChange(sql, finish, unread)
+            SourceChapters.noteChange(sql, unread, place)
+            assertEquals(unread.hlc, SourceChapters.markedAt(sql, place))
+            SourceChapters.noteChange(sql, place, record(false, 16, 0.6))
+            assertEquals("a second place", unread.hlc, SourceChapters.markedAt(sql, record(false, 16, 0.6)))
+            SourceChapters.noteChange(sql, place, record(true, 20, 0.6))
+            assertNull("finished again", SourceChapters.markedAt(sql, record(false, 21, 0.6)))
+            SourceChapters.noteChange(sql, unread, place)
+            assertEquals("the finish was never seen here", unread.hlc, SourceChapters.markedAt(sql, place))
+        }
     }
 
     /** The two ways a book can be when another account comes: put back, and still out of the library. */

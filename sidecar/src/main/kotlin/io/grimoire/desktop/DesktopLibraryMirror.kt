@@ -1591,12 +1591,13 @@ class DesktopLibraryMirror(
          */
         private fun lastKnown(key: NovelKey, novelId: String): Map<String, SyncRecord.ChapterState> = lastKnown.getOrPut(novelId) {
             val all = LastKnown.chapters(sql, novelId) ?: return@getOrPut emptyMap()
-            val known = byChapter(key, all).mapValues { (_, all) ->
+            val named = byChapter(key, all)
+            val known = named.mapValues { (_, all) ->
                 val last = all.maxBy { it.hlc }
                 last.copy(read = lastMark(sql, all)?.read ?: last.read, progress = lastPlace(sql, all)?.first?.progress ?: last.progress)
             }
             // Of any other chapter it knew nothing, unless one of its records names none here: nobody can say which that is.
-            if (known.values.size < all.size) known else known + ("" to LastKnown.nothing(novelId))
+            if (named.values.sumOf { it.size } < all.size) known else known + ("" to LastKnown.nothing(novelId))
         }
 
         private val unsentMarks = HashMap<String, Map<String, SyncRecord.ChapterState>>()
@@ -1881,7 +1882,7 @@ class DesktopLibraryMirror(
 
         /**
          * Queues what the reader did in a chapter: its mark with the time of that, and its place with the time of that. They go
-         * together when they were one act, as at the end of a chapter.
+         * together when they were one act: made at the same time, or the end of a chapter that was read to there.
          *
          * The queue never gives an earlier stamp than the last one it gave. Where that would make a time up it is given here
          * instead: for the earlier of the two, and, if [exact], for all that was done in a book before its own edit was queued.
@@ -1898,7 +1899,8 @@ class DesktopLibraryMirror(
                 sync.queueAt(part, if (before != null && before >= stamp) before.after(stamp.deviceId) else stamp, clock.wallMillis())
                 queued++
             }
-            if (marked == null || placed == null || kotlin.math.abs(marked - placed) <= ONE_ACT) {
+            val atEnd = edit.read?.read == true && (edit.progress?.fraction ?: 0.0) >= 1.0
+            if (marked == null || placed == null || kotlin.math.abs(marked - placed) <= (if (atEnd) ONE_ACT else 0L)) {
                 return put(edit, listOfNotNull(marked, placed).maxOrNull() ?: at, exact)
             }
             val parts = listOf(marked to edit.copy(progress = null), placed to edit.copy(read = null, firstReadAt = null)).sortedBy { it.first }

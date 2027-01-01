@@ -239,7 +239,7 @@ class ContinueSyncVectorsTest {
             val steps = vector.getJSONArray("steps")
             for (i in 0 until steps.length()) {
                 val step = steps.getJSONObject(i)
-                if (step.has("at")) now.set(BASE + step.getLong("at") * 1000)
+                if (step.has("at")) now.set(BASE + Math.round(step.getDouble("at") * 1000))
                 try {
                     for ((name, device) in devices) if (moves[name] == i) device.move()
                     step(step)

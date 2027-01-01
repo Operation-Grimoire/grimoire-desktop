@@ -247,9 +247,13 @@ internal class SourceChapters(private val sql: SyncSql) {
          * at the start now, and was not, is a place: the reader went back there. That it is not finished any more is a mark.
          */
         fun noteChange(sql: SyncSql, previous: SyncRecord.ChapterState, record: SyncRecord.ChapterState) {
-            if (record.isMarked) forgetUnread(sql, record.chapterId)
+            if (record.read) forgetUnread(sql, record.chapterId)
             else if (previous.read) sql.execute(
                 "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", listOf(WENT_UNREAD + record.chapterId, encodeHlc(record.hlc)),
+            )
+            // It showed until now, and a place hides it.
+            else if (previous.isMarked && !record.isMarked) sql.execute(
+                "INSERT OR IGNORE INTO settings (name, value) VALUES (?, ?)", listOf(WENT_UNREAD + record.chapterId, encodeHlc(previous.hlc)),
             )
             if (record.read || record.progress?.fraction != 0.0 || (previous.progress?.fraction ?: 0.0) <= 0.0) return
             sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", listOf(WENT_BACK + record.chapterId, encodeHlc(record.hlc)))
