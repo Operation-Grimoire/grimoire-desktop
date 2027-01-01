@@ -461,6 +461,112 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy)]
+    struct ShellProbe {
+        collapsed: bool,
+        toggled: bool,
+        insets: rune::ChromeInsets,
+        rtl: bool,
+    }
+
+    fn shell_probe_view(s: &ShellProbe, _: &mut rune::Cx<ShellProbe>) -> rune::El {
+        let colors = Colors::new(ColorTheme::Default, false);
+        let i18n = I18n::new(if s.rtl { "ar" } else { "en" });
+        components::AppShell {
+            colors: &colors,
+            i18n: &i18n,
+            route: grimoire_core::Route::Library,
+            collapsed: s.collapsed,
+            show_novel_updates: false,
+            update_available: false,
+            incognito: false,
+            offline: false,
+        }
+        .build(s.insets, rune::el(), shell_probe_dispatch)
+    }
+
+    fn shell_probe_dispatch(s: &mut ShellProbe, action: components::ShellAction) {
+        if matches!(action, components::ShellAction::Collapse) {
+            s.collapsed = !s.collapsed;
+            s.toggled = true;
+        }
+    }
+
+    #[test]
+    fn sidebar_toggle_stays_clickable_under_window_chrome_insets() {
+        use rune::{ChromeInsets, Env, Runtime};
+        for (name, insets) in [
+            ("windows", ChromeInsets::new(0., 138., 32.)),
+            ("macos", ChromeInsets::new(78., 0., 28.)),
+        ] {
+            for rtl in [false, true] {
+                for compact in [false, true] {
+                    let mut rt = Runtime::new(
+                        ShellProbe {
+                            collapsed: compact,
+                            toggled: false,
+                            insets,
+                            rtl,
+                        },
+                        shell_probe_view,
+                        (960., 720.),
+                        Env::new(rtl, 1.),
+                    );
+                    rt.frame(0.);
+                    let toggle = rt
+                        .elements()
+                        .into_iter()
+                        .find(|e| e.key.as_deref() == Some("sidebar-toggle"))
+                        .unwrap_or_else(|| panic!("{name} rtl={rtl} compact={compact}: no toggle"));
+                    assert_eq!(
+                        (toggle.focusable, toggle.role),
+                        (true, "button"),
+                        "{name} rtl={rtl} compact={compact}"
+                    );
+                    let [x, y, w, h] = toggle.rect;
+                    assert!(
+                        x >= 0. && y >= 0. && x + w <= 960. && y + h <= 720.,
+                        "{name} rtl={rtl} compact={compact}: toggle outside window: {toggle:?}"
+                    );
+                    rt.click("sidebar-toggle");
+                    rt.frame(0.);
+                    assert!(
+                        rt.state.toggled && rt.state.collapsed != compact,
+                        "{name} rtl={rtl} compact={compact}: toggle click missed"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn content_chrome_padding_tracks_sidebar_side() {
+        use rune::ChromeInsets;
+        // Windows LTR, expanded sidebar: controls cover the content's trailing edge.
+        components::set_chrome_sidebar_width(228.);
+        components::set_chrome_state(ChromeInsets::new(0., 138., 32.), false);
+        assert_eq!(components::content_chrome_padding(), (0., 138.));
+        // Windows RTL, expanded sidebar: the 228px right rail covers the 138px caption area.
+        components::set_chrome_state(ChromeInsets::new(0., 138., 32.), true);
+        assert_eq!(components::content_chrome_padding(), (0., 0.));
+        // Windows RTL, compact 60px rail: the remaining 78px of caption buttons spills onto content.
+        components::set_chrome_sidebar_width(60.);
+        assert_eq!(components::content_chrome_padding(), (0., 78.));
+        // macOS LTR, expanded sidebar: traffic lights sit over the left sidebar.
+        components::set_chrome_sidebar_width(228.);
+        components::set_chrome_state(ChromeInsets::new(78., 0., 28.), false);
+        assert_eq!(components::content_chrome_padding(), (0., 0.));
+        // macOS LTR, compact rail: 18px of traffic lights spill onto content.
+        components::set_chrome_sidebar_width(60.);
+        assert_eq!(components::content_chrome_padding(), (18., 0.));
+        // macOS-like left inset in RTL always pads the content's left edge.
+        components::set_chrome_sidebar_width(228.);
+        components::set_chrome_state(ChromeInsets::new(78., 0., 28.), true);
+        assert_eq!(components::content_chrome_padding(), (78., 0.));
+        components::set_chrome_state(ChromeInsets::default(), false);
+        components::set_chrome_sidebar_width(228.);
+    }
+
     #[test]
     fn kit_maps_the_single_grimoire_design_system() {
         use ColorTheme::*;
