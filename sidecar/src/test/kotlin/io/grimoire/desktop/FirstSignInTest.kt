@@ -99,6 +99,82 @@ class FirstSignInTest {
         fun exec(sql: String) = library.extensionWrite { it.execute(sql) }
     }
 
+    @Test fun oldBackupOnlySharesTheOpeningAndYieldsToAccountProgress() {
+        for (signedIn in listOf(false, true)) for (remote in listOf(false, true)) {
+            at(1)
+            val service = service()
+            if (remote) {
+                val phone = Computer()
+                phone.signIn(service)
+                at(2)
+                phone.open(1)
+                phone.scroll(1, 0.61)
+                phone.sync()
+            }
+            val desktop = Computer()
+            if (signedIn) desktop.signIn(service)
+            service.pushed.clear()
+            at(3)
+            val atRestore = now.get()
+            desktop.library.restoreBackup(temp.newFile().androidPlaces(key, time = atRestore), atRestore)
+            val chapter = ChapterKey(key, "/c/1")
+            if (signedIn && remote) {
+                assertEquals(0.61, desktop.library.chapterProgress(chapter)!!, 1e-6)
+                assertNull(desktop.book().portableProgress.getValue(chapter.url).index)
+            } else assertNull(desktop.library.chapterProgress(chapter))
+            at(4)
+            if (!signedIn) desktop.signIn(service)
+            desktop.sync()
+            assertTrue(service.pushed.filterIsInstance<SyncEdit.PutChapterState>().none { it.progress != null })
+            if (remote) {
+                assertEquals(0.61, service.chapter(1)!!.progress!!.fraction, 1e-6)
+                assertEquals(0.61, desktop.library.chapterProgress(chapter)!!, 1e-6)
+                assertEquals(0.61, desktop.book().portableProgress.getValue(chapter.url).fraction, 1e-6)
+            } else {
+                assertNull(service.chapter(1))
+                assertNull(desktop.library.chapterProgress(chapter))
+                assertEquals(SyncIds.chapterId(novelId, chapter.url), service.resume()?.chapterId)
+                assertEquals(atRestore, service.resume()?.hlc?.wallMillis)
+            }
+        }
+    }
+
+    @Test fun restoredRereadSendsOnlyTheMarkAndPrivatePlaceStaysPrivate() {
+        val service = service()
+        val desktop = Computer()
+        desktop.signIn(service)
+        at(2)
+        desktop.library.restoreBackup(temp.newFile().androidPlaces(key, time = now.get(), chapters = """
+            {"url":"/c/1","name":"Chapter 1","privatePlace":true,"readProgress":0.45,"readAnchorItemIndex":4},
+            {"url":"/c/2","name":"Chapter 2","read":true,"readProgress":0.45,"readAnchorItemIndex":2}
+        """), now.get())
+        desktop.sync()
+        assertNull(service.resume())
+        assertNull(service.chapter(1))
+        assertTrue(service.chapter(2)!!.read)
+        assertNull(service.chapter(2)!!.progress)
+        assertTrue(service.pushed.filterIsInstance<SyncEdit.PutChapterState>().none { it.progress != null })
+    }
+
+    @Test fun oldBackupDefersToAStoredSyncRecordEvenWithoutLocalProgress() {
+        val service = service()
+        val phone = Computer()
+        phone.signIn(service)
+        at(1)
+        phone.scroll(1, 0.32)
+        phone.sync()
+        val desktop = Computer()
+        desktop.signIn(service)
+        assertEquals(0.32, desktop.library.chapterProgress(ChapterKey(key, "/c/1"))!!, 1e-6)
+        desktop.exec("DELETE FROM chapter_progress")
+        desktop.library.updateBookMetadata(key) { it.copy(portableProgress = emptyMap(), position = null) }
+        assertTrue(desktop.library.openedHistory().isEmpty())
+        at(2)
+        desktop.library.restoreBackup(temp.newFile().androidPlaces(key, time = now.get()), now.get())
+        assertNull(desktop.book().portableProgress["/c/1"])
+        assertNull(desktop.book().position)
+    }
+
     @Test fun anotherAccountIsToldAsAtAFirstSignIn() {
         val computer = Computer()
         computer.signIn(service())

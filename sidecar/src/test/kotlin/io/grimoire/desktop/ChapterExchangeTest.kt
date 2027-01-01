@@ -200,6 +200,21 @@ class ChapterExchangeTest {
         }
     }
 
+    @Test fun deferredAndroidPlaceKeepsItsOriginalProgressFormat() {
+        val backup = temp.newFile().androidPlaces(key, chapters = """
+            {"url":"/b","name":"Chapter /b","readProgress":0.76,"readAnchorItemIndex":5,"readAnchorItemOffset":8}
+        """)
+        library().use { lib ->
+            lib.extensionWrite { db -> JdbcSyncSql(db).verify(true) }
+            lib.restoreBackup(backup, 120)
+            val old = lib.book(key)!!
+            assertEquals("VERIFY", old.recovery.single().reason)
+            val confirmed = lib.remember(key, old.novel, chapters)
+            assertEquals(PortableChapterProgress(0.0, 5, 8), confirmed.portableProgress["/b"])
+            assertNull(lib.chapterProgress(ChapterKey(key, "/b")))
+        }
+    }
+
     @Test fun onlyTheUniqueTemporaryOfferIsRestoredAfterConfirmation() {
         val file = temp.newFile().toPath()
         Files.writeString(file, """{"version":2,"novels":[{"sourceId":17,"url":"/book","title":"Book",

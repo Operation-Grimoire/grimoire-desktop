@@ -4429,8 +4429,11 @@ class ReaderModel(
             return RestoreTarget(top, forcedPlace.coerceIn(0.0, 1.0), seq)
         }
         val read = book != null && chapter.url in book.readChapters
-        val rawStoredPlace = book?.portableProgress?.get(chapter.url)?.fraction
-        val effectiveStored = rawStoredPlace?.let { effectivePlace(read, it) }
+        val portable = book?.portableProgress?.get(chapter.url)
+        val rawStoredPlace = portable?.fraction
+        // A backup can supply just the Android paragraph. Zero is no estimate of its text position.
+        val anchorOnly = rawStoredPlace == 0.0 && portable.index != null
+        val effectiveStored = rawStoredPlace?.takeUnless { anchorOnly }?.let { effectivePlace(read, it) }
         val hasPartialStoredPlace = rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace > 0.0 && rawStoredPlace < 1.0
         val vp = checkpoint.restore.viewport
         if (resetToStart ||
@@ -4441,7 +4444,7 @@ class ReaderModel(
         }
         // Ignore a stale `end` checkpoint when an unread chapter now has partial progress (e.g. marked unread
         // and read to 42% on another device): fall through to restore the synced partial place instead.
-        if (checkpoint.restore.logical is AnchorResolution.Exact && !vp.end) {
+        if ((checkpoint.restore.logical is AnchorResolution.Exact || anchorOnly) && !vp.end) {
             val fromPlace = effectiveStored?.let { places.topFor(it) }
             val top = when {
                 fromPlace is TopOfPage.Text && fromPlace.ordinal == vp.index -> fromPlace

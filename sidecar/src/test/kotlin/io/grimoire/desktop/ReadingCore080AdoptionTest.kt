@@ -898,6 +898,34 @@ class ReadingCore080AdoptionTest {
         assertEquals(0.42, reopened.restoreTarget!!.place, 1e-6)
     }
 
+    @Test fun restoredAndroidParagraphIsLocalUntilTheReaderMoves() = runBlocking {
+        val service = FakeSyncService()
+        val peer = Peer(service)
+        val key = NovelKey(LibraryRows.SOURCE, "/n/paragraph")
+        val chapter = ChapterKey(key, "/c/1")
+        peer.saveNovel(key, 1..2)
+        peer.sync()
+        peer.library.restoreBackup(temp.newFile().androidPlaces(key), 200)
+        val model = desktopReaderModel(peer.library, "1.0", AtomicBoolean(false)).also {
+            opened += AutoCloseable { runBlocking { it.close() } }
+        }
+        val book = peer.library.book(key)!!
+        model.openSaved(book)
+        withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+        model.read(book.chapters.first())
+        val opened = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy } }
+        assertEquals(TopOfPage.Text(2, 0), opened.restoreTarget?.top)
+        assertEquals(2, opened.toJson { false }.getJSONObject("restoreViewport").getInt("index"))
+        model.position(chapter, 2, 0, opened.projection!!, userInitiated = false, progress = 0.0, final = true)
+        model.flushPosition()
+        peer.sync()
+        assertNull(peer.library.chapterProgress(chapter))
+        assertTrue(service.pushed.filterIsInstance<SyncEdit.PutChapterState>().none { it.progress != null })
+        model.position(chapter, 3, 0, opened.projection, userInitiated = true, progress = 0.4, final = true)
+        model.flushPosition()
+        assertEquals(0.4, peer.library.chapterProgress(chapter)!!, 1e-6)
+    }
+
     // ---- 4. Item C: Chapter marked unread at 1.0 + open & leave safety ----
 
     @Test fun unreadChapterAtOnePointZeroOpensAtTopShowsZeroAndLeavingQueuesNothingToSync() = runBlocking {

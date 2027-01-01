@@ -49,7 +49,7 @@ class BackupTest {
     /** The shape Android's BackupManager writes (BackupFile version 2), gzipped. */
     private fun androidBackup(dir: Path, version: Int = 2): Path {
         val json = """
-        {"version":$version,"createdAt":1700000000000,"appVersionCode":42,"appVersionName":"0.9.0",
+        {"version":$version,"createdAt":1700000000000,"appVersionCode":10006415,"appVersionName":"1.0.6-beta.415",
          "categories":[{"name":"Default","order":0,"isDefault":true,"isHidden":false},
                        {"name":"Cultivation","order":1,"isDefault":false,"isHidden":false}],
          "repos":[{"name":"Community","indexUrl":"https://repo.example/index.json","enabled":true,"addedAt":1}],

@@ -64,6 +64,7 @@ internal fun Connection.bindBackup(entry: BackupNovel, old: SavedBook?, now: Lon
         if (decision.outcome == Outcome.ALLOW || decision.outcome == Outcome.PRIVATE_BACKUP) continue
         skipped += url
         val snapshot = JSONObject().put("chapter", value).put("resume", entry.resumeChapterUrl == url).put("lastRead", entry.lastReadAt)
+            .put("progressFormat", entry.progressFormat.name)
             .put("repeated", occurrence.repeated).put("local", localReading(old, url))
         execute("""INSERT OR IGNORE INTO chapter_holds(source_id,novel_url,chapter_url,kind,reason,provenance,private,snapshot,imported_at)
             VALUES(?,?,?,'file',?,?,?,?,?)""", key.sourceId, key.url, url, decision.reason.name,
@@ -163,7 +164,8 @@ internal fun Connection.pendingImports(book: SavedBook): List<PendingImport> {
         val entry = decodeBackupNovel(JSONObject().put("sourceId", key.sourceId).put("url", key.url)
             .put("title", book.novel.title).put("chapters", JSONArray().put(c))
             .put("lastReadAt", snapshot.getLong("lastRead"))
-            .put("resumeChapterUrl", url.takeIf { snapshot.getBoolean("resume") }))
+            .put("resumeChapterUrl", url.takeIf { snapshot.getBoolean("resume") }),
+            BackupProgressFormat.valueOf(snapshot.optString("progressFormat", "TOP")))
         val owner = owners[url]?.singleOrNull() ?: return@mapNotNull null
         val decision = decideBackup(Direction.IN, Evidence(true, true, url, ledger.urls[url] ?: Fact(), 1, false,
             owner, entry.chapters.single().row().label, url in entry.privateMarks || entry.progress[url]?.privatePlace == true))
