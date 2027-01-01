@@ -251,6 +251,38 @@ class UnsentReadingRemovalTest {
         assertEverywhere(1, 0.85, continues = 4, one, other)
     }
 
+    @Test fun readingOnWhileTheBookIsAwayHasItsOwnTime() {
+        val (one, other) = pair()
+        at(30); one.open(1)
+        at(32); one.scroll(1, 0.85)
+        one.removeAndReturn {
+            at(45); other.scroll(1, 0.3)
+            at(50); one.open(1); one.scroll(1, 0.9)
+            at(51); other.sync()
+        }
+        assertEverywhere(1, 0.9, continues = 1, one, other)
+    }
+
+    @Test fun readingOnWhileTheBookIsAwayInAChapterThatStaysOpenSurvives() {
+        val (one, other) = pair()
+        at(32); one.scroll(1, 0.85)
+        one.removeAndReturn { at(50); one.scroll(1, 0.9) }
+        assertEverywhere(1, 0.9, continues = 1, one, other)
+    }
+
+    @Test fun marksChangedAgainWhileTheBookIsAwayHaveTheirOwnTime() {
+        val (one, other) = pair()
+        at(20); one.mark(3, true); one.sync(); other.sync()
+        at(30); one.mark(2, true); one.mark(3, false)
+        one.removeAndReturn {
+            at(45); other.mark(2, true); other.mark(3, false)
+            at(50); one.mark(2, false); one.mark(3, true)
+            at(51); other.sync()
+        }
+        settle(one, other)
+        for (computer in listOf(one, other)) { assertFalse(computer.reads(2)); assertTrue(computer.reads(3)) }
+    }
+
     @Test fun theBookPutBackByAnotherDeviceKeepsWhatWasReadHere() {
         val (one, other) = pair()
         at(30); one.open(2); one.scroll(2, 0.4)

@@ -1788,6 +1788,9 @@ class DesktopLibraryMirror(
             // The account still has the place from when the book was taken out: the reader moved on from that, whenever they opened the chapter.
             val movedOn = lastPlace(sql, listOfNotNull(record) + saidByNumber(book, novelId, url))
                 ?.takeIf { (_, there) -> movedOutside(key, place, there) }?.first?.hlc?.after(state.deviceId)
+            // So is it later than the place the reader had then, also when the account never heard of that one.
+            val sinceKept = allBefore(key).takeIf { all -> all.none { place != null && samePlace(it.fraction, place) } }
+                ?.mapNotNull(::movedAt)?.maxOrNull()?.let { stampOrUnknown(it) }
             val placed = when {
                 placeSince || !outrun && record != null && samePlace(record.progress?.fraction ?: 0.0, place) -> null
                 last != null -> when {
@@ -1799,8 +1802,8 @@ class DesktopLibraryMirror(
                     else -> Hlc.newest(signedOut, opened)
                 }
                 place == null || place <= 0.0 -> decision?.place
-                row.read && place >= 1.0 -> listOfNotNull(finished, decision?.place, movedOn).max()
-                else -> listOfNotNull(opened, decision?.place, movedOn).max()
+                row.read && place >= 1.0 -> listOfNotNull(finished, decision?.place, movedOn, sinceKept).max()
+                else -> listOfNotNull(opened, decision?.place, movedOn, sinceKept).max()
             }
             fun own(stamp: Hlc) = if (stamp.deviceId == state.deviceId) stamp else stamp.after(state.deviceId)
             suspend fun say(stamp: Hlc, marks: Boolean, places: Boolean) {
@@ -3064,7 +3067,22 @@ class DesktopLibraryMirror(
                 "SELECT DISTINCT chapter_url FROM sync_changes WHERE kind = '$CHAPTER' AND source_id = ? AND novel_url = ? AND chapter_url IS NOT NULL",
                 listOf(key.sourceId, key.url),
             ) { it.text(0)!! }
+            // What changed again meanwhile does not go with the time it had before: a place is dated as one made outside.
+            // A mark was given its time as it was made ([markedOutside]).
+            for ((url, _, _) in moved) sql.execute(
+                "DELETE FROM sync_changes WHERE kind = '$CHAPTER' AND field = '$PROGRESS' AND source_id = ? AND novel_url = ? AND chapter_url = ?",
+                listOf(key.sourceId, key.url, url),
+            )
             for (url in moved.map { it.first } + unsent) note(sql, key, url, ENTERED)
+        }
+
+        /** The reader marked the [chapter] at [at], with its book out of the library: a mark from before, which still waits, gives way. */
+        internal fun markedOutside(sql: SyncSql, chapter: ChapterKey, read: Boolean, at: Long) {
+            val of = listOf(chapter.novel.sourceId, chapter.novel.url, chapter.url)
+            val waiting = "kind = '$CHAPTER' AND field IN ('$NEW', '$READ', '$ASKED') AND source_id = ? AND novel_url = ? AND chapter_url = ?"
+            if (sql.query("SELECT 1 FROM sync_changes WHERE $waiting LIMIT 1", of) { true }.isEmpty()) return
+            sql.execute("UPDATE sync_changes SET field = '$READ', at = ? WHERE $waiting", listOf(at) + of)
+            sql.execute("INSERT OR REPLACE INTO sync_read_requests VALUES (?, ?, ?, ?, ?)", of + listOf(if (read) 1L else 0L, at))
         }
 
         /**

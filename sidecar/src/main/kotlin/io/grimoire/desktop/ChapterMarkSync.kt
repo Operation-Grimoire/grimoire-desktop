@@ -80,6 +80,7 @@ internal fun Connection.rememberAbsent(tap: ChapterMarkTap, key: NovelKey, keys:
     val removed = DesktopLibraryMirror.returning(sql, key)
     for (chapter in keys) {
         if (!ImportedBookIdentity.syncsChapter(key, chapter.url)) continue
+        DesktopLibraryMirror.markedOutside(sql, chapter, read, tap.at)
         if (read || !removed) sql.execute("DELETE FROM sync_absent_marks WHERE novel_id=? AND chapter_url=?", listOf(novel, chapter.url))
         else sql.execute("INSERT OR REPLACE INTO sync_absent_marks VALUES(?,?,?,?,?,?,?)",
             listOf(novel, chapter.url, tap.at, tap.state?.currentEpoch(), stamp.wallMillis, stamp.counter.toLong(), stamp.deviceId))
