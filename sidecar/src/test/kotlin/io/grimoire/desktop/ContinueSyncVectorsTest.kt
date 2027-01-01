@@ -47,25 +47,47 @@ class ContinueSyncVectorsTest {
 
     @After fun closeAll() = opened.descendingIterator().forEach { runCatching { it.close() } }
 
-    private val vectors: JSONObject = JSONObject(
-        checkNotNull(javaClass.getResourceAsStream("/continue-sync-vectors.json")) { "continue-sync-vectors.json is missing" }
-            .bufferedReader().use { it.readText() },
+    private fun file(name: String) = JSONObject(
+        checkNotNull(javaClass.getResourceAsStream("/$name")) { "$name is missing" }.bufferedReader().use { it.readText() },
     )
+
+    private val vectors = file("continue-sync-vectors.json")
+
+    /** First sign-ins of devices that have read already, of the same book. */
+    private val first = file("continue-sync-vectors-first.json")
 
     @Test fun theFileUsesTheRuleOfContinue() {
         assertEquals(ContinueRule.REREAD_AFTER_MILLIS, vectors.getLong("rereadAfterMillis"))
+        assertEquals(vectors.getJSONObject("book").toString(), first.getJSONObject("book").toString())
+        assertEquals(35, vectors.getJSONArray("vectors").length())
+        assertEquals(27, first.getJSONArray("vectors").length())
     }
 
-    @Test fun everyVectorHoldsOnDesktop() = everyVectorHolds(imported = false)
+    @Test fun everyVectorHoldsOnDesktop() = everyVectorHolds(vectors, imported = false)
+
+    @Test fun everyFirstSignInHoldsOnDesktop() = everyVectorHolds(first, imported = false)
+
+    @Test fun everyFirstSignInHoldsForAnImportedBook() = everyVectorHolds(first, imported = true)
+
+    /** With the two devices in each other's place: they are the same app here, so nothing may depend on which is which. */
+    @Test fun everyFirstSignInHoldsWithTheDevicesSwapped() {
+        fun swapped(text: String) = text.replace("\"phone\"", "\"?\"").replace("\"desktop\"", "\"phone\"").replace("\"?\"", "\"desktop\"")
+        everyVectorHolds(JSONObject(swapped(first.toString())), imported = false)
+    }
+
+    @Test fun everyFirstSignInHoldsForASourceEpubWheneverItMoves() = assertEquals("plays that end early", 7, everyVectorHoldsWheneverItMoves(first))
 
     /** The same timelines with an imported TXT book: it syncs under the source of imported books, not the local one. */
-    @Test fun everyVectorHoldsForAnImportedBook() = everyVectorHolds(imported = true)
+    @Test fun everyVectorHoldsForAnImportedBook() = everyVectorHolds(vectors, imported = true)
 
     /**
      * The same timelines with an EPUB from a source, at its old chapter numbers until it moves to the lasting addresses. The
      * move changes nothing of what Continue opens, whenever it comes: on one device beside an old one, and on both.
      */
-    @Test fun everyVectorHoldsForASourceEpubWheneverItMoves() {
+    @Test fun everyVectorHoldsForASourceEpubWheneverItMoves() = assertEquals("plays that end early", 5, everyVectorHoldsWheneverItMoves(vectors))
+
+    /** Answers how many plays ended early: see [Timeline.tooEarly]. */
+    private fun everyVectorHoldsWheneverItMoves(vectors: JSONObject): Int {
         class Play(val vector: JSONObject, val phone: Int?, val desktop: Int?)
         val all = vectors.getJSONArray("vectors")
         val plays = (0 until all.length()).map(all::getJSONObject).filterNot { vector ->
@@ -98,14 +120,14 @@ class ContinueSyncVectorsTest {
             pool.shutdownNow()
         }
         assertEquals("${failures.size} of ${plays.size} do not hold:\n" + failures.joinToString("\n"), 0, failures.size)
-        assertEquals("plays that end early", 5, tooEarly.get())
+        return tooEarly.get().toInt()
     }
 
     private val source by lazy {
         NumberedBook(List(vectors.getJSONObject("book").getInt("chapters")) { BookPage("Chapter ${it + 1}") }, temp.newFile().toPath())
     }
 
-    private fun everyVectorHolds(imported: Boolean) {
+    private fun everyVectorHolds(vectors: JSONObject, imported: Boolean) {
         val failures = ArrayList<String>()
         val all = vectors.getJSONArray("vectors")
         for (i in 0 until all.length()) {
@@ -125,7 +147,10 @@ class ContinueSyncVectorsTest {
         private val book = vectors.getJSONObject("book")
         private val key = if (imported) NovelKey(ANDROID_LOCAL_SOURCE_ID, IMPORTED) else NovelKey(LibraryRows.SOURCE, book.getString("url"))
         private val novelId = checkNotNull(DesktopLibraryMirror.syncNovelId(key))
-        private val outside = vector.optJSONArray("outside")?.let { all -> (0 until all.length()).map(all::getString).toSet() }.orEmpty()
+        private val outside = names("outside")
+        private val signedOut = names("signedOut")
+
+        private fun names(field: String) = vector.optJSONArray(field)?.let { all -> (0 until all.length()).map(all::getString).toSet() }.orEmpty()
 
         init {
             // An imported book syncs under the source of imported books on every platform, never under the local one here.
@@ -181,16 +206,25 @@ class ContinueSyncVectorsTest {
             val device = devices.getValue(name)
             when (what) {
                 "open" -> device.open(step.getInt("chapter"), step.optBoolean("incognito"), step.optBoolean("unnoted"), step.optLong("chosenBefore"))
-                "read" -> device.read(step.getJSONArray("chapters").ints())
+                "read" -> device.read(step.getJSONArray("chapters").ints(), undated = step.optBoolean("undated"))
+                "unread" -> device.read(step.getJSONArray("chapters").ints(), read = false)
+                "forgetHistory" -> device.library.clearOpenedHistory()
                 "scroll" -> device.scroll(step.getInt("chapter"), step.getDouble("fraction"))
                 "list" -> device.list(step.getInt("chapters"))
                 "sync", "signIn" -> {
                     val before = sentResumes()
-                    device.sync()
+                    service.apart = step.optBoolean("apart")
+                    service.stamped = step.optBoolean("stamped")
+                    try {
+                        device.sync()
+                    } finally {
+                        service.apart = false
+                        service.stamped = false
+                    }
                     val sent = sentResumes() > before
                     if (device.catchUp()) {
                         // Its claim went in the very sync that first told it of a lasting address: it could not know better.
-                        if (sent && step.has("sendsResume") && !step.getBoolean("sendsResume")) return run { tooEarly = true }
+                        if (sent && (step.has("sendsResume") && !step.getBoolean("sendsResume") || vector.getString("name") == FURTHER_ON)) return run { tooEarly = true }
                         device.sync()
                     }
                     if (step.has("sendsResume")) {
@@ -252,10 +286,29 @@ class ContinueSyncVectorsTest {
                     )
                 }
             }
+            val on = step.optJSONArray("on")?.let { all -> (0 until all.length()).map { devices.getValue(all.getString(it)) } } ?: devices.values
+            step.optJSONObject("place")?.let { all ->
+                for (n in all.keys()) {
+                    val place = all.getDouble(n)
+                    val held = states(n.toInt()).filter { it.progress != null }.maxByOrNull { it.hlc }
+                    assertEquals("the account's place in $n", place, held?.progress?.fraction ?: 0.0, 1e-6)
+                    for (device in on) assertEquals("${device.name}'s place in $n", place, device.library.chapterProgress(ChapterKey(key, device.url(n.toInt()))) ?: 0.0, 1e-6)
+                }
+            }
+            step.optJSONObject("finished")?.let { all ->
+                for (n in all.keys()) {
+                    val finished = all.getBoolean(n)
+                    val held = states(n.toInt()).filter { it.read || it.firstReadAt != null }.maxByOrNull { it.hlc }
+                    assertEquals("$n is finished in the account", finished, held?.read == true)
+                    for (device in on) assertEquals("$n is finished on ${device.name}", finished, device.url(n.toInt()) in device.library.book(key)!!.readChapters)
+                }
+            }
             step.optJSONObject("held")?.let { all ->
                 for (name in all.keys()) assertEquals("Held claims on $name", all.getInt(name), devices.getValue(name).held())
             }
         }
+
+        private fun states(n: Int) = service.live().values.filterIsInstance<SyncRecord.ChapterState>().filter { chapterAt(it.chapterUrl) == n }
 
         private fun sentResumes() = service.pushed.count { it is SyncEdit.PutResume }
 
@@ -304,7 +357,7 @@ class ContinueSyncVectorsTest {
                 }
                 // A device in `outside` has the book stored, but not in its library.
                 if (name !in outside) library.favorite(key, true)
-                sync()
+                if (name !in signedOut) sync()
             }
 
             /** Lists chapters 1 to [count] here, as a refresh of the book that finds new ones. */
@@ -337,7 +390,15 @@ class ContinueSyncVectorsTest {
 
             fun pinNotes() = exec("UPDATE sync_changes SET at = ? WHERE at > ? OR at < ?", at(), at(), BASE)
 
-            fun read(chapters: List<Int>) = library.markChapters(chapters.map { ChapterKey(key, url(it)) }, read = true, now = at())
+            fun read(chapters: List<Int>, read: Boolean = true, undated: Boolean = false) {
+                val keys = chapters.map { ChapterKey(key, url(it)) }
+                // To read a finished chapter to its end once more changes its place only: the reader says that, and no mark.
+                if (read) for (n in chapters) if (url(n) in library.book(key)!!.readChapters) scroll(n, 1.0)
+                library.markChapters(keys, read, now = at())
+                for (chapter in keys) if (undated) exec(
+                    "UPDATE reading_states SET state = json_set(state, '$.value.firstReadAt', NULL) WHERE chapter_url = ?", chapter.url,
+                )
+            }
 
             fun scroll(n: Int, fraction: Double) {
                 library.position(
@@ -355,6 +416,7 @@ class ContinueSyncVectorsTest {
                 if (!installed) {
                     db.transaction { mirror.install(it) }
                     installed = true
+                    pinNotes()
                 }
                 engine.sync().also { assertEquals("rejected edits", 0, it.rejected) }
             }
@@ -364,7 +426,7 @@ class ContinueSyncVectorsTest {
             fun collect() = runBlocking { store.transaction { queued(0, 100) } }
 
             fun signOut() = runBlocking {
-                db.transaction { LibraryAccount(it).leave() }
+                db.transaction { LibraryAccount(it, clock).leave() }
                 installed = false
                 engine = engine()
             }
@@ -387,6 +449,9 @@ class ContinueSyncVectorsTest {
     private companion object {
         /** 2026-12-31 20:53:00 UTC: the times in the file are seconds after it. */
         const val BASE = 1_798_750_380_000L
+
+        /** Who signs in second is further on by what both finished, which it cannot know while it has the old numbers. */
+        const val FURTHER_ON = "further-on-although-the-other-opening-is-newer"
 
         /** Moved before the first step. */
         const val BEFORE = -1

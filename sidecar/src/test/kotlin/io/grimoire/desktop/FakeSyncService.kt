@@ -70,6 +70,12 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
 
     /** Every edit the service took, in order: what each device sent. */
     val pushed = ArrayList<SyncEdit>()
+
+    /** While set, a pull brings nothing and stays where it was: what others sent has not arrived yet. */
+    var apart = false
+
+    /** While set, each edit counts as made when it arrives, as the first sign-in of an earlier version had it. */
+    var stamped = false
     var onPush: (String, List<StampedEdit>) -> Unit = { _, _ -> }
 
     fun record(ref: RecordRef): SyncRecord? = records[ref]
@@ -135,6 +141,7 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
             if (deviceId !in devices) throw SyncRemoteException(RemoteFailure.DEVICE_NOT_REGISTERED)
             val head = seq
             val from = cursor?.split('.')?.get(2)?.toLong() ?: 0L
+            if (apart) return PullResponse(emptyList(), "c1.1.$from", true, clock(), null)
             val waiting = records.values.filter { it.seq in (from + 1)..head }.sortedBy { it.seq }
             val changes = waiting.take(limit)
             val next = if (changes.size < waiting.size) changes.last().seq else head
@@ -167,7 +174,8 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
     }
 
     private fun apply(sent: StampedEdit, now: Long): EditResult {
-        val (edit, stamp) = sent
+        val edit = sent.edit
+        val stamp = if (stamped) Hlc(now, 0, sent.hlc.deviceId) else sent.hlc
         if (stamp.wallMillis > now + Hlc.MAX_AHEAD_MILLIS) return EditResult.Rejected(Rejection.CLOCK_AHEAD, now)
         val ref = edit.target
         val before = records[ref]

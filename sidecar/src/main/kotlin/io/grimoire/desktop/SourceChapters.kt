@@ -214,6 +214,17 @@ internal class SourceChapters(private val sql: SyncSql) {
         fun decisionIn(lines: List<String>): Decision? = lines.firstOrNull { it.startsWith(DECIDED) }?.removePrefix(DECIDED)
             ?.split(' ', limit = 3)?.let { (mark, place, url) -> Decision(stamp(mark), stamp(place), url) }
 
+        /** Forgets every last decision, when the library goes to another account: that one never heard of them. */
+        fun forgetDecisions(sql: SyncSql) {
+            val rows = sql.query(
+                "SELECT source_id, novel_url, chapter_url, others FROM source_chapter_identities WHERE instr(others, '$DECIDED') > 0",
+            ) { listOf(it.long(0), it.text(1), it.text(2)) to splitTitles(it.text(3)!!) }
+            for ((chapter, lines) in rows) sql.execute(
+                "UPDATE source_chapter_identities SET others = ? WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+                listOf(lines.filterNot { it.startsWith(DECIDED) }.joinToString("\n")) + chapter,
+            )
+        }
+
         private fun stamp(text: String) = text.takeIf { it != "-" }?.let(::decodeHlc)
 
         /** Whether somebody ever read the chapter. Without that, "unread" is no decision of theirs. */

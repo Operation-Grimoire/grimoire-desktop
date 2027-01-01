@@ -229,11 +229,13 @@ internal class SourceEdition private constructor(
                 }
             }
             val shifted = target.filter { (old, new) -> old != new }
-            if (shifted.isNotEmpty()) DesktopLibraryMirror.chaptersMoved(sql, key, shifted, last)
-            if (file != null) db.holdsFollow(sql, key, shifted, rows)
             // Two addresses of one chapter: the later mark and the later place count.
             val merged = HashMap<String, SourceChapters.Decision>()
             for ((old, decision) in decisions) (target[old] ?: old).let { new -> merged[new] = merged[new]?.with(decision) ?: decision }
+            if (shifted.isNotEmpty()) DesktopLibraryMirror.chaptersMoved(
+                sql, key, shifted, last, placed = merged.mapNotNull { (url, decision) -> decision.place?.let { url to it } }.toMap(),
+            )
+            if (file != null) db.holdsFollow(sql, key, shifted, rows)
             if (novelId != null) {
                 // What a backup left beside the list was not sent from there.
                 for (row in rows) if (row.url in reading && (row.url !in holders || isAbsentChapter(row.url))) target[row.url]?.let { DesktopLibraryMirror.noteNew(sql, key, it) }
