@@ -16,4 +16,4 @@ pub use parser::{Block, ChapterDocument, Inline, ParseOptions, WhitespaceMode};
 pub use progress::{ProgressEvent, ProgressTracker, ReadingCheckpoint, TopOfPage};
 pub use theme::{Palette, ReaderColorTheme, ReaderFont, ReaderSettings, ReaderWidth, ReadingMode, TextAlign, ThemeColors};
 pub use strings::ReaderStrings;
-pub use view::{ReaderLens, handle_key, reader_view};
+pub use view::{ReaderLens, handle_key, reader_view, reader_view_sized};

@@ -120,8 +120,17 @@ fn paginated_keys_click_zones_and_indicator() {
     settle(&mut rt);
     assert_eq!(rt.state.reader.page.get(), 0);
     key(&mut rt, Key::Right);
-    let label = rt.elements().into_iter().find(|e| e.path.ends_with("progress-label")).and_then(|e| e.text).expect("indicator");
-    assert!(label.contains(&format!("Page 2 / {pages}")) && label.ends_with('%'), "{label}");
+    let label = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("/progress-label/"))
+        .filter_map(|e| e.text)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        label.contains(&format!("Page 2 / {pages}")) && label.contains('%'),
+        "{label}"
+    );
 }
 
 #[test]
@@ -342,4 +351,26 @@ fn renders_the_five_reference_pngs() {
         assert_eq!((w, h), (1280, 800), "{scene}");
         assert!(bytes.len() > 20_000, "{scene} looks blank: {} bytes", bytes.len());
     }
+}
+
+#[test]
+fn chrome_toggle_does_not_resize_the_reading_viewport() {
+    let mut rt = runtime(english(ReaderSettings::default()));
+    let viewport = |rt: &Runtime<Host>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(grimoire_reader::model::SCROLL_KEY))
+            .expect("reading viewport")
+            .rect
+    };
+    let shown = viewport(&rt);
+    key(&mut rt, Key::Text("m".into()));
+    let hidden = viewport(&rt);
+    assert_eq!(shown, hidden, "toggling chrome must not resize the reading surface");
+    let mini = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("progress-track"))
+        .expect("progress stays visible in distraction-free mode");
+    assert_eq!(mini.rect[3], 2.0);
 }

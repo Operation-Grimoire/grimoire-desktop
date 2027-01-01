@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 grimoire-i18n.workspace = true
+grimoire-theme.workspace = true
 rune.workspace = true
 scraper = "0.29.0"
 serde = { version = "1.0.230", features = ["derive"] }

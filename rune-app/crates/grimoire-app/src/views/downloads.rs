@@ -1,15 +1,16 @@
 //! The queue is paged. Novel summaries cover the complete library, and chapter
 //! arrays are sent only for books requested with openDownloadChapters.
-use super::updates::{Item, chip, confirm, cover, list, menu, more, progress, symbol};
+use super::updates::{Item, cover_thumb, list};
 use crate::State;
 use Status::*;
 use grimoire_core::{
     BookLockerFileTransfer, Command, DownloadChapterState as Status, DownloadQueue,
     DownloadQueueItemStatus, DownloadTarget, NovelDownloads, ReaderState, ViewName,
 };
-use grimoire_theme::{BODY, Colors, META, TITLE, Theme, components::*, icons};
+use grimoire_theme::{CAPTION, Colors, META, TITLE, Theme, components::*, icons};
 use rune::{Direction, El, col, el, icon, row, text};
 use std::{
+    cell::RefCell,
     collections::{BTreeSet, HashMap, HashSet},
     rc::Rc,
 };
@@ -105,6 +106,9 @@ impl Downloads {
             .map(book_target)
             .collect()
     }
+    fn selected_count(&self) -> usize {
+        self.selection.values().map(HashSet::len).sum()
+    }
 }
 
 fn request_chapters(s: &mut State) {
@@ -179,7 +183,11 @@ fn project(d: &Downloads, m: &ReaderState) -> Vec<Item<Row>> {
             continue;
         }
         let id = key(b);
-        rows.push(Item::new(format!("downloads-book-{id}"), 76., Row::Book(n)));
+        rows.push(Item::new(
+            format!("downloads-book-{id}"),
+            if b.notice.is_some() { 76. } else { 68. },
+            Row::Book(n),
+        ));
         if !d.expanded(b) {
             continue;
         }
@@ -190,9 +198,16 @@ fn project(d: &Downloads, m: &ReaderState) -> Vec<Item<Row>> {
                     .enumerate()
                     .filter(|(_, ch)| (ch.state == Failed) == failed && d.shows(ch.state))
                 {
+                    let height = if ch.state == Failed
+                        && ch.error.as_deref().is_some_and(|e| !e.trim().is_empty())
+                    {
+                        68.
+                    } else {
+                        52.
+                    };
                     rows.push(Item::new(
                         format!("downloads-row-{id}:{}", ch.url),
-                        52.,
+                        height,
                         Row::Chapter(n, j),
                     ));
                 }
@@ -237,37 +252,20 @@ fn project(d: &Downloads, m: &ReaderState) -> Vec<Item<Row>> {
             let first = group[0].0;
             rows.push(Item::new(
                 format!("queue-group-{}", q.items[first].id),
-                48.,
+                44.,
                 Row::QueueTitle(first),
             ));
             for (index, state) in group {
+                let error = q.items[index].error.as_deref().is_some_and(|e| !e.is_empty());
                 rows.push(Item::new(
                     format!("queue-item-{}", q.items[index].id),
-                    52.,
+                    if state == Failed && error { 68. } else { 52. },
                     Row::Queue(index, state),
                 ));
             }
         }
     }
     rows
-}
-
-// Only the run has a known total. Each live transfer gets an indeterminate
-// segment, whose midpoint remains visible when reduced motion is enabled.
-fn transfer(c: &Colors) -> El {
-    row()
-        .w_full()
-        .h(5.)
-        .clip_rounded(3.)
-        .fill(c.border_strong)
-        .role("progressbar")
-        .child(
-            el().w_frac(0.25)
-                .h_full()
-                .radius(3.)
-                .fill(c.accent)
-                .looping(rune::LoopSpec::slide(1.6, [0., 0.], [3., 0.])),
-        )
 }
 
 const SOURCE_EPUB: &str = "grimoire:download:whole-epub";
@@ -290,165 +288,174 @@ fn entry_error(s: &State, url: Option<&str>, error: Option<&str>) -> Option<Stri
     })
 }
 
-fn book_row(s: &State, c: &Colors, b: &NovelDownloads, m: &ReaderState) -> El {
-    let i = &s.i18n;
-    let id = key(b);
-    let expanded = s.downloads.expanded(b);
-    let tally = [
+fn tally(c: &Colors, b: &NovelDownloads, i: &grimoire_i18n::I18n) -> El {
+    let mut meta = MetaRow::new().gap(12.);
+    for (state, k) in [
         (Downloaded, "downloads.countDownloaded"),
         (Queued, "queue.queuedCount"),
         (Downloading, "downloads.countDownloading"),
         (Failed, "queue.failedCount"),
-    ]
-    .into_iter()
-    .filter_map(|(state, k)| {
+    ] {
         let n = count(b, state);
-        (n > 0).then(|| i.t_args(k, &[("count", &n.to_string())]))
-    })
-    .collect::<Vec<_>>()
-    .join("   ·   ");
-    let click = move |s: &mut State| {
-        s.downloads.expanded.insert(id.clone(), !expanded);
-        request_chapters(s);
+        if n > 0 {
+            meta = meta.item(
+                text(i.t_args(k, &[("count", &n.to_string())]))
+                    .font(CAPTION)
+                    .color(if state == Failed {
+                        c.danger
+                    } else {
+                        c.text_secondary
+                    }),
+            );
+        }
+    }
+    meta.build()
+}
+
+fn book_row(
+    s: &State,
+    t: &Theme,
+    layer: &Rc<RefCell<Vec<El>>>,
+    b: &NovelDownloads,
+    m: &ReaderState,
+) -> El {
+    let i = &s.i18n;
+    let c = &t.colors;
+    let id = key(b);
+    let notice = b.notice.as_deref().map(|key| {
+        m.sources
+            .iter()
+            .find(|source| source.source_id == b.source_id)
+            .map(|source| i.t_args(key, &[("source", &source.name)]))
+            .unwrap_or_else(|| i.t("queue.waitingForSource"))
+    });
+    let expanded = s.downloads.expanded(b);
+    let click = {
+        let id = id.clone();
+        move |s: &mut State| {
+            s.downloads.expanded.insert(id.clone(), !expanded);
+            request_chapters(s);
+        }
     };
     let source_id = b.source_id.clone();
     let novel_url = b.novel_url.clone();
-    let mut line = row()
-        .h_full()
-        .px(10.)
-        .center_y()
-        .gap(8.)
-        .radius(8.)
-        .hover_fill(c.row_hover)
-        .child(
-            row()
-                .grow(1.)
-                .min_w(0.)
-                .center_y()
-                .gap(12.)
-                .role("button")
-                .focusable(true)
-                .label(i.t(if expanded {
-                    "downloads.collapse"
-                } else {
-                    "downloads.expand"
-                }))
-                .key(format!("downloads-toggle-{}", key(b)))
-                .on_press(click)
-                .child(cover(s, c, b.thumbnail_url.as_deref(), &b.title))
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .gap(4.)
-                        .child(
-                            text(b.title.clone())
-                                .font(TITLE)
-                                .dir(Direction::Auto)
-                                .color(c.text_primary)
-                                .truncate(),
-                        )
-                        .child(
-                            text(
-                                b.notice
-                                    .as_deref()
-                                    .map(|key| {
-                                        let source = m
-                                            .sources
-                                            .iter()
-                                            .find(|source| source.source_id == b.source_id);
-                                        source
-                                            .map(|src| i.t_args(key, &[("source", &src.name)]))
-                                            .unwrap_or_else(|| i.t("queue.waitingForSource"))
-                                    })
-                                    .unwrap_or(tally),
-                            )
-                            .font(META)
-                            .color(c.text_secondary)
-                            .truncate(),
-                        ),
-                )
-                .child(
-                    text(if expanded { "−" } else { "+" })
-                        .font(TITLE)
-                        .color(c.text_secondary),
-                ),
-        );
+    let chevron = icon(
+        if expanded {
+            &icons::CHEVRON_DOWN
+        } else {
+            &icons::CHEVRON_RIGHT
+        },
+        14.,
+    )
+    .color(c.text_secondary)
+    .a11y_hidden();
+    let mut actions = row().gap(2.).center_y();
     if count(b, Queued) > 0 {
         let target = book_target(b);
-        line = line.child(symbol(
-            c,
-            i.t("queue.moveToTop"),
-            text("↑").font(TITLE).color(c.text_secondary),
-            move |s| {
-                s.send(Command::MoveDownloadsToTop {
-                    targets: vec![target.clone()],
-                })
-            },
-        ));
-    }
-    line.child(symbol(
-        c,
-        i.t("downloads.openNovel"),
-        icon(&icons::BOOK, 22.).color(c.text_secondary),
-        move |s| {
-            s.send(Command::OpenDownloadedBook {
-                source_id: source_id.clone(),
-                novel_url: novel_url.clone(),
-            })
-        },
-    ))
-}
-
-fn task(s: &State, c: &Colors, title: &str, state: Status, error: Option<&str>, actions: El) -> El {
-    let i = &s.i18n;
-    let label = STATES.iter().find(|(k, _)| *k == state).unwrap().1;
-    let mut body = col().min_w(0.).grow(1.).gap(3.).child(
-        text(title.to_owned())
-            .font(BODY)
-            .dir(Direction::Auto)
-            .truncate()
-            .color(c.text_primary),
-    );
-    if let Some(error) = error {
-        body = body.child(
-            text(error.to_string())
-                .font(META)
-                .color(if state == Failed {
-                    c.danger
-                } else {
-                    c.text_muted
-                })
-                .truncate(),
+        actions = actions.child(
+            IconButton::new(&icons::ARROW_UP, i.t("queue.moveToTop"))
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Sm)
+                .tooltip(i.t("queue.moveToTop"))
+                .key(format!("downloads-move-{id}"))
+                .build(c, move |s: &mut State| {
+                    s.send(Command::MoveDownloadsToTop {
+                        targets: vec![target.clone()],
+                    })
+                }),
         );
     }
-    if state == Downloading {
-        body = body.child(transfer(c));
+    actions = actions.child(
+        IconButton::new(&icons::BOOK_OPEN, i.t("downloads.openNovel"))
+            .variant(IconButtonKind::Ghost)
+            .size(ActionSize::Sm)
+            .tooltip(i.t("downloads.openNovel"))
+            .key(format!("downloads-open-{id}"))
+            .build(c, move |s: &mut State| {
+                s.send(Command::OpenDownloadedBook {
+                    source_id: source_id.clone(),
+                    novel_url: novel_url.clone(),
+                })
+            }),
+    );
+    let _ = layer;
+    let mut row = ListRow::new(b.title.clone())
+        .key(format!("downloads-toggle-{id}"))
+        .height(if notice.is_some() { 76. } else { 68. })
+        .leading(cover_thumb(s, c, b.thumbnail_url.as_deref(), &b.title))
+        .leading(chevron)
+        .trailing(tally(c, b, i))
+        .action(actions);
+    if let Some(notice) = notice {
+        row = row.subtitle(notice);
     }
+    row.build_button(c, click).help(b.title.clone())
+}
+
+fn task_row(
+    s: &State,
+    c: &Colors,
+    title: &str,
+    state: Status,
+    error: Option<&str>,
+    actions: El,
+) -> El {
+    let i = &s.i18n;
+    let label = STATES.iter().find(|(k, _)| *k == state).unwrap().1;
     let color = match state {
         Downloading => c.accent,
         Failed => c.danger,
         _ => c.text_muted,
     };
-    row()
-        .h_full()
-        .center_y()
-        .gap(10.)
-        .px(10.)
-        .radius(7.)
-        .hover_fill(c.row_hover)
-        .child(el().w(38.))
-        .child(el().size(6., 6.).radius(3.).fill(color))
-        .child(body)
-        .child(text(i.t(label)).font(META).color(color))
-        .child(actions)
+    let mut meta_row = ListRow::new(title.to_owned())
+        .leading(el().w(30.))
+        .leading(el().size(6., 6.).radius(3.).fill(color));
+    if let Some(error) = error {
+        meta_row = meta_row.subtitle(error.to_owned());
+    }
+    let mut trailing = row().shrink().gap(8.).center_y();
+    trailing = trailing.child(text(i.t(label)).font(META).color(color));
+    if state == Downloading {
+        trailing = trailing.child(
+            el().w(110.).child(
+                ProgressBar::indeterminate()
+                    .label(title.to_owned())
+                    .build(c),
+            ),
+        );
+    }
+    trailing = trailing.child(actions);
+    meta_row.trailing(trailing).build(c).help(title.to_owned())
 }
 
-fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
+fn action_icon(
+    c: &Colors,
+    glyph: &'static rune::Icon,
+    label: String,
+    key: String,
+    disabled: bool,
+    action: impl Fn(&mut State) + 'static,
+) -> El {
+    IconButton::new(glyph, label.clone())
+        .variant(IconButtonKind::Ghost)
+        .size(ActionSize::Sm)
+        .tooltip(label)
+        .disabled(disabled)
+        .key(key)
+        .build(c, action)
+}
+
+fn render(
+    s: &State,
+    m: &ReaderState,
+    t: &Theme,
+    layer: &Rc<RefCell<Vec<El>>>,
+    item: &Row,
+) -> El {
     let i = &s.i18n;
-    let mut actions = row().center_y().gap(4.);
+    let c = &t.colors;
     match *item {
-        Row::Book(n) => book_row(s, c, &books(m)[n], m),
+        Row::Book(n) => book_row(s, t, layer, &books(m)[n], m),
         Row::Loading => row()
             .px(58.)
             .center_y()
@@ -457,87 +464,88 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
             let b = &m.library[n];
             let source_id = b.source_id.clone();
             let novel_url = b.novel_url.clone();
+            let mut trailing = row().shrink().gap(8.).center_y();
             if failed {
-                actions = actions.child(
-                    ActionButton::Secondary
-                        .build(c, i.t("common.retry"), move |s: &mut State| {
-                            super::book_detail::query_bool(s,"bookLockerDownload",serde_json::json!({"sourceId":source_id,"novelUrl":novel_url,"open":false}))
-                        })
-                        .disabled(m.offline),
+                trailing = trailing.child(action_icon(
+                    c,
+                    &icons::REFRESH_CW,
+                    i.t("common.retry"),
+                    format!("downloads-retry-file-{n}"),
+                    m.offline,
+                    move |s: &mut State| {
+                        super::book_detail::query_bool(s,"bookLockerDownload",serde_json::json!({"sourceId":source_id,"novelUrl":novel_url,"open":false}))
+                    },
+                ));
+            } else {
+                trailing = trailing.child(
+                    el().w(140.).child(
+                        ProgressBar::indeterminate()
+                            .label(b.novel.title.clone())
+                            .build(c),
+                    ),
                 );
             }
-            let mut labels = col()
-                .grow(1.)
-                .min_w(0.)
-                .gap(4.)
-                .child(
-                    text(b.novel.title.clone())
-                        .dir(Direction::Auto)
-                        .font(TITLE)
-                        .truncate()
-                        .color(c.text_primary),
-                )
-                .child(
-                    text(i.t(if failed {
-                        "queue.downloadFailed"
-                    } else {
-                        "bookLocker.downloading"
-                    }))
-                    .font(META)
-                    .color(if failed { c.danger } else { c.text_secondary }),
-                );
-            if !failed {
-                labels = labels.child(transfer(c));
-            }
-            row()
-                .h_full()
-                .px(10.)
-                .gap(12.)
-                .center_y()
-                .child(cover(
+            ListRow::new(b.novel.title.clone())
+                .height(74.)
+                .leading(cover_thumb(
                     s,
                     c,
                     b.novel.thumbnail_url.as_deref(),
                     &b.novel.title,
                 ))
-                .child(labels)
-                .child(actions)
+                .subtitle(i.t(if failed {
+                    "queue.downloadFailed"
+                } else {
+                    "bookLocker.downloading"
+                }))
+                .trailing(trailing)
+                .build(c)
         }
-        Row::QueueTitle(n) => row().center_y().h_full().px(10.).child(
-            text(
-                m.download_queue.as_ref().unwrap().items[n]
-                    .book_title
-                    .clone(),
-            )
-            .dir(Direction::Auto)
-            .truncate()
-            .font(TITLE)
-            .color(c.text_primary),
-        ),
+        Row::QueueTitle(n) => row()
+            .center_y()
+            .h_full()
+            .px(10.)
+            .child(
+                text(
+                    m.download_queue.as_ref().unwrap().items[n]
+                        .book_title
+                        .clone(),
+                )
+                .dir(Direction::Auto)
+                .truncate()
+                .font(TITLE)
+                .color(c.text_primary),
+            ),
         Row::Queue(n, state) => {
             let e = &m.download_queue.as_ref().unwrap().items[n];
+            let mut actions = row().gap(2.).center_y();
             if state == Failed {
                 let id = e.id.clone();
-                actions = actions.child(
-                    ActionButton::Ghost
-                        .build(c, i.t("common.retry"), move |s: &mut State| {
-                            s.send(Command::RetryQueuedDownload { id: id.clone() })
-                        })
-                        .disabled(m.offline),
-                );
+                actions = actions.child(action_icon(
+                    c,
+                    &icons::REFRESH_CW,
+                    i.t("common.retry"),
+                    format!("downloads-retry-{}", e.id),
+                    m.offline,
+                    move |s: &mut State| {
+                        s.send(Command::RetryQueuedDownload { id: id.clone() })
+                    },
+                ));
             }
             let id = e.id.clone();
-            actions = actions.child(symbol(
+            actions = actions.child(action_icon(
                 c,
+                &icons::CLOSE,
                 i.t(if state == Failed {
                     "common.remove"
                 } else {
                     "queue.cancelDownload"
                 }),
-                text("×").font(TITLE).color(c.text_secondary),
-                move |s| s.send(Command::CancelQueuedDownload { id: id.clone() }),
+                format!("downloads-cancel-{}", e.id),
+                false,
+                move |s: &mut State| s.send(Command::CancelQueuedDownload { id: id.clone() }),
             ));
-            task(
+            task_row(
                 s,
                 c,
                 &entry_title(s, &e.chapter_title),
@@ -549,12 +557,55 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
         Row::Chapter(n, j) => {
             let b = &books(m)[n];
             let ch = &b.chapters.as_ref().unwrap()[j];
+            let display = entry_title(s, &ch.name);
+            let task_id = format!("{}:{}", key(b), ch.url);
+            let state = ch.state;
+            if s.downloads.selecting {
+                let book = key(b);
+                let url = ch.url.clone();
+                let selected = s
+                    .downloads
+                    .selection
+                    .get(&book)
+                    .is_some_and(|set| set.contains(&url));
+                let name = if ch.name.trim().is_empty() {
+                    i.t_args("bookLocker.chapter", &[("number", &(j + 1).to_string())])
+                } else {
+                    display.clone()
+                };
+                let action_label = i.t_args(
+                    if selected {
+                        "detail.deselectNamed"
+                    } else {
+                        "detail.selectNamed"
+                    },
+                    &[("name", &name)],
+                );
+                let toggle = {
+                    let book = book.clone();
+                    let url = url.clone();
+                    move |s: &mut State| {
+                        let set = s.downloads.selection.entry(book.clone()).or_default();
+                        if !set.remove(&url) {
+                            set.insert(url.clone());
+                        }
+                    }
+                };
+                return row()
+                    .h_full()
+                    .px(10.)
+                    .center_y()
+                    .child(
+                        CheckboxRow::new(name, selected)
+                            .key(format!("downloads-select-{task_id}"))
+                            .build(c, toggle)
+                            .label(action_label),
+                    );
+            }
             let target = DownloadTarget {
                 chapter_urls: Some(vec![ch.url.clone()]),
                 ..book_target(b)
             };
-            let id = format!("{}:{}", key(b), ch.url);
-            let state = ch.state;
             let waiting = state == Queued && !m.sources.iter().any(|a| a.source_id == b.source_id);
             let detail = if waiting {
                 Some(i.t("queue.waitingForSource"))
@@ -566,53 +617,18 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
             } else {
                 None
             };
-            if s.downloads.selecting {
-                let book = key(b);
-                let url = ch.url.clone();
-                let selected = s
-                    .downloads
-                    .selection
-                    .get(&book)
-                    .is_some_and(|set| set.contains(&url));
-                actions = actions.child(
-                    chip(
-                        c,
-                        if selected { "✓" } else { "+" }.into(),
-                        selected,
-                        move |s, _| {
-                            let set = s.downloads.selection.entry(book.clone()).or_default();
-                            if !set.remove(&url) {
-                                set.insert(url.clone());
-                            }
-                        },
-                    )
-                    .label(i.t_args(
-                        if selected {
-                            "detail.deselectNamed"
-                        } else {
-                            "detail.selectNamed"
-                        },
-                        &[(
-                            "name",
-                            &if ch.name.trim().is_empty() {
-                                i.t_args("bookLocker.chapter", &[("number", &(j + 1).to_string())])
-                            } else {
-                                entry_title(s, &ch.name)
-                            },
-                        )],
-                    ))
-                    .a11y_selected(selected)
-                    .key(format!("downloads-select-{id}")),
-                );
-            } else if state == Downloaded {
+            let mut actions = row().gap(2.).center_y();
+            if state == Downloaded {
                 let source_id = b.source_id.clone();
                 let novel_url = b.novel_url.clone();
                 let chapter_url = ch.url.clone();
                 actions = actions
-                    .child(symbol(
+                    .child(action_icon(
                         c,
+                        &icons::BOOK_OPEN,
                         i.t("library.resumeReading"),
-                        icon(&icons::BOOK, 20.).color(c.accent),
+                        format!("downloads-read-{task_id}"),
+                        false,
                         move |s| {
                             s.send(Command::ReadDownload {
                                 source_id: source_id.clone(),
@@ -621,37 +637,40 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                             })
                         },
                     ))
-                    .child(
-                        symbol(
-                            c,
-                            i.t("detail.deleteDownload"),
-                            text("×").font(TITLE).color(c.text_secondary),
-                            move |s| {
-                                s.downloads.confirm = Some(Pending::Delete(vec![target.clone()], 1))
-                            },
-                        )
-                        .key(format!("downloads-delete-{id}")),
-                    );
+                    .child(action_icon(
+                        c,
+                        &icons::TRASH,
+                        i.t("detail.deleteDownload"),
+                        format!("downloads-delete-{task_id}"),
+                        false,
+                        move |s| {
+                            s.downloads.confirm = Some(Pending::Delete(vec![target.clone()], 1))
+                        },
+                    ));
             } else {
                 if state == Failed {
                     let retry = target.clone();
-                    actions = actions.child(
-                        ActionButton::Ghost
-                            .build(c, i.t("common.retry"), move |s: &mut State| {
-                                s.send(Command::RetryDownloads {
-                                    targets: vec![retry.clone()],
-                                })
+                    actions = actions.child(action_icon(
+                        c,
+                        &icons::REFRESH_CW,
+                        i.t("common.retry"),
+                        format!("downloads-retry-{task_id}"),
+                        m.offline,
+                        move |s| {
+                            s.send(Command::RetryDownloads {
+                                targets: vec![retry.clone()],
                             })
-                            .key(format!("downloads-retry-{id}"))
-                            .disabled(m.offline),
-                    );
+                        },
+                    ));
                 }
                 if state == Queued {
                     let top = target.clone();
-                    actions = actions.child(symbol(
+                    actions = actions.child(action_icon(
                         c,
+                        &icons::ARROW_UP,
                         i.t("queue.moveToTop"),
-                        text("↑").font(TITLE).color(c.text_secondary),
+                        format!("downloads-move-{task_id}"),
+                        false,
                         move |s| {
                             s.send(Command::MoveDownloadsToTop {
                                 targets: vec![top.clone()],
@@ -659,47 +678,32 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                         },
                     ));
                 }
-                actions = actions.child(
-                    symbol(
-                        c,
-                        i.t(if state == Failed {
-                            "common.remove"
-                        } else {
-                            "queue.cancelDownload"
-                        }),
-                        text("×").font(TITLE).color(c.text_secondary),
-                        move |s| {
-                            s.send(Command::CancelDownloads {
-                                targets: vec![target.clone()],
-                                states: vec![Downloading, Queued, Failed],
-                            })
-                        },
-                    )
-                    .key(format!("downloads-cancel-{id}")),
-                );
+                actions = actions.child(action_icon(
+                    c,
+                    &icons::CLOSE,
+                    i.t(if state == Failed {
+                        "common.remove"
+                    } else {
+                        "queue.cancelDownload"
+                    }),
+                    format!("downloads-cancel-{task_id}"),
+                    false,
+                    move |s| {
+                        s.send(Command::CancelDownloads {
+                            targets: vec![target.clone()],
+                            states: vec![Downloading, Queued, Failed],
+                        })
+                    },
+                ));
             }
-            task(
-                s,
-                c,
-                &entry_title(s, &ch.name),
-                state,
-                detail.as_deref(),
-                actions,
-            )
+            task_row(s, c, &display, state, detail.as_deref(), actions)
         }
     }
 }
 
-fn selection(s: &State, m: &ReaderState, c: &Colors) -> El {
+fn selection_bar(s: &State, m: &ReaderState, c: &Colors) -> El {
     let i = &s.i18n;
     let d = &s.downloads;
-    let mut bar = row()
-        .center_y()
-        .gap(6.)
-        .px(24.)
-        .py(8.)
-        .flex_wrap()
-        .fill(c.bg_surface);
     let mut all = HashMap::new();
     for b in books(m)
         .iter()
@@ -716,21 +720,41 @@ fn selection(s: &State, m: &ReaderState, c: &Colors) -> El {
             all.insert(key(b), urls);
         }
     }
-    bar = bar.child(
-        ActionButton::Ghost.build(c, i.t("common.selectAll"), move |s: &mut State| {
-            if s.downloads.selection == all {
-                s.downloads.selection.clear()
-            } else {
-                s.downloads.selection = all.clone()
-            }
-        }),
-    );
-    for (states, label) in [
-        (&[Queued][..], "queue.moveToTop"),
-        (&[Downloading, Queued], "downloads.cancelSelected"),
-        (&[Failed], "common.retry"),
-        (&[Failed], "queue.clearFailed"),
-        (&[Downloaded], "common.delete"),
+    let mut bar = SelectionBar::new()
+        .window_chrome()
+        .key("downloads-selection")
+        .title(i.t("nav.downloads"))
+        .count(d.selected_count())
+        .leading(
+            IconButton::new(&icons::CLOSE, i.t("detail.exitSelection"))
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Sm)
+                .tooltip(i.t("detail.exitSelection"))
+                .key("downloads-select-exit")
+                .build(c, |s: &mut State| s.downloads.finish()),
+        )
+        .action(
+            ActionButton::Ghost
+                .sm()
+                .build(c, i.t("common.selectAll"), move |s: &mut State| {
+                    if s.downloads.selection == all {
+                        s.downloads.selection.clear()
+                    } else {
+                        s.downloads.selection = all.clone()
+                    }
+                }),
+        );
+    for (states, label, glyph, kind) in [
+        (&[Queued][..], "queue.moveToTop", &icons::ARROW_UP, 0),
+        (
+            &[Downloading, Queued][..],
+            "downloads.cancelSelected",
+            &icons::CLOSE,
+            2,
+        ),
+        (&[Failed][..], "common.retry", &icons::REFRESH_CW, 0),
+        (&[Failed][..], "queue.clearFailed", &icons::TRASH, 2),
+        (&[Downloaded][..], "common.delete", &icons::TRASH, 1),
     ] {
         let mut targets = vec![];
         let mut count = 0;
@@ -758,18 +782,24 @@ fn selection(s: &State, m: &ReaderState, c: &Colors) -> El {
         if count == 0 {
             continue;
         }
-        bar = bar.child(
-            ActionButton::Ghost
-                .build(
-                    c,
-                    format!("{} ({count})", i.t(label)),
-                    move |s: &mut State| {
+        if kind == 1 {
+            bar = bar.action(
+                ActionButton::Danger
+                    .sm()
+                    .leading_icon(glyph)
+                    .build(c, i.t(label), move |s: &mut State| {
+                        s.downloads.confirm = Some(Pending::Delete(targets.clone(), count));
+                    }),
+            );
+        } else if kind == 2 {
+            bar = bar.action(
+                ActionButton::Ghost
+                    .sm()
+                    .leading_icon(glyph)
+                    .disabled(m.offline && label == "common.retry")
+                    .build(c, i.t(label), move |s: &mut State| {
                         let targets = targets.clone();
                         let command = match label {
-                            "common.delete" => {
-                                s.downloads.confirm = Some(Pending::Delete(targets, count));
-                                return;
-                            }
                             "common.retry" => Command::RetryDownloads { targets },
                             "queue.moveToTop" => Command::MoveDownloadsToTop { targets },
                             _ => Command::CancelDownloads {
@@ -779,12 +809,138 @@ fn selection(s: &State, m: &ReaderState, c: &Colors) -> El {
                         };
                         s.downloads.finish();
                         s.send(command);
-                    },
-                )
-                .disabled(m.offline && label == "common.retry"),
+                    })
+                    .key(format!("downloads-selection-{label}")),
+            );
+        } else {
+            bar = bar.action(
+                IconButton::new(glyph, i.t(label))
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .tooltip(i.t(label))
+                    .disabled(m.offline && label == "common.retry")
+                    .build(c, move |s: &mut State| {
+                        let targets = targets.clone();
+                        let command = match label {
+                            "common.retry" => Command::RetryDownloads { targets },
+                            "queue.moveToTop" => Command::MoveDownloadsToTop { targets },
+                            _ => Command::CancelDownloads {
+                                targets,
+                                states: states.to_vec(),
+                            },
+                        };
+                        s.downloads.finish();
+                        s.send(command);
+                    }),
+            );
+        }
+    }
+    bar.build(c)
+}
+
+fn queue_banners(s: &State, m: &ReaderState, q: &DownloadQueue, t: &Theme) -> Vec<El> {
+    let i = &s.i18n;
+    let c = &t.colors;
+    let mut banners = Vec::new();
+    let mut counts = MetaRow::new().gap(12.);
+    if q.queued > 0 {
+        counts = counts.item(
+            text(i.t_args("queue.queuedCount", &[("count", &q.queued.to_string())]))
+                .font(CAPTION)
+                .color(c.text_secondary),
         );
     }
-    bar
+    if q.failed > 0 {
+        counts = counts.item(
+            text(i.t_args("queue.failedCount", &[("count", &q.failed.to_string())]))
+                .font(CAPTION)
+                .color(c.danger),
+        );
+    }
+    if q.saved > 0 {
+        counts = counts.item(
+            text(i.t_args(
+                "downloads.countDownloaded",
+                &[("count", &q.saved.to_string())],
+            ))
+            .font(CAPTION)
+            .color(c.text_secondary),
+        );
+    }
+    let counts = counts.build();
+    if m.offline {
+        banners.push(
+            StatusBanner::warn()
+                .key("downloads-status")
+                .icon(&icons::OFFLINE)
+                .message(i.t("queue.offline"))
+                .trailing(counts.clone())
+                .build(c, &t.kit),
+        );
+    } else if q.paused {
+        banners.push(
+            StatusBanner::warn()
+                .key("downloads-status")
+                .icon(&icons::PAUSE)
+                .message(i.t("queue.paused"))
+                .trailing(counts.clone())
+                .action(
+                    ActionButton::Primary
+                        .sm()
+                        .build(c, i.t("downloads.resume"), |s: &mut State| {
+                            s.send(Command::PauseDownloads { paused: false })
+                        })
+                        .key("downloads-resume"),
+                )
+                .build(c, &t.kit),
+        );
+    }
+    let verification = books(m)
+        .iter()
+        .filter(|b| b.source_id != "0")
+        .find_map(|b| {
+            let key = b.notice.as_deref()?;
+            matches!(key, "queue.verify" | "queue.limitedVerification").then_some((b, key))
+        });
+    if let Some((b, key)) = verification {
+        let source = m.sources.iter().find(|s| s.source_id == b.source_id);
+        let name = source
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| i.t("queue.waitingForSource"));
+        let message = i.t_args(key, &[("source", &name)]);
+        let mut banner = StatusBanner::warn()
+            .key("downloads-verify-banner")
+            .icon(&icons::ALERT_TRIANGLE)
+            .message(message)
+            .trailing(counts);
+        if let Some(source) = source.cloned()
+            && source.web.is_some()
+        {
+            let url = source.web.as_ref().map(|web| {
+                let challenge = m.browser_challenge.as_ref().filter(|challenge| {
+                    challenge.site == web.site
+                        || web
+                            .mirror_sites
+                            .as_ref()
+                            .is_some_and(|sites| sites.contains(&challenge.site))
+                });
+                challenge
+                    .map(|challenge| challenge.url.clone())
+                    .unwrap_or_else(|| web.base_url.clone())
+            });
+            banner = banner.action(
+                ActionButton::Secondary
+                    .sm()
+                    .disabled(m.offline)
+                    .build(c, i.t("sourceBrowser.verifyInBrowser"), move |s: &mut State| {
+                        s.open_source(&source, url.as_deref(), true)
+                    })
+                    .key("downloads-verify"),
+            );
+        }
+        banners.push(banner.build(c, &t.kit));
+    }
+    banners
 }
 
 pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
@@ -798,22 +954,37 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         .iter()
         .any(|b| b.source_id != "0" && count(b, Downloaded) > 0);
     let pending = q.queued + q.failed;
-    let mut actions = row().gap(6.).center_y();
-    if q.paused || m.offline {
-        actions = actions.child(
-            text(i.t(if q.paused {
-                "queue.paused"
-            } else {
-                "queue.offline"
-            }))
-            .font(META)
-            .color(c.warn),
-        );
+    let layer = Rc::new(RefCell::new(Vec::<El>::new()));
+    let banners = queue_banners(s, m, q, t);
+    let banner_column = || {
+        if banners.is_empty() {
+            el()
+        } else {
+            col()
+                .w_full()
+                .max_w(960.)
+                .self_center()
+                .px(24.)
+                .pt(12.)
+                .gap(8.)
+                .children(banners.iter().cloned())
+        }
+    };
+    if d.selecting {
+        let mut page = col()
+            .grow(1.)
+            .min_h(0.)
+            .child(selection_bar(s, m, c))
+            .child(banner_column());
+        page = page.child(downloads_page(s, m, t, rows, q, layer, false));
+        return page;
     }
+    let mut actions = row().gap(6.).center_y();
     if done && !d.hide_done {
         let label = i.t("downloads.clearCompleted");
         actions = actions.child(
             ActionButton::Ghost
+                .sm()
                 .build(c, label, |s: &mut State| {
                     // Completed items are saved chapters. Clearing the queue is view-only.
                     s.downloads.hide_done = true;
@@ -826,6 +997,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
     if q.failed > 0 {
         actions = actions.child(
             ActionButton::Secondary
+                .sm()
                 .build(c, i.t("queue.clearFailed"), |s: &mut State| {
                     s.send(Command::ClearFailedDownloads)
                 })
@@ -836,6 +1008,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         let paused = !q.paused;
         actions = actions.child(
             ActionButton::Primary
+                .sm()
                 .build(
                     c,
                     i.t(if q.paused {
@@ -848,32 +1021,144 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 .key("downloads-pause"),
         );
     }
-    actions = actions.child(
-        more(c, i.t("downloads.moreActions"), |s| s.downloads.menu = true).key("downloads-more"),
-    );
-    let mut page =
-        col()
-            .grow(1.)
-            .min_h(0.)
-            .child(SectionHeader::build(c, i.t("nav.downloads"), actions));
-    if !rows.is_empty() || !d.filters.is_empty() || d.hide_done {
-        let mut tabs = row().px(24.).pb(12.).center_y().gap(6.).flex_wrap().child(
-            chip(
-                c,
-                i.t("common.all"),
-                d.filters.is_empty() && !d.hide_done,
-                |s, tx| {
+    if !books(m).is_empty() {
+        actions = actions.child(
+            IconButton::new(&icons::SELECT, i.t("detail.selectMultiple"))
+                .variant(IconButtonKind::Ghost)
+                .tooltip(i.t("detail.selectMultiple"))
+                .key("downloads-select")
+                .build(c, |s: &mut State| s.downloads.selecting = true),
+        );
+    }
+    {
+        let count = q.concurrency.unwrap_or(1);
+        let stepper = Stepper::new(
+            "downloads-concurrency",
+            i.t("queue.parallel"),
+            count,
+            1,
+            5,
+            1,
+        )
+        .labels(i.t("queue.fewerParallel"), i.t("queue.moreParallel"))
+        .build(c, move |s: &mut State, value: i64| {
+            s.send(Command::SetDownloadConcurrency { count: value })
+        });
+        let trigger = IconButton::new(&icons::MORE, i.t("downloads.moreActions"))
+            .variant(IconButtonKind::Ghost)
+            .tooltip(i.t("downloads.moreActions"))
+            .key("downloads-more")
+            .build(c, |s: &mut State| s.downloads.menu = true);
+        let mut menu = Menu::new("downloads-more-menu")
+            .label(i.t("downloads.moreActions"))
+            .trigger(trigger)
+            .open(d.menu)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.downloads.menu = false)
+            .custom(
+                row()
+                    .gap(8.)
+                    .center_y()
+                    .px(8.)
+                    .h(32.)
+                    .child(
+                        text(i.t("queue.parallel"))
+                            .grow(1.)
+                            .font(META)
+                            .color(c.text_primary),
+                    )
+                    .child(stepper),
+            );
+        if q.failed > 0 {
+            let offline = m.offline;
+            menu = menu.item(
+                MenuItem::new(i.t("queue.retryAllFailed"))
+                    .key("downloads-retry-all")
+                    .aria_disabled(offline)
+                    .on_select(move |s: &mut State| {
+                        s.downloads.menu = false;
+                        if !offline {
+                            s.send(Command::RetryAllFailedDownloads);
+                        }
+                    }),
+            );
+        }
+        if pending > 0 {
+            menu = menu.item(
+                MenuItem::new(i.t("queue.cancelAll"))
+                    .key("downloads-cancel-all")
+                    .danger(true)
+                    .on_select(|s: &mut State| {
+                        s.downloads.menu = false;
+                        s.downloads.confirm = Some(Pending::CancelAll)
+                    }),
+            );
+        }
+        let trigger = menu.build(&t.kit, &mut layer.borrow_mut());
+        actions = actions.child(trigger);
+    }
+    let mut page = col()
+        .grow(1.)
+        .min_h(0.)
+        .child(
+            PageHeader::new(i.t("nav.downloads"))
+                .actions(actions)
+                .build(c),
+        );
+    page = page.child(banner_column());
+    page.child(downloads_page(s, m, t, rows, q, layer, true))
+}
+
+fn downloads_page(
+    s: &State,
+    m: &ReaderState,
+    t: &Theme,
+    rows: Vec<Item<Row>>,
+    q: &DownloadQueue,
+    layer: Rc<RefCell<Vec<El>>>,
+    with_filters: bool,
+) -> El {
+    let c = &t.colors;
+    let i = &s.i18n;
+    let d = &s.downloads;
+    let mut page = col().grow(1.).min_h(0.);
+    if with_filters && (!rows.is_empty() || !d.filters.is_empty() || d.hide_done) {
+        let total_all: i64 = STATES
+            .iter()
+            .map(|&(state, _)| {
+                books(m)
+                    .iter()
+                    .filter(|b| b.source_id != "0")
+                    .map(|b| count(b, state))
+                    .sum::<i64>()
+            })
+            .sum();
+        let mut chips = PageToolbar::new().child(
+            FilterChip::new(format!("{} {}", i.t("common.all"), total_all))
+                .active(d.filters.is_empty() && !d.hide_done)
+                .key("downloads-all")
+                .build(c, |s: &mut State, tx: &mut rune::Tx| {
                     s.downloads.filters.clear();
                     s.downloads.selection.clear();
                     s.downloads.hide_done = false;
                     tx.scroll_to_instant("downloads-list", 0., 0.);
-                },
-            )
-            .key("downloads-all"),
+                }),
         );
         for (state, label) in STATES {
-            tabs = tabs.child(
-                chip(c, i.t(label), d.filters.contains(&state), move |s, tx| {
+            let n: i64 = books(m)
+                .iter()
+                .filter(|b| b.source_id != "0")
+                .map(|b| count(b, state))
+                .sum();
+            let selected = d.filters.contains(&state);
+            let disabled = n == 0 && !selected;
+            let mut chip = FilterChip::new(format!("{} {}", i.t(label), n))
+                .active(selected)
+                .key(format!("downloads-filter-{state:?}"))
+                .build(c, move |s: &mut State, tx: &mut rune::Tx| {
+                    if disabled {
+                        return;
+                    }
                     let d = &mut s.downloads;
                     d.hide_done = false;
                     if !d.filters.remove(&state) {
@@ -881,75 +1166,81 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     }
                     d.selection.clear();
                     tx.scroll_to_instant("downloads-list", 0., 0.);
-                })
-                .key(format!("downloads-filter-{state:?}")),
-            );
+                });
+            if disabled {
+                chip = chip.disabled(true).aria_disabled(true).opacity(0.45);
+            }
+            chips = chips.child(chip);
         }
-        page = page.child(tabs);
+        page = page.child(chips.build());
     }
     if let Some(run) = &m.chapter_download
         && run.total > 0
-        && !q.paused
-        && !m.offline
     {
         page = page.child(
-            col().px(24.).pb(8.).child(
-                col()
-                    .key("downloads-progress")
-                    .gap(10.)
-                    .padding(14.)
-                    .radius(8.)
-                    .fill(c.bg_surface)
-                    .child(
-                        row()
-                            .gap(10.)
-                            .center_y()
-                            .child(icon(&icons::DOWNLOADS, 18.).color(c.accent))
-                            .child(
-                                text(format!(
-                                    "{}  ·  {}",
-                                    run.book_title,
-                                    entry_title(s, &run.chapter_title)
-                                ))
-                                .font(BODY)
-                                .dir(Direction::Auto)
-                                .grow(1.)
-                                .truncate()
-                                .color(c.text_primary),
-                            )
-                            .child(
-                                text(format!("{} / {}", run.done, run.total))
-                                    .dir(Direction::Ltr)
-                                    .font(META)
-                                    .color(c.text_secondary),
-                            ),
-                    )
-                    .child(progress(c, run.done as f32 / run.total as f32)),
-            ),
+            PageColumn::new()
+                .child(
+                    Card::new()
+                        .key("downloads-progress")
+                        .padding(14.)
+                        .child(
+                            row()
+                                .w_full()
+                                .gap(12.)
+                                .center_y()
+                                .child(icon(&icons::DOWNLOADS, 18.).color(c.accent).a11y_hidden())
+                                .child(
+                                    col()
+                                        .grow(1.)
+                                        .min_w(0.)
+                                        .gap(8.)
+                                        .child(
+                                            MetaRow::new()
+                                                .gap(10.)
+                                                .text(c, run.book_title.clone())
+                                                .text(c, entry_title(s, &run.chapter_title))
+                                                .build(),
+                                        )
+                                        .child(
+                                            ProgressBar::determinate(
+                                                run.done as f32 / run.total as f32,
+                                            )
+                                            .label(entry_title(s, &run.chapter_title))
+                                            .build(c),
+                                        ),
+                                )
+                                .child(
+                                    text(format!("{} / {}", run.done, run.total))
+                                        .dir(Direction::Ltr)
+                                        .font(META)
+                                        .color(c.text_secondary),
+                                ),
+                        )
+                        .build(c),
+                )
+                .build(),
         );
     }
     if rows.is_empty() {
         let filtered = !d.filters.is_empty();
-        page = page.child(
-            EmptyState {
-                title: i.t(if filtered {
-                    "downloads.noFilterMatches"
-                } else {
-                    "downloads.empty"
-                }),
-                detail: if filtered {
-                    None
-                } else {
-                    Some(i.t("queue.emptySubtitle"))
-                },
-                illustration: icon(&icons::DOWNLOADS, 48.).color(c.accent),
-                actions: el(),
-                secondary: None,
-            }
-            .build(c),
+        let mut empty = EmptyState::new(
+            &icons::DOWNLOADS,
+            c,
+            i.t(if filtered {
+                "downloads.noFilterMatches"
+            } else {
+                "downloads.empty"
+            }),
         );
+        if !filtered {
+            empty = empty.detail(i.t("queue.emptySubtitle"));
+        }
+        page = page.child(empty.build(c));
     } else {
-        page = page.child(list("downloads-list", Rc::new(rows), *c, render));
+        let render_layer = layer.clone();
+        page = page.child(list("downloads-list", Rc::new(rows), t, move |s, m, t, item| {
+            render(s, m, t, &render_layer, item)
+        }));
     }
     if books(m)
         .iter()
@@ -961,93 +1252,12 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 .on_mount(|s: &mut State, _| request_chapters(s)),
         );
     }
-    if d.selecting {
-        page = page.child(selection(s, m, c));
-    }
-    if d.menu {
-        let count = q.concurrency.unwrap_or(1);
-        let mut popup = menu(c, "downloads-more", |s| s.downloads.menu = false).child(
-            row()
-                .center_y()
-                .gap(6.)
-                .child(
-                    text(i.t("queue.parallel"))
-                        .grow(1.)
-                        .font(META)
-                        .truncate()
-                        .color(c.text_primary),
-                )
-                .child(
-                    symbol(
-                        c,
-                        i.t("queue.fewerParallel"),
-                        text("−").color(c.text_primary),
-                        move |s| s.send(Command::SetDownloadConcurrency { count: count - 1 }),
-                    )
-                    .disabled(count <= 1),
-                )
-                .child(text(count.to_string()).font(BODY).color(c.text_primary))
-                .child(
-                    symbol(
-                        c,
-                        i.t("queue.moreParallel"),
-                        text("+").color(c.text_primary),
-                        move |s| s.send(Command::SetDownloadConcurrency { count: count + 1 }),
-                    )
-                    .disabled(count >= 5),
-                ),
-        );
-        if !books(m).is_empty() {
-            popup = popup.child(
-                ActionButton::Ghost
-                    .build(
-                        c,
-                        i.t(if d.selecting {
-                            "detail.exitSelection"
-                        } else {
-                            "detail.selectMultiple"
-                        }),
-                        |s: &mut State| {
-                            s.downloads.menu = false;
-                            if s.downloads.selecting {
-                                s.downloads.finish()
-                            } else {
-                                s.downloads.selecting = true
-                            }
-                        },
-                    )
-                    .key("downloads-select"),
-            );
-        }
-        if q.failed > 0 {
-            popup = popup.child(
-                ActionButton::Ghost
-                    .build(c, i.t("queue.retryAllFailed"), |s: &mut State| {
-                        s.downloads.menu = false;
-                        s.send(Command::RetryAllFailedDownloads)
-                    })
-                    .disabled(m.offline)
-                    .key("downloads-retry-all"),
-            );
-        }
-        if pending > 0 {
-            popup = popup.child(
-                ActionButton::Ghost
-                    .build(c, i.t("queue.cancelAll"), |s: &mut State| {
-                        s.downloads.menu = false;
-                        s.downloads.confirm = Some(Pending::CancelAll)
-                    })
-                    .key("downloads-cancel-all"),
-            );
-        }
-        page = page.child(popup);
-    }
     if let Some(action) = &d.confirm {
         let (title, message, label) = match action {
             Pending::CancelAll => (
                 i.t("queue.cancelAllTitle"),
-                i.t_args("queue.cancelAllMessage", &[("count", &pending.to_string())]),
-                i.t_args("queue.removeCount", &[("count", &pending.to_string())]),
+                i.t_args("queue.cancelAllMessage", &[("count", &pending(q).to_string())]),
+                i.t_args("queue.removeCount", &[("count", &pending(q).to_string())]),
             ),
             Pending::Delete(_, count) => (
                 if *count == 1 {
@@ -1062,14 +1272,12 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 i.t("common.delete"),
             ),
         };
-        page = page.children(confirm(
-            s,
-            t,
-            title,
-            message,
-            label,
-            |s| s.downloads.confirm = None,
-            |s| {
+        ConfirmDialog::new("downloads-confirm", title, message, label)
+        .danger()
+        .build(
+            c,
+            &t.kit,
+            |s: &mut State| {
                 let Some(action) = s.downloads.confirm.take() else {
                     return;
                 };
@@ -1079,9 +1287,19 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     Pending::Delete(targets, _) => Command::DeleteDownloaded { targets },
                 });
             },
-        ));
+            |s: &mut State| s.downloads.confirm = None,
+            &mut layer.borrow_mut(),
+        );
+    }
+    let overlays = std::mem::take(&mut *layer.borrow_mut());
+    if !overlays.is_empty() {
+        page = page.children(overlays);
     }
     page
+}
+
+fn pending(q: &DownloadQueue) -> i64 {
+    q.queued + q.failed
 }
 
 #[cfg(test)]
@@ -1271,7 +1489,57 @@ pub(super) mod tests {
         }
         assert_eq!(
             nodes.iter().filter(|e| e["role"] == "progressbar").count(),
-            3
+            4
+        );
+    }
+
+    #[test]
+    fn paused_and_verification_surface_a_queue_banner() {
+        let mut m = sample();
+        m.download_queue.as_mut().unwrap().paused = true;
+        let mut rt = crate::desktop()
+            .with_state(scene(m, "en"))
+            .headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.frame(0.);
+        assert!(rt.find("downloads-status").is_some());
+        assert!(rt.find("downloads-resume").is_some());
+        let mut m = sample();
+        m.sources[0].name = "Northstar".into();
+        m.sources[0].web = Some(grimoire_core::SourceWeb {
+            base_url: "https://example.org".into(),
+            site: "example.org".into(),
+            ..Default::default()
+        });
+        m.downloads.as_mut().unwrap()[0].notice = Some("queue.verify".into());
+        let mut rt = crate::desktop()
+            .with_state(scene(m, "en"))
+            .headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.frame(0.);
+        assert!(rt.find("downloads-verify-banner").is_some());
+        assert!(rt.find("downloads-verify").is_some());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Waiting for Northstar verification"))
+        );
+        let mut m = sample();
+        m.sources[0].name = "Northstar".into();
+        m.sources[0].web = Some(grimoire_core::SourceWeb {
+            base_url: "https://example.org".into(),
+            site: "example.org".into(),
+            ..Default::default()
+        });
+        m.downloads.as_mut().unwrap()[0].notice = Some("queue.limited".into());
+        let mut rt = crate::desktop()
+            .with_state(scene(m, "en"))
+            .headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.frame(0.);
+        assert!(rt.find("downloads-verify-banner").is_none());
+        assert!(rt.find("downloads-verify").is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.contains("limiting requests")))
         );
     }
 
@@ -1294,7 +1562,7 @@ pub(super) mod tests {
             rt.state.downloads.confirm,
             Some(Pending::Delete(_, 1))
         ));
-        rt.click("activity-cancel");
+        rt.click("cancel");
         assert!(rt.state.downloads.confirm.is_none());
     }
 

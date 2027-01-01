@@ -1,13 +1,13 @@
 //! Activity lists use the engine snapshot as backing storage. The projection contains
 //! stable keys and indices only. Rune constructs elements only for the mounted window.
 use crate::State;
-use grimoire_core::{Command, ReaderState, UpdateEntry, ViewName};
+use grimoire_core::{Command, ReaderState, UpdateEntry, UpdateIssueSeverity, ViewName};
 use grimoire_i18n::I18n;
-use grimoire_theme::{BODY, Colors, META, TITLE, Theme, components::*, icons};
+use grimoire_theme::{BODY, CAPTION, Colors, META, TITLE, Theme, components::*, icons};
 use rune::{
-    Align, Direction, El, Image, ImageCache, LocalTime, ScrollSpec, Side, SurfaceFit, col, el,
-    icon, row, text,
+    Direction, El, Image, ImageCache, LocalTime, ScrollSpec, SurfaceFit, col, el, icon, row, text,
 };
+use rune_headless::Button as HeadlessButton;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -77,14 +77,22 @@ impl<T> Item<T> {
     }
 }
 
-pub(super) fn list<T: 'static>(
+/// Virtualized activity list inside the shared centered 960px `PageColumn`.
+pub(super) fn list<T: 'static, F>(
     key: &'static str,
     items: Rc<Vec<Item<T>>>,
-    c: Colors,
-    render: fn(&State, &ReaderState, &Colors, &T) -> El,
-) -> El {
+    theme: &Theme,
+    render: F,
+) -> El
+where
+    F: Fn(&State, &ReaderState, &Theme, &T) -> El + 'static,
+{
     let keys = items.clone();
     let heights = items.clone();
+    let shared = Rc::new(Theme {
+        colors: theme.colors,
+        kit: theme.kit.clone(),
+    });
     let rows = col()
         .key("activity-rows")
         .w_full()
@@ -100,130 +108,20 @@ pub(super) fn list<T: 'static>(
                 col()
                     .h(item.height)
                     .w_full()
-                    .px(24.)
-                    .child(render(s, m, &c, &item.value))
+                    .clip_y()
+                    .child(render(s, m, &shared, &item.value))
             },
         )
         .virtual_row_heights(move |_: &State, n| heights[n].height)
         .virtual_overscan(0.4, 0.2);
+    let column = PageColumn::new().child(rows).build();
     col()
         .key(key)
         .grow(1.)
         .min_h(0.)
-        .scroll(ScrollSpec::default())
-        .child(rows)
-}
-
-pub(super) fn chip(
-    c: &Colors,
-    label: String,
-    selected: bool,
-    click: impl Fn(&mut State, &mut rune::Tx) + 'static,
-) -> El {
-    el().h(32.)
-        .px(12.)
-        .center()
-        .radius(7.)
-        .fill(if selected {
-            c.accent_soft
-        } else {
-            c.bg_surface
-        })
-        .hover_fill(c.row_hover)
-        .role("button")
-        .checked(selected)
-        .label(label.clone())
-        .focusable(true)
-        .on_press(click)
-        .child(
-            text(label)
-                .font(META)
-                .color(if selected { c.accent } else { c.text_secondary }),
-        )
-}
-
-pub(super) fn symbol(
-    c: &Colors,
-    label: String,
-    face: El,
-    click: impl Fn(&mut State) + 'static,
-) -> El {
-    el().size(32., 32.)
-        .radius(6.)
-        .center()
-        .hover_fill(c.row_hover)
-        .role("button")
-        .focusable(true)
-        .label(label)
-        .on_press(click)
-        .child(face)
-}
-
-pub(super) fn more(c: &Colors, label: String, click: impl Fn(&mut State) + 'static) -> El {
-    symbol(
-        c,
-        label,
-        text("⋯")
-            .font(rune::TextStyle::new(21., 600.))
-            .color(c.text_primary),
-        click,
-    )
-}
-
-pub(super) fn menu(c: &Colors, anchor: &str, close: fn(&mut State)) -> El {
-    col()
-        .w(272.)
-        .gap(4.)
-        .padding(8.)
-        .radius(10.)
-        .fill(c.bg_elevated)
-        .anchored(anchor, Side::Bottom, Align::End, 5.)
-        .modal(true, close)
-}
-
-pub(super) fn confirm(
-    s: &State,
-    t: &Theme,
-    title: String,
-    message: String,
-    action: String,
-    close: fn(&mut State),
-    apply: impl Fn(&mut State) + 'static,
-) -> Vec<El> {
-    let mut layer = Vec::new();
-    let actions = row()
         .w_full()
-        .gap(8.)
-        .justify_end()
-        .child(
-            ActionButton::Secondary
-                .build(&t.colors, s.i18n.t("common.cancel"), close)
-                .key("activity-cancel"),
-        )
-        .child(
-            ActionButton::Danger
-                .build(&t.colors, action, apply)
-                .key("activity-confirm"),
-        );
-    ModalDialog::new("activity-dialog", title)
-        .description(message)
-        .fit()
-        .width(422.)
-        .open(true)
-        .close_label(s.i18n.t("common.close"))
-        .on_close(close)
-        .child(actions)
-        .build(&t.kit, &mut layer);
-    layer
-}
-
-pub(super) fn progress(c: &Colors, fraction: f32) -> El {
-    row().h(5.).w_full().radius(3.).fill(c.border_strong).child(
-        el().w_frac(fraction.clamp(0., 1.))
-            .h_full()
-            .radius(3.)
-            .fill(c.accent),
-    )
+        .scroll(ScrollSpec::default())
+        .child(column)
 }
 
 // Fetch only mounted covers, using the generation-scoped proxy. Decoding and
@@ -234,8 +132,8 @@ struct Covers {
     loading: HashSet<String>,
 }
 
-pub(super) fn cover(s: &State, c: &Colors, url: Option<&str>, title: &str) -> El {
-    let tile = el().size(36., 50.).radius(5.).center();
+/// Shared 36×48 `CoverThumb` with the activity feed's mounted-only async cover cache.
+pub(super) fn cover_thumb(s: &State, c: &Colors, url: Option<&str>, title: &str) -> El {
     if let Some((_, Some(image))) = s
         .updates
         .covers
@@ -243,7 +141,10 @@ pub(super) fn cover(s: &State, c: &Colors, url: Option<&str>, title: &str) -> El
         .iter()
         .find(|(k, _)| Some(k.as_str()) == url)
     {
-        return tile.pixels_fit(image.pixels(), SurfaceFit::Fill);
+        return CoverThumb::image(
+            el().size(36., 48.).pixels_fit(image.pixels(), SurfaceFit::Fill),
+        )
+        .build(c);
     }
     let palette = [
         (c.accent_soft, c.accent),
@@ -252,10 +153,22 @@ pub(super) fn cover(s: &State, c: &Colors, url: Option<&str>, title: &str) -> El
         (c.bg_surface_hover, c.text_secondary),
     ];
     let (bg, fg) = palette[title.bytes().map(usize::from).sum::<usize>() % palette.len()];
-    let fallback = tile.fill(bg).child(icon(&icons::BOOK, 26.).color(fg));
+    let fallback = CoverThumb::new(Some(
+        el()
+            .size(36., 48.)
+            .fill(bg)
+            .center()
+            .child(icon(&icons::BOOK_OPEN, 20.).color(fg).a11y_hidden()),
+    ))
+    .build(c);
     let Some(url) = url.filter(|u| !u.is_empty()) else {
         return fallback;
     };
+    let pending = !s.updates.covers.loading.contains(url)
+        && !s.updates.covers.images.iter().any(|(k, _)| k == url);
+    if !pending {
+        return fallback;
+    }
     let url = url.to_owned();
     fallback
         .key(format!("cover-{url}"))
@@ -275,7 +188,7 @@ pub(super) fn cover(s: &State, c: &Colors, url: Option<&str>, title: &str) -> El
                     let bytes = proxy.get(&raw).await.ok()?;
                     tokio::task::spawn_blocking(move || {
                         let cache = ImageCache::new(Arc::new(|| {}));
-                        let img = cache.load_resized(bytes, [36., 50.], 2., SurfaceFit::Fill);
+                        let img = cache.load_resized(bytes, [36., 48.], 2., SurfaceFit::Fill);
                         img.wait().ok()?;
                         Some(img)
                     })
@@ -346,9 +259,12 @@ fn subscribed(b: &grimoire_core::SavedBook) -> bool {
 
 enum Row {
     Date(i64),
+    Header {
+        index: usize,
+        group: Vec<usize>,
+    },
     Chapter {
         index: usize,
-        group: Option<Vec<usize>>,
     },
     Toggle(String, usize),
     Issue(usize),
@@ -411,22 +327,25 @@ fn project(m: &ReaderState, u: &Updates) -> Feed {
         let expanded = u.expanded.contains(&key);
         let count = indices.len();
         let limit = if expanded { count } else { count.min(3) };
-        let start = rows.len();
-        for (n, &index) in indices[..limit].iter().enumerate() {
+        rows.push(Item::new(
+            format!("update-header-{key}"),
+            56.,
+            Row::Header {
+                index: indices[0],
+                group: indices.clone(),
+            },
+        ));
+        for &index in &indices[..limit] {
             rows.push(Item::new(
                 format!("update-{}", m.updates[index].id),
-                if n == 0 { 68. } else { 36. },
-                Row::Chapter { index, group: None },
+                40.,
+                Row::Chapter { index },
             ));
         }
-        rows[start].value = Row::Chapter {
-            index: indices[0],
-            group: Some(indices),
-        };
         if count > 3 {
             rows.push(Item::new(
                 format!("updates-toggle-{key}"),
-                36.,
+                32.,
                 Row::Toggle(key, count - 3),
             ));
         }
@@ -457,161 +376,186 @@ fn open(s: &mut State, source_id: &str, novel_url: &str) {
     });
 }
 
-fn chapter(s: &State, m: &ReaderState, c: &Colors, e: &UpdateEntry, group: Option<&[usize]>) -> El {
+fn header_row(
+    s: &State,
+    m: &ReaderState,
+    c: &Colors,
+    e: &UpdateEntry,
+    group: &[usize],
+) -> El {
     let i = &s.i18n;
     let id = e.id;
-    let can_read = !e.locked && (!m.offline || e.downloaded);
-    let mut line = row()
-        .w_full()
+    let source = e.source_id.clone();
+    let url = e.novel_url.clone();
+    let cover = cover_thumb(s, c, e.thumbnail_url.as_deref(), &e.novel_title);
+    let face = row()
+        .min_w(0.)
         .h_full()
+        .gap(10.)
         .center_y()
-        .px(10.)
-        .gap(12.)
-        .radius(8.)
-        .hover_fill(c.row_hover);
-    let mut labels = col().min_w(0.).grow(1.).gap(3.);
-    if let Some(group) = group {
-        let source = e.source_id.clone();
-        let url = e.novel_url.clone();
-        let go = move |s: &mut State| open(s, &source, &url);
-        labels = labels.child(
-            row()
-                .gap(10.)
-                .center_y()
-                .w_full()
-                .role("button")
-                .focusable(true)
-                .label(e.novel_title.clone())
-                .on_press(go)
-                .key(format!("updates-book-{id}"))
-                .child(cover(s, c, e.thumbnail_url.as_deref(), &e.novel_title).size(26., 36.))
-                .child(
-                    text(e.novel_title.clone())
-                        .dir(Direction::Auto)
-                        .font(TITLE)
-                        .color(c.text_primary)
-                        .min_w(0.)
-                        .grow(1.)
-                        .truncate(),
-                ),
+        .child(cover)
+        .child(
+            text(e.novel_title.clone())
+                .dir(Direction::Auto)
+                .font(TITLE)
+                .color(c.text_primary)
+                .min_w(0.)
+                .grow(1.)
+                .truncate(),
         );
-        let mut actions = row().gap(4.);
-        let downloadable: Vec<_> = group
-            .iter()
-            .map(|&n| &m.updates[n])
-            .filter(|a| !a.locked && !a.downloaded)
-            .map(|a| a.id)
-            .collect();
-        let unread: Vec<_> = group
-            .iter()
-            .map(|&n| &m.updates[n])
-            .filter(|a| !a.locked && !a.read)
-            .map(|a| a.id)
-            .collect();
-        if downloadable.len() > 1 {
-            actions = actions.child(
-                ActionButton::Ghost
-                    .build(c, i.t("updates.downloadAll"), move |s: &mut State| {
-                        s.send(Command::DownloadUpdates {
-                            ids: downloadable.clone(),
-                        })
+    let book = HeadlessButton::new(face)
+        .label(e.novel_title.clone())
+        .on_press(move |s: &mut State| open(s, &source, &url))
+        .build()
+        .key(format!("updates-book-{id}"));
+    let downloadable: Vec<_> = group
+        .iter()
+        .map(|&n| &m.updates[n])
+        .filter(|a| !a.locked && !a.downloaded)
+        .map(|a| a.id)
+        .collect();
+    let unread: Vec<_> = group
+        .iter()
+        .map(|&n| &m.updates[n])
+        .filter(|a| !a.locked && !a.read)
+        .map(|a| a.id)
+        .collect();
+    let mut actions = row().shrink().gap(4.).center_y();
+    if downloadable.len() > 1 {
+        actions = actions.child(
+            IconButton::new(&icons::DOWNLOADS, i.t("updates.downloadAll"))
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Sm)
+                .tooltip(i.t("updates.downloadAll"))
+                .disabled(m.offline || m.busy)
+                .key(format!("updates-download-all-{id}"))
+                .build(c, move |s: &mut State| {
+                    s.send(Command::DownloadUpdates {
+                        ids: downloadable.clone(),
                     })
-                    .disabled(m.offline || m.busy),
-            );
-        }
-        if unread.len() > 1 {
-            actions = actions.child(ActionButton::Ghost.build(
-                c,
-                i.t("updates.markAllReadShort"),
-                move |s: &mut State| {
+                }),
+        );
+    }
+    if unread.len() > 1 {
+        actions = actions.child(
+            IconButton::new(&icons::CHECK_CIRCLE, i.t("updates.markAllReadShort"))
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Sm)
+                .tooltip(i.t("updates.markAllReadShort"))
+                .key(format!("updates-read-all-{id}"))
+                .build(c, move |s: &mut State| {
                     s.send(Command::MarkUpdatesRead {
                         ids: unread.clone(),
                         read: true,
                     })
-                },
-            ));
-        }
-        line = line
-            .child(labels.child(chapter_link(c, e, can_read, i)))
-            .child(actions);
-    } else {
-        line = line
-            .child(el().w(36.))
-            .child(labels.child(chapter_link(c, e, can_read, i)));
-    }
-    if e.locked || e.unlocked {
-        line = line.child(
-            text(i.t(if e.locked {
-                "updates.locked"
-            } else {
-                "updates.unlocked"
-            }))
-            .font(META)
-            .color(c.warn),
+                }),
         );
     }
-    if e.downloaded {
-        line = line.child(text(i.t("updates.saved")).font(META).color(c.text_muted));
-    } else if !e.locked {
-        line = line.child(
-            symbol(
-                c,
-                i.t("updates.download"),
-                icon(&icons::DOWNLOADS, 18.).color(c.accent),
-                move |s| s.send(Command::DownloadUpdates { ids: vec![id] }),
-            )
-            .key(format!("updates-download-{id}"))
-            .disabled(m.offline || m.busy),
-        );
-    }
-    line.child(
-        more(c, i.t("updates.moreActions"), move |s| {
-            s.updates.entry = Some(id)
-        })
-        .key(format!("updates-more-{id}")),
-    )
+    row()
+        .h_full()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .px(10.)
+        .radius(6.)
+        .hover_fill(c.row_hover)
+        .child(book)
+        .child(el().grow(1.))
+        .child(actions)
 }
 
-fn chapter_link(c: &Colors, e: &UpdateEntry, enabled: bool, i: &grimoire_i18n::I18n) -> El {
-    let id = e.id;
-    let chapter = chapter_name(&e.chapter_name, Some(e.chapter_number));
-    let status = i.t(if e.read {
-        "detail.chapterRead"
-    } else {
-        "detail.filterUnread"
-    });
-    let marker = if e.read { "✓" } else { "●" };
-    text(format!("{marker} {chapter}"))
-        .label(format!("{status} · {chapter}"))
-        .dir(Direction::Auto)
-        .font(BODY)
-        .truncate()
-        .color(if !enabled || e.read {
-            c.text_muted
-        } else {
-            c.text_primary
-        })
-        .key(format!("updates-read-{id}"))
-        .role("button")
-        .focusable(enabled)
-        .disabled(!enabled)
-        .on_press(move |s: &mut State| s.send(Command::ReadUpdate { id }))
-}
-
-fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
+fn chapter_row(s: &State, m: &ReaderState, t: &Theme, e: &UpdateEntry) -> El {
     let i = &s.i18n;
+    let c = &t.colors;
+    let id = e.id;
+    let can_read = !e.locked && (!m.offline || e.downloaded);
+    let chapter = chapter_name(&e.chapter_name, Some(e.chapter_number));
+    let mut trailing = row().shrink().gap(8.).center_y();
+    if !e.read && !e.locked {
+        trailing = trailing.child(
+            el()
+                .size(6., 6.)
+                .radius(3.)
+                .fill(c.accent)
+                .help(i.t("detail.filterUnread")),
+        );
+    }
+    if e.read {
+        trailing = trailing.child(
+            icon(&icons::CHECK, 15.)
+                .color(c.text_muted)
+                .help(i.t("detail.chapterRead")),
+        );
+    }
+    if e.locked {
+        trailing = trailing.child(Badge::new(i.t("updates.locked")).tone(BadgeTone::Gold).build(c));
+    } else if e.unlocked {
+        trailing = trailing.child(
+            Badge::new(i.t("updates.unlocked"))
+                .tone(BadgeTone::Gold)
+                .build(c),
+        );
+    }
+    let saved = if e.downloaded {
+        trailing = trailing.child(
+            icon(&icons::CHECK_CIRCLE, 15.)
+                .color(c.success)
+                .help(i.t("updates.saved")),
+        );
+        true
+    } else {
+        false
+    };
+    if !e.locked && !saved {
+        trailing = trailing.child(
+            IconButton::new(&icons::DOWNLOADS, i.t("updates.download"))
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Sm)
+                .tooltip(i.t("updates.download"))
+                .disabled(m.offline || m.busy)
+                .key(format!("updates-download-{id}"))
+                .build(c, move |s: &mut State| {
+                    s.send(Command::DownloadUpdates { ids: vec![id] })
+                }),
+        );
+    }
+    let trigger = IconButton::new(&icons::MORE, i.t("updates.moreActions"))
+        .variant(IconButtonKind::Ghost)
+        .size(ActionSize::Sm)
+        .tooltip(i.t("updates.moreActions"))
+        .key(format!("updates-more-{id}"))
+        .build(c, move |s: &mut State| {
+            s.updates.entry = if s.updates.entry == Some(id) {
+                None
+            } else {
+                Some(id)
+            }
+        });
+    trailing = trailing.child(
+        row()
+            .key(format!("updates-entry-{id}-trigger"))
+            .child(trigger),
+    );
+    let full_title = chapter.clone();
+    let row = ListRow::new(chapter)
+        .height(40.)
+        .leading(el().w(48.))
+        .trailing(trailing);
+    let built = if can_read {
+        row.build_button(c, move |s: &mut State| s.send(Command::ReadUpdate { id }))
+    } else {
+        row.build(c)
+    };
+    built.help(full_title)
+}
+
+fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {
+    let i = &s.i18n;
+    let c = &t.colors;
     match item {
-        Row::Date(date) => row()
-            .h_full()
-            .center_y()
-            .gap(12.)
-            .child(
-                text(day_label(i, *date))
-                    .font(TITLE)
-                    .color(c.text_secondary),
-            )
-            .child(el().h(1.).grow(1.).fill(c.border_hairline)),
-        Row::Chapter { index, group } => chapter(s, m, c, &m.updates[*index], group.as_deref()),
+        Row::Date(date) => DayGroupHeader::new(day_label(i, *date)).build(c),
+        Row::Header { index, group } => header_row(s, m, c, &m.updates[*index], group),
+        Row::Chapter { index } => chapter_row(s, m, t, &m.updates[*index]),
         Row::Toggle(key, n) => {
             let label = if s.updates.expanded.contains(key) {
                 i.t("updates.showFewer")
@@ -619,16 +563,16 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                 i.t_args("updates.showMore", &[("count", &n.to_string())])
             };
             let key = key.clone();
-            row().child(el().w(44.)).child(ActionButton::Ghost.build(
-                c,
-                label,
-                move |s: &mut State| {
-                    if !s.updates.expanded.remove(&key) {
-                        s.updates.expanded.insert(key.clone());
-                    }
-                    s.updates.invalidate();
-                },
-            ))
+            row().px(58.).child(
+                ActionButton::Ghost
+                    .sm()
+                    .build(c, label, move |s: &mut State| {
+                        if !s.updates.expanded.remove(&key) {
+                            s.updates.expanded.insert(key.clone());
+                        }
+                        s.updates.invalidate();
+                    }),
+            )
         }
         Row::Issue(index) => {
             let e = &m.update_issues[*index];
@@ -645,34 +589,51 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
             };
             let source_id = e.source_id.clone();
             let novel_url = e.novel_url.clone();
+            let is_error = e.severity == UpdateIssueSeverity::Error;
+            let (glyph, tone) = if is_error {
+                (&icons::ALERT_CIRCLE, c.danger)
+            } else {
+                (&icons::ALERT_TRIANGLE, c.warn)
+            };
+            let labels = col()
+                .grow(1.)
+                .min_w(0.)
+                .child(
+                    text(e.novel_title.clone())
+                        .dir(Direction::Auto)
+                        .truncate()
+                        .font(TITLE)
+                        .color(c.text_primary),
+                )
+                .child(
+                    text(e.message.clone())
+                        .wrap()
+                        .wrap_anywhere()
+                        .max_lines(2)
+                        .help(e.message.clone())
+                        .font(META)
+                        .color(tone),
+                );
             row()
                 .h_full()
+                .w_full()
                 .center_y()
                 .gap(10.)
-                .child(icon(&icons::ALERT, 20.).color(c.warn))
+                .px(10.)
+                .radius(6.)
+                .hover_fill(c.row_hover)
+                .child(icon(glyph, 18.).color(tone).a11y_hidden())
                 .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
+                    HeadlessButton::new(labels)
+                        .label(e.novel_title.clone())
                         .on_press(go)
-                        .role("button")
-                        .focusable(true)
-                        .child(
-                            text(e.novel_title.clone())
-                                .dir(Direction::Auto)
-                                .truncate()
-                                .font(TITLE)
-                                .color(c.text_primary),
-                        )
-                        .child(
-                            text(e.message.clone())
-                                .truncate()
-                                .font(META)
-                                .color(c.text_secondary),
-                        ),
+                        .build()
+                        .grow(1.)
+                        .min_w(0.),
                 )
                 .child(
                     ActionButton::Secondary
+                        .sm()
                         .build(
                             c,
                             i.t(if e.retrying {
@@ -684,16 +645,18 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                         )
                         .disabled(e.retrying || m.offline),
                 )
-                .child(ActionButton::Ghost.build(
-                    c,
-                    i.t("updates.dismiss"),
-                    move |s: &mut State| {
-                        s.send(Command::DismissUpdateIssue {
-                            source_id: source_id.clone(),
-                            novel_url: novel_url.clone(),
-                        })
-                    },
-                ))
+                .child(
+                    IconButton::new(&icons::CLOSE, i.t("updates.dismiss"))
+                        .variant(IconButtonKind::Ghost)
+                        .size(ActionSize::Sm)
+                        .tooltip(i.t("updates.dismiss"))
+                        .build(c, move |s: &mut State| {
+                            s.send(Command::DismissUpdateIssue {
+                                source_id: source_id.clone(),
+                                novel_url: novel_url.clone(),
+                            })
+                        }),
+                )
         }
     }
 }
@@ -701,48 +664,40 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
 fn toolbar(s: &State, m: &ReaderState, c: &Colors, feed: &Feed) -> El {
     let i = &s.i18n;
     let u = &s.updates;
-    let mut bar = row().px(24.).gap(6.).center_y().pb(10.).flex_wrap();
+    let mut bar = PageToolbar::new();
     if !m.update_issues.is_empty() {
-        for issues in [false, true] {
-            let label = if issues {
-                format!("{}  {}", i.t("updates.issues"), m.update_issues.len())
-            } else {
-                i.t("updates.title")
-            };
-            bar = bar.child(
-                chip(c, label, u.issues == issues, move |s, _| {
-                    s.updates.issues = issues
-                })
-                .key(if issues {
-                    "updates-issues"
-                } else {
-                    "updates-feed"
-                }),
-            );
-        }
+        let labels = [
+            i.t("updates.title"),
+            format!("{} {}", i.t("updates.issues"), m.update_issues.len()),
+        ];
+        let selected = usize::from(u.issues);
+        bar = bar.child(
+            SegmentedTabs::new(&labels, Some(selected))
+                .key("updates-tabs")
+                .build(c, move |s: &mut State, index| s.updates.issues = index == 1),
+        );
     }
     if !u.issues && !m.updates.is_empty() {
         bar = bar.child(
-            chip(c, i.t("library.filterUnread"), u.unread, |s, tx| {
-                s.updates.unread = !s.updates.unread;
-                s.updates.invalidate();
-                tx.scroll_to_instant("updates-list", 0., 0.);
-            })
-            .key("updates-unread"),
+            FilterChip::new(i.t("library.filterUnread"))
+                .active(u.unread)
+                .key("updates-unread")
+                .build(c, |s: &mut State, tx: &mut rune::Tx| {
+                    s.updates.unread = !s.updates.unread;
+                    s.updates.invalidate();
+                    tx.scroll_to_instant("updates-list", 0., 0.);
+                }),
         );
         if feed.subscriptions {
             bar = bar.child(
-                chip(
-                    c,
-                    i.t("library.filterNotifications"),
-                    u.subscribed,
-                    |s, tx| {
+                FilterChip::new(i.t("library.filterNotifications"))
+                    .active(u.subscribed)
+                    .key("updates-subscribed")
+                    .build(c, |s: &mut State, tx: &mut rune::Tx| {
                         s.updates.subscribed = !s.updates.subscribed;
                         s.updates.invalidate();
                         tx.scroll_to_instant("updates-list", 0., 0.);
-                    },
-                )
-                .key("updates-subscribed"),
+                    }),
             );
         }
     }
@@ -756,21 +711,88 @@ fn toolbar(s: &State, m: &ReaderState, c: &Colors, feed: &Feed) -> El {
         } else {
             "updates.lastUpdated"
         });
+        let color = if last.failed {
+            c.danger
+        } else {
+            c.text_secondary
+        };
         bar = bar.child(el().grow(1.)).child(
-            text(format!(
-                "{label}  {} · {}",
-                day_label(i, day(last.finished_at)),
-                time(last.finished_at)
-            ))
-            .font(META)
-            .color(if last.failed {
-                c.danger
-            } else {
-                c.text_secondary
-            }),
+            MetaRow::new()
+                .gap(10.)
+                .item(text(label).font(CAPTION).color(color))
+                .item(
+                    text(day_label(i, day(last.finished_at)))
+                        .font(CAPTION)
+                        .color(c.text_secondary),
+                )
+                .item(text(time(last.finished_at)).font(CAPTION).color(c.text_secondary))
+                .build(),
         );
     }
-    bar
+    bar.build()
+}
+
+fn library_progress(s: &State, m: &ReaderState, c: &Colors) -> Option<El> {
+    let p = m.library_update.as_ref()?;
+    let i = &s.i18n;
+    let label = match (p.downloading, p.current.as_deref()) {
+        (true, Some(title)) => i.t_args("libraryUpdate.downloadingNewNamed", &[("title", title)]),
+        (false, Some(title)) => i.t_args("libraryUpdate.checking", &[("title", title)]),
+        (true, None) => i.t("libraryUpdate.downloadingNew"),
+        _ => i.t("libraryUpdate.updating"),
+    };
+    let count = if p.total > 0 {
+        format!("{} / {}", p.done, p.total)
+    } else {
+        i.t("libraryUpdate.starting")
+    };
+    let fraction = if p.total > 0 {
+        p.done as f32 / p.total as f32
+    } else {
+        0.
+    };
+    Some(
+        PageColumn::new().child(
+            Card::new()
+                .key("updates-progress")
+                .padding(12.)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(12.)
+                        .center_y()
+                        .child(icon(&icons::UPDATES, 18.).color(c.accent).a11y_hidden())
+                        .child(
+                            col()
+                                .min_w(0.)
+                                .grow(1.)
+                                .gap(6.)
+                                .child(text(label).truncate().font(BODY).color(c.text_primary))
+                                .child(
+                                    ProgressBar::determinate(fraction)
+                                        .label(i.t("nav.updates"))
+                                        .build(c),
+                                ),
+                        )
+                        .child(
+                            text(count)
+                                .font(META)
+                                .dir(Direction::Ltr)
+                                .color(c.text_secondary),
+                        )
+                        .child(
+                            ActionButton::Ghost
+                                .sm()
+                                .build(c, i.t("common.cancel"), |s: &mut State| {
+                                    s.send(Command::CancelLibraryUpdate)
+                                })
+                                .key("updates-cancel"),
+                        ),
+                )
+                .build(c),
+        )
+        .build(),
+    )
 }
 
 pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
@@ -812,64 +834,45 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 .disabled(m.offline || m.library.is_empty()),
         );
     }
+    let mut layer = Vec::new();
     if issues || !m.updates.is_empty() {
-        actions = actions.child(
-            more(c, i.t("updates.moreActions"), |s| s.updates.menu = true).key("updates-more"),
-        );
+        let trigger = IconButton::new(&icons::MORE, i.t("updates.moreActions"))
+            .variant(IconButtonKind::Ghost)
+            .tooltip(i.t("updates.moreActions"))
+            .key("updates-more")
+            .build(c, |s: &mut State| s.updates.menu = !s.updates.menu);
+        let menu = Menu::new("updates-more-menu")
+            .label(i.t("updates.moreActions"))
+            .trigger(trigger)
+            .open(u.menu)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.updates.menu = false)
+            .item(
+                MenuItem::new(i.t(if issues {
+                    "updates.dismissAllIssues"
+                } else {
+                    "updates.clear"
+                }))
+                .key("updates-clear")
+                .danger(true)
+                .on_select(|s: &mut State| {
+                    s.updates.menu = false;
+                    s.updates.clear = true;
+                }),
+            );
+        actions = actions.child(menu.build(&t.kit, &mut layer));
     }
     let mut page = col()
         .grow(1.)
         .min_h(0.)
-        .child(SectionHeader::build(c, i.t("updates.title"), actions))
+        .child(
+            PageHeader::new(i.t("updates.title"))
+                .actions(actions)
+                .build(c),
+        )
         .child(toolbar(s, m, c, &feed));
-    if let Some(p) = &m.library_update {
-        let label = match (p.downloading, p.current.as_deref()) {
-            (true, Some(title)) => {
-                i.t_args("libraryUpdate.downloadingNewNamed", &[("title", title)])
-            }
-            (false, Some(title)) => i.t_args("libraryUpdate.checking", &[("title", title)]),
-            (true, None) => i.t("libraryUpdate.downloadingNew"),
-            _ => i.t("libraryUpdate.updating"),
-        };
-        let count = if p.total > 0 {
-            format!("{} / {}", p.done, p.total)
-        } else {
-            i.t("libraryUpdate.starting")
-        };
-        page = page.child(
-            col().px(24.).pb(8.).child(
-                row()
-                    .key("updates-progress")
-                    .role("status")
-                    .padding(12.)
-                    .gap(12.)
-                    .center_y()
-                    .radius(8.)
-                    .fill(c.bg_surface)
-                    .child(icon(&icons::UPDATES, 20.).color(c.accent))
-                    .child(
-                        col()
-                            .min_w(0.)
-                            .grow(1.)
-                            .gap(6.)
-                            .child(text(label).truncate().font(BODY).color(c.text_primary))
-                            .child(progress(c, p.done as f32 / p.total.max(1) as f32)),
-                    )
-                    .child(
-                        text(count)
-                            .font(META)
-                            .dir(Direction::Ltr)
-                            .color(c.text_secondary),
-                    )
-                    .child(
-                        ActionButton::Ghost
-                            .build(c, i.t("common.cancel"), |s: &mut State| {
-                                s.send(Command::CancelLibraryUpdate)
-                            })
-                            .key("updates-cancel"),
-                    ),
-            ),
-        );
+    if let Some(progress) = library_progress(s, m, c) {
+        page = page.child(progress);
     }
     if issues {
         let rows = m
@@ -877,105 +880,87 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
             .iter()
             .enumerate()
             .map(|(n, e)| {
+                let height = if e.message.chars().count() > 64 {
+                    76.
+                } else {
+                    56.
+                };
                 Item::new(
                     format!("issue-{}:{}", e.source_id, e.novel_url),
-                    64.,
+                    height,
                     Row::Issue(n),
                 )
             })
             .collect();
-        page = page.child(list("updates-problems", Rc::new(rows), *c, render));
+        page = page.child(list("updates-problems", Rc::new(rows), t, render));
     } else if feed.rows.is_empty() {
         let filtered = !m.updates.is_empty();
-        page = page.child(
-            EmptyState {
-                illustration: icon(&icons::UPDATES, 48.).color(c.accent),
-                title: i.t(if !filtered {
-                    "updates.noneYet"
-                } else if u.unread {
-                    "updates.caughtUp"
-                } else {
-                    "browse.noResults"
-                }),
-                detail: if m.library.is_empty() {
-                    Some(i.t("updates.emptyNoLibrary"))
-                } else {
-                    None
-                },
-                actions: if filtered {
-                    ActionButton::Secondary
-                        .build(c, i.t("common.clearFilters"), |s: &mut State| {
-                            s.updates.unread = false;
-                            s.updates.subscribed = false;
-                            s.updates.invalidate();
-                        })
-                        .key("updates-reset")
-                } else {
-                    el()
-                },
-                secondary: None,
-            }
-            .build(c),
+        let mut empty = EmptyState::new(
+            &icons::UPDATES,
+            c,
+            i.t(if !filtered {
+                "updates.noneYet"
+            } else if u.unread {
+                "updates.caughtUp"
+            } else {
+                "browse.noResults"
+            }),
         );
+        if m.library.is_empty() {
+            empty = empty.detail(i.t("updates.emptyNoLibrary"));
+        }
+        if filtered {
+            empty = empty.actions(
+                ActionButton::Secondary
+                    .build(c, i.t("common.clearFilters"), |s: &mut State| {
+                        s.updates.unread = false;
+                        s.updates.subscribed = false;
+                        s.updates.invalidate();
+                    })
+                    .key("updates-reset"),
+            );
+        }
+        page = page.child(empty.build(c));
     } else {
-        page = page.child(list("updates-list", feed.rows.clone(), *c, render));
-    }
-    if u.menu {
-        page = page.child(
-            menu(c, "updates-more", |s| s.updates.close()).child(
-                ActionButton::Ghost
-                    .build(
-                        c,
-                        i.t(if issues {
-                            "updates.dismissAllIssues"
-                        } else {
-                            "updates.clear"
-                        }),
-                        |s: &mut State| {
-                            s.updates.menu = false;
-                            s.updates.clear = true;
-                        },
-                    )
-                    .key("updates-clear"),
-            ),
-        );
+        let rows = feed.rows.clone();
+        page = page.child(list("updates-list", rows, t, render));
     }
     if let Some(id) = u.entry
         && let Some(e) = m.updates.iter().find(|e| e.id == id)
     {
-        let mut popup = menu(c, &format!("updates-more-{id}"), |s| s.updates.close());
+        let mut menu = Menu::new(format!("updates-entry-{id}"))
+            .label(i.t("updates.moreActions"))
+            .open(true)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.updates.close());
         if !e.locked {
             let read = !e.read;
-            popup = popup.child(
-                ActionButton::Ghost
-                    .build(
-                        c,
-                        i.t(if read {
-                            "updates.markRead"
-                        } else {
-                            "updates.markUnread"
-                        }),
-                        move |s: &mut State| {
-                            s.updates.close();
-                            s.send(Command::MarkUpdatesRead {
-                                ids: vec![id],
-                                read,
-                            })
-                        },
-                    )
-                    .key("updates-mark"),
+            menu = menu.item(
+                MenuItem::new(i.t(if read {
+                    "updates.markRead"
+                } else {
+                    "updates.markUnread"
+                }))
+                .key("updates-mark")
+                .on_select(move |s: &mut State| {
+                    s.updates.close();
+                    s.send(Command::MarkUpdatesRead {
+                        ids: vec![id],
+                        read,
+                    })
+                }),
             );
         }
-        page = page.child(
-            popup.child(
-                ActionButton::Ghost
-                    .build(c, i.t("updates.removeFromList"), move |s: &mut State| {
-                        s.updates.close();
-                        s.send(Command::RemoveUpdates { ids: vec![id] })
-                    })
-                    .key("updates-remove"),
-            ),
+        menu = menu.item(
+            MenuItem::new(i.t("updates.removeFromList"))
+                .key("updates-remove")
+                .danger(true)
+                .on_select(move |s: &mut State| {
+                    s.updates.close();
+                    s.send(Command::RemoveUpdates { ids: vec![id] })
+                }),
         );
+        menu.build_overlay(&t.kit, &mut layer);
     }
     if u.clear {
         let (title, msg, action) = if issues {
@@ -987,14 +972,17 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         } else {
             ("updates.clearTitle", "updates.clearMessage", "common.clear")
         };
-        page = page.children(confirm(
-            s,
-            t,
+        ConfirmDialog::new(
+            "updates-clear-dialog",
             i.t(title),
             i.t(msg),
             i.t(action),
-            |s| s.updates.close(),
-            move |s| {
+        )
+        .danger()
+        .build(
+            c,
+            &t.kit,
+            move |s: &mut State| {
                 s.updates.close();
                 s.send(if issues {
                     Command::ClearUpdateIssues
@@ -1002,7 +990,12 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     Command::ClearUpdates
                 })
             },
-        ));
+            |s: &mut State| s.updates.close(),
+            &mut layer,
+        );
+    }
+    if !layer.is_empty() {
+        page = page.children(layer);
     }
     page
 }
@@ -1061,7 +1054,7 @@ pub(super) mod tests {
                 let body = crate::views::view(s, cx);
                 if s.route == grimoire_core::Route::Updates && !s.i18n.is_rtl() {
                     body.on_mount(|_: &mut State, tx| {
-                        tx.scroll_to_instant("updates-list", 0., 850. * (44. + 6. * 68.))
+                        tx.scroll_to_instant("updates-list", 0., 850. * (44. + 6. * (56. + 40.)))
                     })
                 } else {
                     body
@@ -1200,6 +1193,36 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn row_overflow_menu_opens_for_the_clicked_update() {
+        let mut rt = crate::desktop()
+            .with_state(scene(sample(false), "en"))
+            .headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.frame(0.);
+        rt.click("updates-more-0");
+        rt.frame(0.);
+        assert!(rt.find("updates-remove").is_some());
+        assert!(rt.find("updates-mark").is_some());
+        rt.click("updates-remove");
+        rt.frame(0.);
+        assert!(rt.state.updates.entry.is_none());
+    }
+
+    #[test]
+    fn clear_menu_opens_confirmation_after_menu_closes() {
+        let mut rt = crate::desktop()
+            .with_state(scene(sample(false), "en"))
+            .headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.frame(0.);
+        rt.click("updates-more");
+        rt.frame(0.);
+        rt.click("updates-clear");
+        rt.frame(0.);
+        assert!(rt.state.updates.clear);
+        assert!(rt.find("updates-clear-dialog-dialog").is_some());
+        assert!(rt.find("confirm").is_some());
+    }
+
+    #[test]
     fn filters_intersect_and_bulk_actions_exclude_locked() {
         let mut m = sample(false);
         m.updates.truncate(24);
@@ -1214,7 +1237,7 @@ pub(super) mod tests {
         let model = rt.state.startup.state.as_ref().unwrap();
         let filtered = feed(&rt.state, model);
         assert_eq!(filtered.unread, [12, 18]);
-        assert_eq!(filtered.rows.len(), 6);
+        assert_eq!(filtered.rows.len(), 9);
     }
 
     #[test]
@@ -1226,11 +1249,11 @@ pub(super) mod tests {
         }
         let mut u = Updates::default();
         let rows = project(&m, &u).rows;
-        assert_eq!(rows.len(), 10);
-        let Row::Toggle(key, 3) = &rows[4].value else {
+        assert_eq!(rows.len(), 12);
+        let Row::Toggle(key, 3) = &rows[5].value else {
             panic!()
         };
         u.expanded.insert(key.clone());
-        assert_eq!(project(&m, &u).rows.len(), 13);
+        assert_eq!(project(&m, &u).rows.len(), 15);
     }
 }

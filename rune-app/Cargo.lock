@@ -1210,6 +1210,7 @@ name = "grimoire-reader"
 version = "0.0.1"
 dependencies = [
  "grimoire-i18n",
+ "grimoire-theme",
  "rune",
  "scraper",
  "serde",

@@ -1,12 +1,10 @@
 //! Reading history belongs to the engine. Browsing history is a bounded,
 //! persistent Browse list of non-library visits, never recorded in Incognito.
-use super::updates::{
-    Item, chapter_name, chip, confirm, cover, day, day_label, list, menu, more, symbol, time,
-};
+use super::updates::{Item, chapter_name, cover_thumb, day, day_label, list, time};
 use crate::State;
 use grimoire_core::{Command, HistoryEntry, ReaderState, SavedBook, ViewName};
-use grimoire_theme::{BODY, Colors, META, TITLE, Theme, components::*, icons};
-use rune::{Direction, El, TextEdit, col, el, icon, row, text};
+use grimoire_theme::{CAPTION, META, Theme, components::*, icons};
+use rune::{El, TextEdit, col, row, text};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -21,6 +19,7 @@ pub(crate) struct History {
     collapsed: HashSet<i64>,
     query: TextEdit,
     menu: bool,
+    entry: Option<String>,
     pub(crate) confirm: bool,
     reading: RefCell<Option<ReadingRows>>,
 }
@@ -29,6 +28,7 @@ impl History {
     pub(crate) fn receive(&mut self, m: &ReaderState) {
         if m.view != ViewName::History {
             self.menu = false;
+            self.entry = None;
             self.confirm = false;
         }
     }
@@ -112,13 +112,13 @@ fn project(h: &History, m: &ReaderState, visits: &[Visit]) -> (Vec<Item<Row>>, b
         if previous != Some(date) {
             rows.push(Item::new(
                 format!("history-day-{date}"),
-                46.,
+                44.,
                 Row::Day(date),
             ));
             previous = Some(date);
         }
         if !h.collapsed.contains(&date) {
-            rows.push(Item::new(key, 68., value));
+            rows.push(Item::new(key, 64., value));
         }
     };
     let mut any = false;
@@ -161,175 +161,138 @@ fn project(h: &History, m: &ReaderState, visits: &[Visit]) -> (Vec<Item<Row>>, b
     (rows, any)
 }
 
-fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
+fn resume_command(id: i64, fallback: bool) -> Command {
+    if fallback {
+        Command::OpenHistoryBook { id }
+    } else {
+        Command::ReadHistory { id }
+    }
+}
+
+
+fn menu_trigger(
+    s: &State,
+    c: &grimoire_theme::Colors,
+    key: &str,
+    menu_id: &str,
+    title: &str,
+) -> El {
+    let more_label = s
+        .i18n
+        .t_args("common.actionsFor", &[("name", title)]);
+    let trigger = IconButton::new(&icons::MORE, more_label.clone())
+        .variant(IconButtonKind::Ghost)
+        .size(ActionSize::Sm)
+        .tooltip(more_label)
+        .key(format!("history-more-{key}"))
+        .build(c, {
+            let menu_id = menu_id.to_owned();
+            move |s: &mut State| {
+                s.history.entry = if s.history.entry.as_deref() == Some(&menu_id) {
+                    None
+                } else {
+                    Some(menu_id.clone())
+                }
+            }
+        });
+    row()
+        .key(format!("history-menu-{menu_id}-trigger"))
+        .child(trigger)
+}
+
+fn render(s: &State, m: &ReaderState, t: &Theme, item: &Row) -> El {
     let i = &s.i18n;
-    let (title, detail, thumbnail, at, key, open, remove) = match *item {
+    let c = &t.colors;
+    match *item {
         Row::Day(date) => {
             let collapsed = s.history.collapsed.contains(&date);
-            return row()
-                .h_full()
-                .gap(10.)
-                .center_y()
-                .child(
-                    row()
-                        .gap(8.)
-                        .center_y()
-                        .role("button")
-                        .focusable(true)
-                        .key(format!("history-fold-{date}"))
-                        .child(text(day_label(i, date)).font(TITLE).color(c.text_primary))
-                        .child(
-                            text(if collapsed { "+" } else { "−" })
-                                .font(TITLE)
-                                .color(c.text_secondary),
-                        )
-                        .on_press(move |s: &mut State| {
-                            if !s.history.collapsed.remove(&date) {
-                                s.history.collapsed.insert(date);
-                            }
-                        }),
-                )
-                .child(el().h(1.).grow(1.).fill(c.border_hairline));
+            DayGroupHeader::new(day_label(i, date))
+                .key(format!("history-fold-{date}"))
+                .collapsible(true)
+                .expanded(!collapsed)
+                .build_toggle(c, move |s: &mut State| {
+                    if !s.history.collapsed.remove(&date) {
+                        s.history.collapsed.insert(date);
+                    }
+                })
         }
         Row::Reading(n, book) => {
             let e = &m.history[n];
             let book = book.map(|index| &m.library[index]);
             let id = e.id;
             let fallback = matches!(resume(e, book), Command::OpenHistoryBook { .. });
-            let action = if fallback {
-                "history.openDetails"
-            } else {
-                "library.resumeReading"
-            };
-            let read = move |s: &mut State| {
-                s.send(if fallback {
-                    Command::OpenHistoryBook { id }
-                } else {
-                    Command::ReadHistory { id }
+            let title = e.novel_title.clone();
+            let detail = chapter_name(&e.chapter_title, e.chapter_number);
+            let thumbnail = book.and_then(|b| b.novel.thumbnail_url.as_deref());
+            let key = id.to_string();
+            let menu_id = format!("reading-{id}");
+            let cover = cover_thumb(s, c, thumbnail, &title);
+            let trigger = menu_trigger(s, c, &key, &menu_id, &title);
+            let full_title = title.clone();
+            ListRow::new(title)
+                .height(64.)
+                .leading(cover)
+                .subtitle(detail)
+                .trailing(
+                    row()
+                        .shrink()
+                        .gap(8.)
+                        .center_y()
+                        .child(
+                            text(time(e.opened_at_millis))
+                                .font(CAPTION)
+                                .color(c.text_muted),
+                        )
+                        .child(trigger),
+                )
+                .build_button(c, move |s: &mut State| {
+                    s.send(resume_command(id, fallback))
                 })
-            };
-            let open = ActionButton::Ghost
-                .build(c, i.t(action), read)
-                .key(format!("history-open-{id}"));
-            let remove = symbol(
-                c,
-                i.t("history.removeEntry"),
-                text("×").font(TITLE).color(c.text_secondary),
-                move |s| s.send(Command::RemoveHistory { id }),
-            )
-            .key(format!("history-remove-{id}"));
-            (
-                &e.novel_title,
-                chapter_name(&e.chapter_title, e.chapter_number),
-                book.and_then(|b| b.novel.thumbnail_url.as_deref()),
-                e.opened_at_millis,
-                id.to_string(),
-                open,
-                remove,
-            )
+                .help(full_title)
         }
         Row::Browsing(n) => {
             let e = &s.browse.recent[n];
-            let detail =
-                m.sources
-                    .iter()
-                    .find(|a| a.source_id == e.source)
-                    .map(|a| a.name.clone())
-                    .or_else(|| {
-                        m.known_source_names.as_ref()?.get(&e.source).map(|source| {
-                            i.t_args("detail.sourceNotInstalled", &[("source", source)])
-                        })
+            let detail = m
+                .sources
+                .iter()
+                .find(|a| a.source_id == e.source)
+                .map(|a| a.name.clone())
+                .or_else(|| {
+                    m.known_source_names.as_ref()?.get(&e.source).map(|source| {
+                        i.t_args("detail.sourceNotInstalled", &[("source", source)])
                     })
-                    .unwrap_or_else(|| i.t("history.sourceNotInstalled"));
+                })
+                .unwrap_or_else(|| i.t("history.sourceNotInstalled"));
             let key = e.key();
-            let open = ActionButton::Ghost
-                .build(c, i.t("history.openDetails"), visit_action(e))
-                .key(format!("history-open-{key}"));
-            let remove = symbol(
-                c,
-                i.t("history.removeEntry"),
-                text("×").font(TITLE).color(c.text_secondary),
-                move |s| {
-                    if !s.browse.retain_visits(|v| v.key() != key) {
-                        s.failure = Some(s.i18n.t("errors.actionFailed"));
-                    }
-                },
-            )
-            .key(format!("history-remove-{}", e.key()));
-            (
-                &e.title,
-                detail,
-                e.cover.as_deref(),
-                e.at,
-                e.key(),
-                open,
-                remove,
-            )
-        }
-    };
-    let body = row()
-        .center_y()
-        .gap(12.)
-        .grow(1.)
-        .min_w(0.)
-        .role("button")
-        .focusable(true)
-        .label(format!(
-            "{} · {title} · {detail}",
-            i.t("history.openDetails")
-        ))
-        .key(format!("history-detail-{key}"))
-        .child(cover(s, c, thumbnail, title))
-        .child(
-            col()
-                .items_start()
-                .grow(1.)
-                .min_w(0.)
-                .gap(4.)
-                .child(
-                    text(title.clone())
-                        .dir(Direction::Auto)
-                        .font(TITLE)
-                        .truncate()
-                        .color(c.text_primary),
+            let menu_id = format!("browsing-{key}");
+            let title = e.title.clone();
+            let cover = cover_thumb(s, c, e.cover.as_deref(), &title);
+            let trigger = menu_trigger(s, c, &key, &menu_id, &title);
+            let source = e.source.clone();
+            let url = e.url.clone();
+            let title = e.title.clone();
+            let full_title = title.clone();
+            ListRow::new(title.clone())
+                .height(64.)
+                .leading(cover)
+                .subtitle(detail)
+                .trailing(
+                    row()
+                        .shrink()
+                        .gap(8.)
+                        .center_y()
+                        .child(text(time(e.at)).font(CAPTION).color(c.text_muted))
+                        .child(trigger),
                 )
-                .child(
-                    text(detail)
-                        .dir(Direction::Auto)
-                        .font(BODY)
-                        .truncate()
-                        .color(c.text_secondary),
-                ),
-        );
-    let body = match *item {
-        Row::Reading(n, _) => {
-            let id = m.history[n].id;
-            body.on_press(move |s: &mut State| s.send(Command::OpenHistoryBook { id }))
+                .build_button(c, move |s: &mut State| {
+                    s.send(Command::OpenBrowsedNovel {
+                        source_id: source.clone(),
+                        novel_url: url.clone(),
+                        title: title.clone(),
+                    })
+                })
+                .help(full_title)
         }
-        Row::Browsing(n) => body.on_press(visit_action(&s.browse.recent[n])),
-        _ => unreachable!(),
-    };
-    row()
-        .h_full()
-        .center_y()
-        .gap(10.)
-        .px(10.)
-        .radius(8.)
-        .hover_fill(c.row_hover)
-        .child(body)
-        .child(text(time(at)).font(META).color(c.text_muted))
-        .child(open)
-        .child(remove)
-}
-
-fn visit_action(v: &Visit) -> impl Fn(&mut State) + use<> {
-    let (source_id, novel_url, title) = (v.source.clone(), v.url.clone(), v.title.clone());
-    move |s| {
-        s.send(Command::OpenBrowsedNovel {
-            source_id: source_id.clone(),
-            novel_url: novel_url.clone(),
-            title: title.clone(),
-        })
     }
 }
 
@@ -338,113 +301,183 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
     let c = &t.colors;
     let h = &s.history;
     let (rows, any) = visible(s, m);
+    let mut layer = Vec::new();
     let search = SearchInput::field(&h.query, &i.t("history.searchPlaceholder"))
         .on_edit(|s: &mut State| &mut s.history.query)
         .build(&t.kit)
-        .w(252.)
+        .w(200.)
         .key("history-search");
-    let actions =
-        row().gap(10.).center_y().child(search).child(
-            more(c, i.t("history.moreActions"), |s| s.history.menu = true).key("history-more"),
-        );
-    let tabs = row()
-        .gap(6.)
-        .px(24.)
-        .pb(12.)
-        .children([false, true].map(|browsing| {
-            chip(
-                c,
-                i.t(if browsing {
-                    "history.browsing"
-                } else {
-                    "history.reading"
-                }),
-                h.browsing == browsing,
-                move |s, tx| {
-                    s.history.browsing = browsing;
-                    s.history.query = TextEdit::new("");
-                    tx.scroll_to_instant("history-list", 0., 0.);
-                },
-            )
-            .key(if browsing {
-                "history-browsing"
-            } else {
-                "history-reading"
-            })
+    let recording = m.history_recording;
+    let record = row()
+        .key("history-record")
+        .gap(8.)
+        .center_y()
+        .child(
+            text(i.t("history.recordShort"))
+                .font(META)
+                .color(c.text_secondary),
+        )
+        .child(
+            Switch::new(recording)
+                .build(c, i.t("history.record"), move |s: &mut State| {
+                    s.send(Command::SetHistoryRecording {
+                        enabled: !recording,
+                    })
+                })
+                .key("history-record-switch"),
+        )
+        .help(i.t(if m.history_recording {
+            "nav.incognitoOffTooltip"
+        } else {
+            "nav.incognitoOnTooltip"
         }));
+    let more_trigger = IconButton::new(&icons::MORE, i.t("history.moreActions"))
+        .variant(IconButtonKind::Ghost)
+        .key("history-more")
+        .tooltip(i.t("history.moreActions"))
+        .build(c, |s: &mut State| s.history.menu = true);
+    let more = Menu::new("history-more-menu")
+        .label(i.t("history.moreActions"))
+        .trigger(more_trigger)
+        .open(h.menu)
+        .placement(Placement::BottomEnd)
+        .on_close(|s: &mut State| s.history.menu = false)
+        .item(
+            MenuItem::new(i.t("history.clearAll"))
+                .key("history-clear")
+                .danger(true)
+                .on_select(|s: &mut State| {
+                    s.history.menu = false;
+                    s.history.confirm = true;
+                }),
+        )
+        .build(&t.kit, &mut layer);
+    let actions = row()
+        .gap(12.)
+        .center_y()
+        .child(record)
+        .child(more);
+    let tabs = PageToolbar::new().child(
+        SegmentedTabs::new(
+            &[i.t("history.reading"), i.t("history.browsing")],
+            Some(usize::from(h.browsing)),
+        )
+        .key("history-tabs")
+        .build(c, |s: &mut State, index| {
+            let browsing = index == 1;
+            if s.history.browsing != browsing {
+                s.history.browsing = browsing;
+                s.history.query = TextEdit::new("");
+                s.history.entry = None;
+            }
+        }),
+    );
     let mut page = col()
         .grow(1.)
         .min_h(0.)
-        .child(SectionHeader::build(c, i.t("history.title"), actions))
-        .child(tabs);
+        .child(
+            PageHeader::new(i.t("history.title"))
+                .search(search)
+                .actions(actions)
+                .build(c),
+        )
+        .child(tabs.build());
     if rows.is_empty() {
-        page = page.child(
-            EmptyState {
-                illustration: icon(
-                    if h.browsing {
-                        &icons::BROWSE
-                    } else {
-                        &icons::HISTORY
-                    },
-                    48.,
-                )
-                .color(c.accent),
-                title: i.t(if any {
-                    "history.noMatches"
-                } else if h.browsing {
-                    "history.browsingEmpty"
-                } else {
-                    "history.readingEmpty"
-                }),
-                detail: if !any && !h.browsing && m.history_recording {
-                    Some(i.t("history.readingEmptyHint"))
-                } else {
-                    None
-                },
-                actions: if any {
-                    ActionButton::Secondary
-                        .build(c, i.t("common.clearSearch"), |s: &mut State| {
-                            s.history.query = TextEdit::new("")
-                        })
-                        .key("history-reset")
-                } else {
-                    el()
-                },
-                secondary: None,
-            }
-            .build(c),
+        let mut empty = EmptyState::new(
+            if h.browsing {
+                &icons::BROWSE
+            } else {
+                &icons::HISTORY
+            },
+            c,
+            i.t(if any {
+                "history.noMatches"
+            } else if h.browsing {
+                "history.browsingEmpty"
+            } else {
+                "history.readingEmpty"
+            }),
         );
-    } else {
-        page = page.child(list("history-list", rows, *c, render));
-    }
-    if h.menu {
-        let enabled = !m.history_recording;
-        let label = i.t("history.record");
-        page = page.child(
-            menu(c, "history-more", |s| s.history.menu = false)
-                .child(
-                    ToggleRow {
-                        label,
-                        checked: m.history_recording,
-                        glyph: &icons::HISTORY,
-                        compact: false,
-                    }
-                    .build(c, move |s: &mut State| {
-                        s.history.menu = false;
-                        s.send(Command::SetHistoryRecording { enabled })
+        if !any && !h.browsing && m.history_recording {
+            empty = empty.detail(i.t("history.readingEmptyHint"));
+        }
+        if any {
+            empty = empty.actions(
+                ActionButton::Secondary
+                    .build(c, i.t("common.clearSearch"), |s: &mut State| {
+                        s.history.query = TextEdit::new("");
                     })
-                    .key("history-record"),
-                )
-                .child(
-                    ActionButton::Ghost
-                        .build(c, i.t("history.clearAll"), |s: &mut State| {
-                            s.history.menu = false;
-                            s.history.confirm = true;
-                        })
-                        .key("history-clear")
-                        .disabled(!any),
-                ),
-        );
+                    .key("history-reset"),
+            );
+        }
+        page = page.child(empty.build(c));
+    } else {
+        page = page.child(list("history-list", rows, t, render));
+    }
+    if let Some(entry) = &h.entry {
+        let menu_id = entry.clone();
+        let (title, open, remove, key) = if let Some(id_str) = menu_id.strip_prefix("reading-") {
+            let id = id_str.parse::<i64>().unwrap_or_default();
+            let title = m
+                .history
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.novel_title.clone())
+                .unwrap_or_default();
+            let open: Box<dyn Fn(&mut State)> =
+                Box::new(move |s| s.send(Command::OpenHistoryBook { id }));
+            let remove: Box<dyn Fn(&mut State)> =
+                Box::new(move |s| s.send(Command::RemoveHistory { id }));
+            (title, open, remove, id_str.to_owned())
+        } else if let Some(visit_key) = menu_id.strip_prefix("browsing-") {
+            let visit = s.browse.recent.iter().find(|v| v.key() == visit_key);
+            let title = visit.map(|v| v.title.clone()).unwrap_or_default();
+            let (source, url, name) = visit
+                .map(|v| (v.source.clone(), v.url.clone(), v.title.clone()))
+                .unwrap_or_default();
+            let open: Box<dyn Fn(&mut State)> = Box::new(move |s| {
+                s.send(Command::OpenBrowsedNovel {
+                    source_id: source.clone(),
+                    novel_url: url.clone(),
+                    title: name.clone(),
+                })
+            });
+            let remove_key = visit_key.to_owned();
+            let remove: Box<dyn Fn(&mut State)> = Box::new(move |s| {
+                if !s.browse.retain_visits(|v| v.key() != remove_key) {
+                    s.failure = Some(s.i18n.t("errors.actionFailed"));
+                }
+            });
+            (title, open, remove, visit_key.to_owned())
+        } else {
+            let open: Box<dyn Fn(&mut State)> = Box::new(|_| {});
+            let remove: Box<dyn Fn(&mut State)> = Box::new(|_| {});
+            (String::new(), open, remove, String::new())
+        };
+        let label = i.t_args("common.actionsFor", &[("name", &title)]);
+        let menu = Menu::new(format!("history-menu-{menu_id}"))
+            .label(label)
+            .open(true)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.history.entry = None)
+            .item(
+                MenuItem::new(i.t("history.openDetails"))
+                    .key(format!("history-open-{key}"))
+                    .on_select(move |s: &mut State| {
+                        s.history.entry = None;
+                        open(s);
+                    }),
+            )
+            .item(
+                MenuItem::new(i.t("history.removeEntry"))
+                    .key(format!("history-remove-{key}"))
+                    .danger(true)
+                    .on_select(move |s: &mut State| {
+                        s.history.entry = None;
+                        remove(s);
+                    }),
+            );
+        menu.build_overlay(&t.kit, &mut layer);
     }
     if h.confirm {
         let (title, detail) = if h.browsing {
@@ -452,14 +485,17 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         } else {
             ("history.clearReadingTitle", "history.clearReadingMessage")
         };
-        page = page.children(confirm(
-            s,
-            t,
+        ConfirmDialog::new(
+            "history-clear-dialog",
             i.t(title),
             i.t(detail),
             i.t("common.clear"),
-            |s| s.history.confirm = false,
-            |s| {
+        )
+        .danger()
+        .build(
+            c,
+            &t.kit,
+            |s: &mut State| {
                 s.history.confirm = false;
                 s.history.query = TextEdit::new("");
                 if s.history.browsing {
@@ -472,7 +508,12 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     s.send(Command::ClearHistory)
                 }
             },
-        ));
+            |s: &mut State| s.history.confirm = false,
+            &mut layer,
+        );
+    }
+    if !layer.is_empty() {
+        page = page.children(layer);
     }
     page
 }
@@ -522,8 +563,13 @@ pub(super) mod tests {
             let mut s = scene(sample(), locale);
             s.history.menu = true;
             let label = s.i18n.t("history.record");
+            let record_text = s.i18n.t("history.recordShort");
             let nodes = capture(&format!("history-menu-{locale}"), s, 1280, true);
-            assert!(nodes.iter().any(|n| n["text"] == label));
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n["label"] == label || n["text"] == record_text)
+            );
         }
     }
 
@@ -558,13 +604,28 @@ pub(super) mod tests {
             .with_state(scene(sample(), "en"))
             .headless_runtime((1280., 800.), Env::new(true, 1.));
         rt.frame(0.);
-        rt.update(|_, tx| tx.scroll_to_instant("history-list", 0., 510. * (46. + 5. * 68.)));
+        rt.update(|_, tx| tx.scroll_to_instant("history-list", 0., 510. * (44. + 5. * 64.)));
         for _ in 0..8 {
             rt.frame(0.016);
         }
         assert!(rt.find("history-entry-2550").is_some());
         assert!(rt.find("history-entry-0").is_none());
         assert!(rt.elements().len() < 550);
+    }
+
+    #[test]
+    fn row_overflow_menu_opens_for_the_clicked_entry() {
+        let mut rt = crate::desktop()
+            .with_state(scene(sample(), "en"))
+            .headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("history-more-0");
+        rt.frame(0.);
+        assert!(rt.find("history-remove-0").is_some());
+        assert!(rt.find("history-open-0").is_some());
+        rt.click("history-remove-0");
+        rt.frame(0.);
+        assert!(rt.state.history.entry.is_none());
     }
 
     #[test]
@@ -583,15 +644,24 @@ pub(super) mod tests {
         assert!(rt.find("history-entry-1").is_none());
         rt.click("history-more");
         rt.frame(0.);
-        assert!(rt.find("history-record").is_some());
         rt.click("history-clear");
         rt.frame(0.);
         assert!(rt.state.history.confirm);
-        assert!(rt.find("activity-confirm").is_some());
-        rt.click("activity-cancel");
+        assert!(rt.find("cancel").is_some());
+        rt.click("cancel");
         rt.frame(0.);
         assert!(!rt.state.history.confirm);
-        rt.click("history-browsing");
+        let tab = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.label.as_deref() == Some(&rt.state.i18n.t("history.browsing")))
+            .expect("browsing tab");
+        let x = tab.rect[0] + tab.rect[2] / 2.;
+        let y = tab.rect[1] + tab.rect[3] / 2.;
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
         assert!(rt.state.history.browsing && rt.state.history.query.text.is_empty());
     }
 

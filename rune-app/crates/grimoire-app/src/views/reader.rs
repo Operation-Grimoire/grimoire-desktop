@@ -8,7 +8,12 @@ use reader::{
     ChapterDocument, ChapterInfo, ProgressEvent, ReaderEvent, ReaderModel, ReaderWidth,
     ReadingCheckpoint, ReadingMode, TopOfPage, progress::MarkAsReadRule,
 };
-use rune::{Cx, El, KeyEvent, Tx};
+use grimoire_theme::components::{
+    ActionButton, ActionSize, Card, EmptyState, IconButton, IconButtonKind, ListRow, Menu,
+    MenuItem, Placement, SearchInput, Sheet, StatusBanner,
+};
+use grimoire_theme::{META, TITLE, icons};
+use rune::{Color, Current, Cx, Direction, El, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 
 #[derive(Default)]
 pub(crate) struct Session {
@@ -18,7 +23,9 @@ pub(crate) struct Session {
     pub(super) speech: super::speech::Speech,
     requested: std::collections::HashSet<String>,
     lightbox: Option<(String, String)>,
+    lightbox_zoom: Option<f32>,
     picking: bool,
+    toc_filter: TextEdit,
     pending_advance: Option<Route>,
 }
 
@@ -33,6 +40,66 @@ impl Session {
     pub(crate) fn stop(&mut self) {
         self.speech.stop();
     }
+}
+
+fn app_color_theme(s: &State) -> core::ColorTheme {
+    s.startup
+        .state
+        .as_ref()
+        .map(|m| m.appearance.color_theme)
+        .unwrap_or(core::ColorTheme::Default)
+}
+
+fn chrome_theme(s: &State) -> grimoire_theme::Theme {
+    let resolved = s.reader.model.theme();
+    let mut theme = grimoire_theme::Theme::new_with(
+        app_color_theme(s),
+        resolved.dark,
+        s.settings.prefs.pure_black,
+    );
+    let c = &mut theme.colors;
+    c.bg_canvas = resolved.bg;
+    c.bg_sidebar = resolved.bg;
+    c.bg_surface = resolved.surface;
+    c.bg_surface_hover = resolved.surface;
+    c.bg_elevated = resolved.surface;
+    c.header_glass = resolved.bar_bg;
+    c.text_primary = resolved.fg;
+    c.text_secondary = resolved.muted;
+    c.text_muted = resolved.muted;
+    c.border_hairline = resolved.border;
+    c.border_strong = resolved.border;
+    c.accent = resolved.accent;
+    c.accent_strong = resolved.accent;
+    c.accent_soft = resolved.accent_soft;
+    c.accent_fg = resolved.accent_fg;
+    c.focus_ring = resolved.accent;
+    c.row_hover = resolved.accent_soft;
+    c.row_active = resolved.accent_soft;
+    c.control_bg = resolved.surface;
+    c.control_bg_hover = resolved.surface;
+    c.control_border = resolved.border;
+    c.control_border_hover = resolved.border;
+    theme
+}
+
+fn open_picker(s: &mut State) {
+    s.reader.picking = true;
+    s.reader.toc_filter = TextEdit::new("");
+}
+
+fn filtered_chapters(s: &State) -> Vec<usize> {
+    let query = s.reader.toc_filter.text.trim().to_lowercase();
+    chapters(s)
+        .iter()
+        .enumerate()
+        .filter(|(index, chapter)| {
+            query.is_empty()
+                || chapter.name.to_lowercase().contains(&query)
+                || (index + 1).to_string().contains(&query)
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 fn top(value: &core::TopOfPage) -> TopOfPage {
@@ -476,7 +543,7 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
                 }
             }
             ReaderEvent::Back => s.send(Command::Back),
-            ReaderEvent::OpenChapterPicker | ReaderEvent::OpenToc => s.reader.picking = true,
+            ReaderEvent::OpenChapterPicker | ReaderEvent::OpenToc => open_picker(s),
             ReaderEvent::ToggleRead => {
                 if let Some(cmd) = s.startup.state.as_deref().and_then(toggle_read) {
                     s.send(cmd);
@@ -529,7 +596,10 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
                 s.error = grimoire_platform::desktop::open_external(&url).is_err()
             }
             ReaderEvent::RequestImage(src) => request_image(s, src),
-            ReaderEvent::OpenLightbox { src, alt } => s.reader.lightbox = Some((src, alt)),
+            ReaderEvent::OpenLightbox { src, alt } => {
+                s.reader.lightbox = Some((src, alt));
+                s.reader.lightbox_zoom = None;
+            }
             ReaderEvent::FootnoteOpened(_) => {}
         }
     }
@@ -540,12 +610,42 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.reader.picking && matches!(&k.key,rune::Key::Text(ch) if ch=="c") && !k.mods.cmd {
+    if s.reader.picking
+        && !tx.text_focused()
+        && matches!(&k.key, rune::Key::Text(ch) if ch == "c")
+        && !k.mods.cmd
+    {
         s.reader.picking = false;
         tx.focus("chapters", true);
         return true;
     }
-    if s.reader.lightbox.is_some() || s.reader.picking {
+    if s.reader.lightbox.is_some() {
+        match &k.key {
+            rune::Key::Escape => {
+                s.reader.lightbox = None;
+                return true;
+            }
+            rune::Key::Text(ch) if ch == "+" || ch == "=" => {
+                let zoom = s.reader.lightbox_zoom.unwrap_or(1.0);
+                s.reader.lightbox_zoom = Some((zoom + 0.25).min(3.0));
+                tx.wake_after(std::time::Duration::from_millis(1));
+                return true;
+            }
+            rune::Key::Text(ch) if ch == "-" => {
+                let zoom = s.reader.lightbox_zoom.unwrap_or(1.0);
+                s.reader.lightbox_zoom = Some((zoom - 0.25).max(0.5));
+                tx.wake_after(std::time::Duration::from_millis(1));
+                return true;
+            }
+            rune::Key::Text(ch) if ch == "0" => {
+                s.reader.lightbox_zoom = None;
+                tx.wake_after(std::time::Duration::from_millis(1));
+                return true;
+            }
+            _ => return false,
+        }
+    }
+    if s.reader.picking {
         return false;
     }
     if modals::key(s, k, tx) {
@@ -581,7 +681,7 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
         match ch.as_str() {
             "c" => {
                 s.reader.model.settings_open = false;
-                s.reader.picking = true;
+                open_picker(s);
             }
             "t" => s.reader.model.settings_open = !s.reader.model.settings_open,
             "r" if s.reader.model.speech.is_none() => s
@@ -615,316 +715,383 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             Some(m) if m.busy => "controls.loadingChapter",
             _ => "readAloud.noReadableText",
         };
-        let theme = s.reader.model.theme();
+        let ct = chrome_theme(s);
+        let c = &ct.colors;
         let back = s.i18n.t("reader.backToBook");
-        return rune::col()
+        let empty = EmptyState::new(&icons::BOOK_OPEN, c, s.i18n.t(key))
+            .actions(
+                ActionButton::Primary
+                    .build(c, back, |s: &mut State| s.send(Command::Back))
+                    .key("reader-back"),
+            )
+            .build(c);
+        return col()
             .w_full()
-            .h_full()
-            .center()
-            .gap(14.)
-            .fill(theme.bg)
-            .child(rune::text(s.i18n.t(key)).color(theme.fg))
-            .child(
-                rune::el()
-                    .focusable(true)
-                    .role("button")
-                    .label(back.clone())
-                    .padding(10.)
-                    .radius(8.)
-                    .fill(theme.accent_soft)
-                    .child(rune::text(back).color(theme.accent))
-                    .on_press(|s: &mut State| s.send(Command::Back)),
-            );
+            .grow(1.)
+            .min_h(0.)
+            .fill(s.reader.model.theme().bg)
+            .child(empty);
     }
     let lens = reader::ReaderLens {
         get: |s: &State| &s.reader.model,
         get_mut: |s| &mut s.reader.model,
     };
-    let mut root = reader::reader_view(s, cx, lens);
+    let title_offset = if cx.is_full_screen() {
+        0.
+    } else {
+        grimoire_theme::TITLEBAR + 1.
+    };
+    let mut root = reader::reader_view_sized(s, cx, lens, Some(title_offset));
     if s.startup.state.as_ref().is_some_and(|m| m.recovery_open) {
-        let theme = s.reader.model.theme();
-        return rune::col()
+        let ct = chrome_theme(s);
+        let c = &ct.colors;
+        let header = row()
+            .w_full()
+            .h(52.)
+            .center_y()
+            .gap(16.)
+            .px(24.)
+            .fill(c.bg_canvas)
+            .border_sides([0., 0., 1., 0.], c.border_hairline)
+            .child(
+                ActionButton::Ghost
+                    .sm()
+                    .leading_icon(&icons::ARROW_LEFT)
+                    .build(c, s.i18n.t("common.back"), |s: &mut State| {
+                        s.send(Command::Back)
+                    })
+                    .key("reader-back"),
+            )
+            .child(
+                text(s.i18n.t("review.readOnly"))
+                    .font(META)
+                    .color(c.text_secondary),
+            );
+        return col()
             .w_full()
             .h_full()
-            .fill(theme.bg)
-            .child(
-                rune::row()
-                    .w_full()
-                    .center_y()
-                    .gap(16.)
-                    .px(24.)
-                    .py(10.)
-                    .child(
-                        rune::el()
-                            .focusable(true)
-                            .role("button")
-                            .label(s.i18n.t("common.back"))
-                            .child(rune::text(s.i18n.t("common.back")).color(theme.accent))
-                            .on_press(|s: &mut State| s.send(Command::Back)),
-                    )
-                    .child(rune::text(s.i18n.t("review.readOnly")).color(theme.fg)),
-            )
+            .fill(s.reader.model.theme().bg)
+            .child(header)
             .child(root.grow(1.).min_h(0.))
             .children(lightbox(s, cx));
     }
+    let ct = chrome_theme(s);
+    let c = &ct.colors;
+    let rtl = s.i18n.is_rtl();
     if s.reader.model.speech.is_some()
         && !s.reader.model.find.borrow().open
         && !s.reader.model.settings_open
     {
         let [width, height] = s.reader.model.viewport();
-        let theme = s.reader.model.theme();
-        let pause = if s.reader.speech.paused() {
-            ("▶", "readAloud.resume")
+        let paused = s.reader.speech.paused();
+        let mut speech_layer = Vec::new();
+        let mut controls_row = row().w_full().gap(4.).center_y();
+        let prev_label = s.i18n.t("readAloud.previousParagraph");
+        controls_row = controls_row.child(
+            IconButton::new(&icons::SKIP_PREV, prev_label.clone())
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Md)
+                .tooltip(prev_label)
+                .mirror_in_rtl(rtl)
+                .key("readAloud.previousParagraph")
+                .build(c, |s: &mut State| {
+                    s.reader
+                        .speech
+                        .command(&mut s.reader.model, &s.settings.prefs, ",");
+                }),
+        );
+        let (pause_icon, pause_key) = if paused {
+            (&icons::PLAY, "readAloud.resume")
         } else {
-            ("Ⅱ", "readAloud.pause")
+            (&icons::PAUSE, "readAloud.pause")
         };
-        let mut controls = rune::row()
-            .absolute((width - 362.) / 2., height - 104.)
-            .dir(if s.i18n.is_rtl() {
-                rune::Direction::Rtl
-            } else {
-                rune::Direction::Ltr
+        let pause_label = s.i18n.t(pause_key);
+        controls_row = controls_row.child(
+            IconButton::new(pause_icon, pause_label.clone())
+                .variant(IconButtonKind::Control)
+                .size(ActionSize::Md)
+                .tooltip(pause_label)
+                .key(pause_key)
+                .build(c, |s: &mut State| {
+                    s.reader
+                        .speech
+                        .command(&mut s.reader.model, &s.settings.prefs, "p");
+                }),
+        );
+        let next_label = s.i18n.t("readAloud.nextParagraph");
+        controls_row = controls_row.child(
+            IconButton::new(&icons::SKIP_NEXT, next_label.clone())
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Md)
+                .tooltip(next_label)
+                .mirror_in_rtl(rtl)
+                .key("readAloud.nextParagraph")
+                .build(c, |s: &mut State| {
+                    s.reader
+                        .speech
+                        .command(&mut s.reader.model, &s.settings.prefs, ".");
+                }),
+        );
+        let stop_label = s.i18n.t("readAloud.stop");
+        controls_row = controls_row.child(
+            IconButton::new(&icons::STOP, stop_label.clone())
+                .variant(IconButtonKind::Ghost)
+                .size(ActionSize::Md)
+                .tooltip(stop_label)
+                .key("readAloud.stop")
+                .build(c, |s: &mut State| {
+                    s.reader
+                        .speech
+                        .command(&mut s.reader.model, &s.settings.prefs, "r");
+                }),
+        );
+        let system = s.i18n.t("readAloud.systemVoice");
+        let cloud = s.settings.prefs.cloud_speech;
+        let selected = s.settings.prefs.voice.clone();
+        let displayed = if cloud {
+            s.settings.cloud_voice_label().to_owned()
+        } else {
+            selected.clone().unwrap_or_else(|| system.clone())
+        };
+        let voice_label = s.i18n.t("readAloud.voice");
+        let mut trigger = ActionButton::Ghost
+            .sm()
+            .trailing_icon(&icons::CHEVRON_DOWN)
+            .disabled(cloud)
+            .build(c, displayed, |s: &mut State| {
+                s.reader.speech.choosing_voice = !s.reader.speech.choosing_voice;
             })
-            .label(s.i18n.t("readAloud.controls"))
-            .key("speech-controls")
-            .gap(4.)
-            .px(6.)
-            .py(6.)
-            .radius(14.)
-            .fill(theme.surface)
-            .border(1., theme.border);
-        let (prev, next) = if s.i18n.is_rtl() {
-            ("›", "‹")
-        } else {
-            ("‹", "›")
-        };
-        for (action, (glyph, label)) in [
-            (",", (prev, "readAloud.previousParagraph")),
-            ("p", pause),
-            (".", (next, "readAloud.nextParagraph")),
-            ("r", ("■", "readAloud.stop")),
-        ] {
-            controls = controls.child(
-                rune::el()
-                    .key(label)
-                    .role("button")
-                    .focusable(true)
-                    .label(s.i18n.t(label))
-                    .size(43., 35.)
-                    .center()
-                    .radius(9.)
-                    .hover_fill(theme.accent_soft)
-                    .child(
-                        rune::text(glyph)
-                            .color(theme.accent)
-                            .font(rune::TextStyle::new(19., 600.)),
-                    )
-                    .on_press(move |s: &mut State| {
+            .key("speech-voice");
+        if cloud {
+            let tip = if !s.settings.has_cloud_key {
+                s.i18n.t("readAloud.missing")
+            } else if s.settings.prefs.cloud_voice.is_none() {
+                s.i18n.t("readAloud.noVoice")
+            } else {
+                s.i18n.t_args(
+                    "cloud.introFindLater",
+                    &[
+                        ("settings", &s.i18n.t("settings.title")),
+                        ("account", &s.i18n.t("readAloud.title")),
+                    ],
+                )
+            };
+            trigger = trigger.help(tip);
+        }
+        let mut menu = Menu::new("speech-voice-menu")
+            .label(voice_label)
+            .trigger(trigger)
+            .open(!cloud && s.reader.speech.choosing_voice)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.reader.speech.choosing_voice = false);
+        let mut options: Vec<(Option<String>, String)> = vec![(None, system)];
+        for name in &s.settings.voices {
+            options.push((Some(name.clone()), name.clone()));
+        }
+        for (index, (value, label)) in options.into_iter().enumerate() {
+            let checked = value == selected;
+            menu = menu.item(
+                MenuItem::new(label)
+                    .key(format!("speech-voice-{index}"))
+                    .checked(checked)
+                    .on_select(move |s: &mut State| {
+                        s.reader.speech.choosing_voice = false;
+                        settings::save(s, |prefs| prefs.voice = value.clone());
                         s.reader
                             .speech
-                            .command(&mut s.reader.model, &s.settings.prefs, action);
+                            .voice_changed(&mut s.reader.model, &s.settings.prefs);
                     }),
             );
         }
-        let system = s.i18n.t("readAloud.systemVoice");
-        let cloud = s.settings.prefs.cloud_speech;
-        let selected = s.settings.prefs.voice.as_ref();
-        let displayed = if cloud {
-            s.settings.cloud_voice_label()
-        } else {
-            selected.unwrap_or(&system)
-        };
-        let voice_label = s.i18n.t("readAloud.voice");
-        let voice = rune::el()
-            .key("speech-voice")
-            .disabled(cloud)
-            .size(156., 35.)
-            .center()
-            .role("button")
-            .focusable(true)
-            .label(voice_label.clone())
-            .hover_fill(theme.accent_soft)
-            .child(rune::text(displayed.to_owned()).truncate().color(theme.fg))
-            .on_press(|s: &mut State| {
-                s.reader.speech.choosing_voice = !s.reader.speech.choosing_voice;
+        let voice_trigger = menu.build(&ct.kit, &mut speech_layer);
+        controls_row = controls_row.child(voice_trigger);
+        let card = Card::new()
+            .key("speech-controls")
+            .padding(6.)
+            .child(controls_row)
+            .build(c)
+            .w(362.)
+            .border(1., c.border_hairline)
+            .role("region")
+            .label(s.i18n.t("readAloud.controls"))
+            .absolute((width - 362.) / 2., height - 104.)
+            .dir(if rtl {
+                Direction::Rtl
+            } else {
+                Direction::Ltr
             });
-        root = root.child(controls.child(voice));
-        if !cloud && s.reader.speech.choosing_voice {
-            let mut list = rune::col().w_full().gap(3.);
-            for (index, name) in std::iter::once(None)
-                .chain(s.settings.voices.iter().map(Some))
-                .enumerate()
-            {
-                let label = name.unwrap_or(&system).clone();
-                let value = name.cloned();
-                list = list.child(
-                    rune::el()
-                        .key(format!("speech-voice-{index}"))
-                        .role("button")
-                        .label(label.clone())
-                        .focusable(true)
-                        .a11y_selected(name == selected)
-                        .w_full()
-                        .h(34.)
-                        .px(8.)
-                        .center_y()
-                        .hover_fill(theme.accent_soft)
-                        .dir(if s.i18n.is_rtl() {
-                            rune::Direction::Rtl
-                        } else {
-                            rune::Direction::Ltr
-                        })
-                        .gap(6.)
-                        .children((name == selected).then(|| rune::text("✓").color(theme.accent)))
-                        .child(
-                            rune::text(label)
-                                .dir(rune::Direction::Auto)
-                                .truncate()
-                                .color(if name == selected {
-                                    theme.accent
-                                } else {
-                                    theme.fg
-                                }),
-                        )
-                        .on_press(move |s: &mut State| {
-                            settings::save(s, |prefs| prefs.voice = value.clone());
-                            s.reader
-                                .speech
-                                .voice_changed(&mut s.reader.model, &s.settings.prefs);
-                        }),
-                );
-            }
-            root = root.child(
-                rune::col()
-                    .key("speech-voices")
-                    .label(voice_label)
-                    .absolute((width - 362.) / 2., height - 354.)
-                    .w(362.)
-                    .h(244.)
-                    .padding(8.)
-                    .radius(12.)
-                    .fill(theme.surface)
-                    .border(1., theme.border)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(list),
-            );
+        root = root.child(card);
+        if !speech_layer.is_empty() {
+            root = root.children(speech_layer);
         }
     }
     if let Some(key) = s.reader.speech.error {
-        root = root.child(
-            rune::text(s.i18n.t(key))
-                .absolute(20., 68.)
-                .color(s.reader.model.theme().fg)
-                .fill(s.reader.model.theme().surface)
-                .px(12.)
-                .py(8.),
-        );
+        let banner = StatusBanner::danger()
+            .key("speech-error")
+            .message(s.i18n.t(key))
+            .role("alert")
+            .close_label(s.i18n.t("common.close"))
+            .on_close(|s: &mut State| s.reader.speech.error = None)
+            .build(c, &ct.kit);
+        root = root.child(el().absolute(20., 68.).w(460.).max_w(700.).child(banner));
     }
-    if s.reader.picking
-        && let Some(model) = s.startup.state.as_ref()
-    {
-        let height = (cx.window_size().1 - 100.).min(640.);
-        let mut layer = Vec::new();
-        let theme =
-            grimoire_theme::Theme::new(model.appearance.color_theme, s.reader.model.theme().dark);
-        let colors = theme.colors;
-        let list = rune::col().w_full().virtual_rows(
-            chapters(s).len(),
-            40.,
-            |_: &State, n| format!("chapter-{n}").into(),
-            move |s: &State, n| {
-                let Some(chapter) = chapters(s).get(n) else {
-                    return rune::el();
-                };
-                let name = if chapter.name.trim().is_empty() {
-                    s.i18n
-                        .t_args("bookLocker.chapter", &[("number", &(n + 1).to_string())])
-                } else {
-                    chapter.name.clone()
-                };
-                let selected = n + 1 == s.reader.model.info.number;
-                let enabled =
-                    readable(chapter, s.startup.state.as_ref().is_some_and(|m| m.offline));
-                let name = if enabled {
-                    name
-                } else {
-                    format!(
-                        "{} · {}",
-                        name,
-                        s.i18n.t(if chapter.locked {
-                            "updates.locked"
-                        } else {
-                            "nav.offline"
-                        })
-                    )
-                };
-                let url = chapter.url.clone();
-                rune::el()
-                    .role("button")
-                    .label(name.clone())
-                    .a11y_selected(selected)
-                    .w_full()
-                    .h(40.)
-                    .px(16.)
-                    .center_y()
-                    .focusable(enabled)
-                    .disabled(!enabled)
-                    .dir(if s.i18n.is_rtl() {
-                        rune::Direction::Rtl
-                    } else {
-                        rune::Direction::Ltr
-                    })
-                    .hover_fill(if enabled {
-                        colors.bg_canvas
-                    } else {
-                        colors.bg_surface
-                    })
-                    .children(selected.then(|| rune::text("✓").color(colors.accent)))
-                    .gap(6.)
-                    .child(
-                        rune::text(name)
-                            .truncate()
-                            .dir(rune::Direction::Auto)
-                            .color(if selected {
-                                colors.accent
-                            } else {
-                                colors.text_primary
-                            }),
-                    )
-                    .on_press(move |s: &mut State| {
-                        if !enabled {
-                            return;
-                        }
-                        s.reader.picking = false;
-                        if !selected {
-                            s.send(Command::Read {
-                                chapter_url: url.clone(),
-                            });
-                        }
-                    })
-            },
+    if s.reader.picking && s.startup.state.is_some() {
+        let total = chapters(s).len();
+        let read = chapters(s)
+            .iter()
+            .filter(|chapter| chapter.read == Some(true))
+            .count();
+        let filtered = filtered_chapters(s);
+        let counted = s.i18n.t_args(
+            "detail.readOf",
+            &[("read", &read.to_string()), ("total", &total.to_string())],
         );
-        grimoire_theme::components::ModalDialog::new("chapter-picker", s.i18n.t("reader.chapters"))
-            .open(true)
-            .width(520.)
-            .height(height)
-            .close_label(s.i18n.t("reader.closeChapters"))
-            .on_close(|s: &mut State| s.reader.picking = false)
+        let mut header = col()
+            .key("chapter-header")
+            .w_full()
+            .sticky_top(0.)
+            .fill(c.bg_elevated)
+            .pb(8.)
+            .gap(8.)
             .child(
-                rune::col()
+                row()
                     .w_full()
-                    .key("chapter-scroll")
-                    .on_mount(|s: &mut State, tx: &mut Tx| {
-                        tx.scroll_to_y(
-                            "chapter-scroll",
-                            s.reader.model.info.number.saturating_sub(4) as f32 * 40.,
-                        );
-                    })
-                    .h(height - 90.)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(list),
-            )
-            .build(&theme.kit, &mut layer);
+                    .center_y()
+                    .gap(8.)
+                    .child(text(counted).font(META).color(c.text_secondary)),
+            );
+        if total > 20 {
+            let filter = SearchInput::field(&s.reader.toc_filter, &s.i18n.t("reader.filterChapters"))
+                .on_edit(|s: &mut State| &mut s.reader.toc_filter)
+                .build(&ct.kit)
+                .key("toc-filter");
+            header = header.child(filter);
+        }
+        let mut sheet = Sheet::new("chapter-picker", s.i18n.t("reader.chapters"))
+            .width(348.)
+            .close_label(s.i18n.t("reader.closeChapters"))
+            .on_close_fn(|s: &mut State| s.reader.picking = false)
+            .child(header);
+        let list_content = if filtered.is_empty() {
+            if s.reader.toc_filter.text.trim().is_empty() {
+                el()
+            } else {
+                EmptyState::new(
+                    &icons::SEARCH_X,
+                    c,
+                    s.i18n.t("detail.noMatchingChapters"),
+                )
+                .build(c)
+            }
+        } else {
+            col()
+                .w_full()
+                .virtual_rows(
+                    filtered.len(),
+                    44.,
+                    |_: &State, n| format!("chapter-{n}").into(),
+                    move |s: &State, n| {
+                        let Some(&index) = filtered.get(n) else {
+                            return el();
+                        };
+                        let list = chapters(s);
+                        let Some(chapter) = list.get(index) else {
+                            return el();
+                        };
+                        let row_theme = chrome_theme(s);
+                        let row_colors = &row_theme.colors;
+                        let selected = index + 1 == s.reader.model.info.number;
+                        let offline = s.startup.state.as_ref().is_some_and(|m| m.offline);
+                        let enabled = readable(chapter, offline);
+                        let name = if chapter.name.trim().is_empty() {
+                            s.i18n.t_args(
+                                "bookLocker.chapter",
+                                &[("number", &(index + 1).to_string())],
+                            )
+                        } else {
+                            chapter.name.clone()
+                        };
+                        let mut trailing = row().shrink().gap(6.).center_y();
+                        if chapter.locked {
+                            trailing = trailing.child(
+                                icon(&icons::LOCK, 14.)
+                                    .color(row_colors.warn)
+                                    .help(s.i18n.t("updates.locked")),
+                            );
+                        }
+                        if selected {
+                            trailing = trailing.child(
+                                icon(&icons::EYE, 14.)
+                                    .color(row_colors.accent)
+                                    .help(s.i18n.t("reader.chapters")),
+                            );
+                        } else if chapter.read == Some(true) {
+                            trailing = trailing.child(
+                                icon(&icons::CHECK, 14.)
+                                    .color(row_colors.text_muted)
+                                    .help(s.i18n.t("detail.chapterRead")),
+                            );
+                        }
+                        if chapter.downloaded == Some(true) {
+                            trailing = trailing.child(
+                                icon(&icons::DOWNLOADS, 14.)
+                                    .color(row_colors.text_muted)
+                                    .help(s.i18n.t("detail.savedOffline")),
+                            );
+                        }
+                        let url = chapter.url.clone();
+                        let full_name = name.clone();
+                        let row = ListRow::new(name)
+                            .height(44.)
+                            .leading(el().w(28.).child(
+                                text((index + 1).to_string())
+                                    .font(META)
+                                    .color(if selected {
+                                        row_colors.accent
+                                    } else {
+                                        row_colors.text_secondary
+                                    }),
+                            ))
+                            .trailing(trailing)
+                            .selected(selected)
+                            .build_button(row_colors, move |s: &mut State| {
+                                if !enabled {
+                                    return;
+                                }
+                                s.reader.picking = false;
+                                if !selected {
+                                    s.send(Command::Read {
+                                        chapter_url: url.clone(),
+                                    });
+                                }
+                            });
+                        let row = if selected {
+                            row.current(Current::True)
+                        } else {
+                            row
+                        };
+                        let row = if enabled {
+                            row
+                        } else {
+                            row.disabled(true).opacity(0.55)
+                        };
+                        el().h(44.).w_full().clip_y().help(full_name).child(row)
+                    },
+                )
+        };
+        let list = col()
+            .key("chapter-scroll")
+            .w_full()
+            .on_mount(|s: &mut State, tx: &mut Tx| {
+                tx.scroll_to_y(
+                    "body",
+                    s.reader.model.info.number.saturating_sub(4) as f32 * 44.,
+                );
+            })
+            .child(list_content);
+        sheet = sheet.child(list);
+        let mut layer = Vec::new();
+        sheet.build(c, &mut layer);
         root = root.children(layer);
     }
     root.children(lightbox(s, cx))
@@ -937,37 +1104,154 @@ fn lightbox(s: &State, cx: &Cx<State>) -> Vec<El> {
         && let Some(image) = s.reader.model.image(src)
     {
         let (w, h) = cx.window_size();
-        let t = grimoire_theme::Theme::new(
-            s.startup.state.as_ref().unwrap().appearance.color_theme,
-            s.reader.model.theme().dark,
-        );
-        grimoire_theme::components::ModalDialog::new("illustration", alt.clone())
-            .open(true)
-            .width(w - 80.)
-            .height(h - 80.)
-            .close_label(s.i18n.t("common.close"))
-            .on_close(|s: &mut State| s.reader.lightbox = None)
-            .footer(grimoire_theme::components::ActionButton::Primary.build(
-                &t.colors,
-                s.i18n.t("lightbox.save"),
-                |s: &mut State| {
-                    if let Some((url, _)) = s.reader.lightbox.clone()
-                        && let Some(path) = grimoire_platform::desktop::save_illustration(&url)
-                    {
-                        s.send(Command::SaveImage {
-                            url,
-                            path: path.to_string_lossy().into_owned(),
-                        });
-                    }
-                },
-            ))
+        let t = grimoire_theme::Theme::new_with(app_color_theme(s), true, false);
+        let c = &t.colors;
+        let white = Color::srgb(0xffffff);
+        let zoom = s.reader.lightbox_zoom.unwrap_or(1.0).clamp(0.5, 3.0);
+        let zoom_out_label = s.i18n.t("lightbox.zoomOut");
+        let zoom_in_label = s.i18n.t("lightbox.zoomIn");
+        let toolbar = row()
+            .w_full()
+            .h(52.)
+            .px(16.)
+            .gap(8.)
+            .center_y()
+            .fill(Color::BLACK.alpha(0.55))
             .child(
-                rune::el()
-                    .w_full()
-                    .h(h - 230.)
-                    .pixels_fit(&image.pixels, rune::SurfaceFit::Fit),
+                text(alt.clone())
+                    .font(TITLE)
+                    .color(white)
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate(),
             )
-            .build(&t.kit, &mut layer);
+            .child(
+                IconButton::new(&icons::MINUS, zoom_out_label.clone())
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .tooltip(zoom_out_label)
+                    .disabled(zoom <= 0.5)
+                    .key("lightbox-zoom-out")
+                    .build(c, |s: &mut State| {
+                        let z = s.reader.lightbox_zoom.unwrap_or(1.0);
+                        s.reader.lightbox_zoom = Some((z - 0.25).max(0.5));
+                    }),
+            )
+            .child(
+                text(format!("{}%", (zoom * 100.).round()))
+                    .key("lightbox-zoom-label")
+                    .font(META)
+                    .color(white),
+            )
+            .child(
+                IconButton::new(&icons::PLUS, zoom_in_label.clone())
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .tooltip(zoom_in_label)
+                    .disabled(zoom >= 3.0)
+                    .key("lightbox-zoom-in")
+                    .build(c, |s: &mut State| {
+                        let z = s.reader.lightbox_zoom.unwrap_or(1.0);
+                        s.reader.lightbox_zoom = Some((z + 0.25).min(3.0));
+                    }),
+            )
+            .child(
+                IconButton::new(&icons::REFRESH_CW, s.i18n.t("library.resetView"))
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .tooltip(s.i18n.t("library.resetView"))
+                    .key("lightbox-reset")
+                    .build(c, |s: &mut State| s.reader.lightbox_zoom = None),
+            )
+            .child(
+                ActionButton::Primary
+                    .sm()
+                    .leading_icon(&icons::DOWNLOADS)
+                    .key("lightbox-save")
+                    .build(c, s.i18n.t("lightbox.save"), |s: &mut State| {
+                        if let Some((url, _)) = s.reader.lightbox.clone()
+                            && let Some(path) =
+                                grimoire_platform::desktop::save_illustration(&url)
+                        {
+                            s.send(Command::SaveImage {
+                                url,
+                                path: path.to_string_lossy().into_owned(),
+                            });
+                        }
+                    }),
+            )
+            .child(
+                IconButton::new(&icons::CLOSE, s.i18n.t("lightbox.close"))
+                    .variant(IconButtonKind::Ghost)
+                    .size(ActionSize::Sm)
+                    .tooltip(s.i18n.t("lightbox.close"))
+                    .key("lightbox-close")
+                    .build(c, |s: &mut State| s.reader.lightbox = None),
+            );
+        let img_w = ((w - 80.) * zoom).max(120.);
+        let img_h = ((h - 160.) * zoom).max(80.);
+        let fits = img_w <= w - 40. && img_h <= h - 120.;
+        let mut body = col()
+            .key("lightbox-scroll")
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .scroll_xy()
+            .padding(16.);
+        if fits {
+            body = body.items_center().justify_center();
+        }
+        let body = body.child(
+            el()
+                .w(img_w)
+                .h(img_h)
+                .pixels_fit(&image.pixels, rune::SurfaceFit::Fit),
+        );
+        let title_offset = if cx.is_full_screen() {
+            0.
+        } else {
+            grimoire_theme::TITLEBAR + 1.
+        };
+        let overlay = col()
+            .key("illustration-dialog")
+            .absolute(0., -title_offset)
+            .w_full()
+            .h(cx.window_size().1)
+            .role("dialog")
+            .label(alt.clone())
+            .fill(Color::BLACK.alpha(0.92))
+            .modal_trap()
+            .on_escape(|s: &mut State, _: &mut Tx| s.reader.lightbox = None)
+            .on_key(|s: &mut State, key: &KeyEvent, tx: &mut Tx| match &key.key {
+                rune::Key::Escape => {
+                    s.reader.lightbox = None;
+                    true
+                }
+                rune::Key::Text(ch) if ch == "+" || ch == "=" => {
+                    let zoom = s.reader.lightbox_zoom.unwrap_or(1.0);
+                    s.reader.lightbox_zoom = Some((zoom + 0.25).min(3.0));
+                    tx.wake_after(std::time::Duration::from_millis(1));
+                    true
+                }
+                rune::Key::Text(ch) if ch == "-" => {
+                    let zoom = s.reader.lightbox_zoom.unwrap_or(1.0);
+                    s.reader.lightbox_zoom = Some((zoom - 0.25).max(0.5));
+                    tx.wake_after(std::time::Duration::from_millis(1));
+                    true
+                }
+                rune::Key::Text(ch) if ch == "0" => {
+                    s.reader.lightbox_zoom = None;
+                    tx.wake_after(std::time::Duration::from_millis(1));
+                    true
+                }
+                rune::Key::Tab | rune::Key::Enter => false,
+                rune::Key::Text(ch) if ch == " " => false,
+                _ => true,
+            })
+            .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("lightbox-close", true))
+            .child(toolbar)
+            .child(body);
+        layer.push(overlay);
     }
     layer
 }
@@ -1387,6 +1671,43 @@ mod tests {
         assert!(rt.find("verify-source").is_none() && rt.find("incognito-banner").is_none());
     }
     #[test]
+    fn reader_chrome_fits_below_shell_banners() {
+        let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(false, 1.));
+        rt.update(|s, _| {
+            s.scene("en", false);
+            let mut snap = s.startup.clone();
+            let mut m = projection();
+            m.history_recording = false;
+            m.place_offer = Some(core::PlaceOffer::Opened);
+            m.browser_challenge = Some(core::BrowserChallenge {
+                site: "example.org".into(),
+                url: "https://example.org/".into(),
+                retryable: true,
+                error: None,
+            });
+            snap.state = Some(Arc::new(m));
+            s.receive(snap);
+        });
+        rt.frame(0.);
+        rt.frame(0.016);
+        let bottom = rt.find("bottom-bar").expect("bottom bar");
+        let (_, y) = (bottom.0, bottom.1);
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("bottom-bar"))
+            .unwrap();
+        let bottom_edge = element.rect[1] + element.rect[3];
+        assert!(
+            (bottom_edge - 720.).abs() < 0.5,
+            "bottom bar {}..{} in a 720px window",
+            element.rect[1],
+            bottom_edge
+        );
+        assert!(y > 0.);
+    }
+
+    #[test]
     fn book_alignment_and_private_only_read_are_scoped() {
         let mut m = projection();
         m.reader_settings.text_align = core::ReaderTextAlign::Left;
@@ -1425,11 +1746,10 @@ mod tests {
         rt.frame(0.);
         rt.click("speech-voice");
         rt.frame(0.);
-        assert!(rt.find("speech-voices").is_some());
+        assert!(rt.find("speech-voice-1").is_some());
         rt.click("speech-voice-1");
         rt.frame(0.);
         assert_eq!(rt.state.settings.prefs.voice.as_deref(), Some("A voice"));
-        assert!(rt.find("speech-voices").is_none());
         rt.click("readAloud.stop");
         rt.frame(0.);
         assert!(rt.state.reader.model.speech.is_none());
@@ -1484,7 +1804,7 @@ mod tests {
             s.reader.picking = true;
         });
         rt.frame(0.);
-        assert!(rt.find("chapter-picker-dialog").is_some());
+        assert!(rt.find("chapter-picker-panel").is_some());
         assert!(
             rt.elements()
                 .iter()
