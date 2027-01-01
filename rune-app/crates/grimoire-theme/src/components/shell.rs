@@ -32,16 +32,17 @@ pub(crate) fn chrome_state() -> (ChromeInsets, bool) {
     CHROME.with(|cell| *cell.borrow())
 }
 
-/// Physical left/right padding a full-width content bar needs so OS window buttons do not cover
-/// its controls. Use with `El::window_drag()` on top-of-content headers.
+/// Inline start/end padding a full-width content bar needs so OS window buttons do not cover its
+/// controls. Pass the values to `.pl(..)` and `.pr(..)` and use `El::window_drag()` on
+/// top-of-content headers. Under RTL, `.pl`/`.pr` swap physical sides, so the values are swapped
+/// here to keep the reserved space on the physical edges where the caption buttons sit.
 pub fn content_chrome_padding() -> (f32, f32) {
     let (insets, rtl) = chrome_state();
     let sidebar = SIDEBAR_WIDTH.with(|cell| cell.get());
     if rtl {
-        (
-            insets.leading,
-            (insets.trailing - sidebar).max(0.),
-        )
+        let left = insets.leading;
+        let right = (insets.trailing - sidebar).max(0.);
+        (right, left)
     } else {
         (
             (insets.leading - sidebar).max(0.),

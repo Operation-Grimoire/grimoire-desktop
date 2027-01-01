@@ -1116,6 +1116,7 @@ fn selection_bar(s: &State, m: &ReaderState, r: &Results, c: &Colors) -> El {
         );
     }
     let mut bar = SelectionBar::new()
+        .window_chrome()
         .key("library-selection")
         .title(count(i, "common.selectedCount", r.selected.len()))
         .leading(

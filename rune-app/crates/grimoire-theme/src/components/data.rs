@@ -295,6 +295,7 @@ pub struct SelectionBar {
     leading: Vec<El>,
     actions: Vec<El>,
     trailing: Vec<El>,
+    window_chrome: bool,
 }
 impl Default for SelectionBar {
     fn default() -> Self {
@@ -310,6 +311,7 @@ impl SelectionBar {
             leading: Vec::new(),
             actions: Vec::new(),
             trailing: Vec::new(),
+            window_chrome: false,
         }
     }
     pub fn key(mut self, key: impl Into<String>) -> Self {
@@ -336,16 +338,30 @@ impl SelectionBar {
         self.trailing.push(trailing);
         self
     }
+    /// Mark this as a top-of-content bar: reserves the OS window-button insets and drags the
+    /// window from its empty areas.
+    pub fn window_chrome(mut self) -> Self {
+        self.window_chrome = true;
+        self
+    }
     pub fn build(self, c: &Colors) -> El {
+        let (chrome_left, chrome_right) = if self.window_chrome {
+            super::content_chrome_padding()
+        } else {
+            (0., 0.)
+        };
         let mut bar = row()
             .w_full()
             .h(PAGE_HEADER_HEIGHT)
-            .px(crate::space::PAGE)
+            .pl(crate::space::PAGE + chrome_left)
+            .pr(crate::space::PAGE + chrome_right)
             .gap(8.)
             .center_y()
             .fill(c.header_glass)
-            
             .border_sides([0., 0., 1., 0.], c.border_hairline);
+        if self.window_chrome {
+            bar = bar.window_drag();
+        }
         if let Some(key) = self.key {
             bar = bar.key(key);
         }

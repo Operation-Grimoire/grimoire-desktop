@@ -539,6 +539,107 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy)]
+    struct SelectionProbe {
+        insets: rune::ChromeInsets,
+        rtl: bool,
+        clicked: bool,
+    }
+
+    fn selection_probe_click(s: &mut SelectionProbe) {
+        s.clicked = true;
+    }
+
+    fn selection_probe_dispatch(_: &mut SelectionProbe, _: components::ShellAction) {}
+
+    fn selection_probe_view(s: &SelectionProbe, _: &mut rune::Cx<SelectionProbe>) -> rune::El {
+        components::set_chrome_state(s.insets, s.rtl);
+        components::set_chrome_sidebar_width(228.);
+        let colors = Colors::new(ColorTheme::Default, false);
+        let i18n = I18n::new(if s.rtl { "ar" } else { "en" });
+        let action = components::ActionButton::Secondary
+            .build(&colors, "Remove".into(), selection_probe_click)
+            .key("selection-action");
+        let content = rune::col().grow(1.).min_h(0.).child(
+            components::SelectionBar::new()
+                .window_chrome()
+                .key("selection-bar")
+                .title("Selected")
+                .count(1)
+                .action(action)
+                .build(&colors),
+        );
+        components::AppShell {
+            colors: &colors,
+            i18n: &i18n,
+            route: grimoire_core::Route::Library,
+            collapsed: false,
+            show_novel_updates: false,
+            update_available: false,
+            incognito: false,
+            offline: false,
+        }
+        .build(s.insets, content, selection_probe_dispatch)
+    }
+
+    #[test]
+    fn selection_bar_action_is_clickable_under_window_chrome_insets() {
+        use rune::{ChromeInsets, Env, Runtime};
+        let width = 960.;
+        let height = 720.;
+        for (name, insets) in [
+            ("windows", ChromeInsets::new(0., 138., 32.)),
+            ("macos", ChromeInsets::new(78., 0., 28.)),
+        ] {
+            for rtl in [false, true] {
+                let mut rt = Runtime::new(
+                    SelectionProbe {
+                        insets,
+                        rtl,
+                        clicked: false,
+                    },
+                    selection_probe_view,
+                    (width, height),
+                    Env::new(false, 1.),
+                );
+                rt.frame(0.);
+                let action = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("selection-action"))
+                    .unwrap_or_else(|| panic!("{name} rtl={rtl}: missing selection action"));
+                let [x, y, w, h] = action.rect;
+                let overlaps = |zone: [f32; 4]| {
+                    x < zone[0] + zone[2]
+                        && zone[0] < x + w
+                        && y < zone[1] + zone[3]
+                        && zone[1] < y + h
+                };
+                assert!(
+                    !overlaps([0., 0., insets.leading, insets.height]),
+                    "{name} rtl={rtl}: action under leading caption area: {action:?}"
+                );
+                assert!(
+                    !overlaps([
+                        width - insets.trailing,
+                        0.,
+                        insets.trailing,
+                        insets.height
+                    ]),
+                    "{name} rtl={rtl}: action under trailing caption area: {action:?}"
+                );
+                rt.click("selection-action");
+                rt.frame(0.);
+                assert!(
+                    rt.state.clicked,
+                    "{name} rtl={rtl}: selection action click missed"
+                );
+            }
+        }
+        components::set_chrome_state(ChromeInsets::default(), false);
+        components::set_chrome_sidebar_width(228.);
+    }
+
     #[test]
     fn content_chrome_padding_tracks_sidebar_side() {
         use rune::ChromeInsets;
@@ -551,7 +652,7 @@ mod tests {
         assert_eq!(components::content_chrome_padding(), (0., 0.));
         // Windows RTL, compact 60px rail: the remaining 78px of caption buttons spills onto content.
         components::set_chrome_sidebar_width(60.);
-        assert_eq!(components::content_chrome_padding(), (0., 78.));
+        assert_eq!(components::content_chrome_padding(), (78., 0.));
         // macOS LTR, expanded sidebar: traffic lights sit over the left sidebar.
         components::set_chrome_sidebar_width(228.);
         components::set_chrome_state(ChromeInsets::new(78., 0., 28.), false);
@@ -562,7 +663,11 @@ mod tests {
         // macOS-like left inset in RTL always pads the content's left edge.
         components::set_chrome_sidebar_width(228.);
         components::set_chrome_state(ChromeInsets::new(78., 0., 28.), true);
-        assert_eq!(components::content_chrome_padding(), (78., 0.));
+        assert_eq!(components::content_chrome_padding(), (0., 78.));
+        // Windows RTL runtime insets put the mirrored caption buttons on the physical left.
+        components::set_chrome_sidebar_width(228.);
+        components::set_chrome_state(ChromeInsets::new(138., 0., 32.), true);
+        assert_eq!(components::content_chrome_padding(), (0., 138.));
         components::set_chrome_state(ChromeInsets::default(), false);
         components::set_chrome_sidebar_width(228.);
     }
