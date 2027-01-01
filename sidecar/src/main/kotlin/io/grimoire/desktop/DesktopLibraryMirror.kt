@@ -2145,7 +2145,9 @@ class DesktopLibraryMirror(
             )
             if (url == null) {
                 // Its own time, not one raised above what arrived or was queued since: it was opened then.
-                sync.queueAt(edit, stampOrUnknown(openedAt.takeUnless { undated }) ?: return, openedAt)
+                val stamp = stampOrUnknown(openedAt.takeUnless { undated }) ?: return
+                sync.queueAt(edit, stamp, openedAt)
+                if (account != null) WeighedClaims.keep(sql, novelId, stamp)
                 queued++
             } else {
                 queue(edit, openedAt)
@@ -2373,7 +2375,7 @@ class DesktopLibraryMirror(
                 if (page.size < 200) break
                 after = page.last().position
             }
-            if (waitingResumes.isEmpty()) return
+            if (waitingResumes.isEmpty()) return WeighedClaims.clear(sql)
             for ((_, group) in waitingResumes.groupBy { (it.edit as SyncEdit.PutResume).novelId }) {
                 val entry = group.last()
                 val edit = entry.edit as SyncEdit.PutResume
@@ -2384,6 +2386,8 @@ class DesktopLibraryMirror(
                     resolveChapterUrl(sql, edit.novelId, key, remote.chapterId, chapterList(key).keys, exchange(sql, key))
                         ?.let { isOfAnother(key, it, remote.chapterTitle, remote.hlc) } == true
                 }
+                // It won against this device's own place already, and nothing of another device came since.
+                if (arriving == null && WeighedClaims.has(sql, edit.novelId, entry.hlc)) continue
                 val chapters = orderedChapters(key)
                 val conflict = conflict(key, edit.novelId, chapters, deviceId, edit.chapterId, entry.hlc, edit.knownRead, arriving)
                 val waitingIndex = conflict.waitingOrder

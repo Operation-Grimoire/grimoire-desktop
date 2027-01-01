@@ -1,7 +1,9 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.SyncSql
+import io.grimoire.reading.sync.encodeHlc
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -190,6 +192,23 @@ internal object OutsideLibrary {
         sql.execute("DELETE FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX' AND name IN ($inLibrary)")
         sql.execute("UPDATE settings SET value = '0' WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'")
     }
+}
+
+/**
+ * The claim of an opening made outside the library or signed out, once it won against the account's place. A pull can come
+ * between that and its push, and must not take the account's place from before for no place at all. Kept in `settings`, by
+ * the book's sync id, with the time of the claim, until no claim waits.
+ */
+internal object WeighedClaims {
+    private const val PREFIX = "continue_weighed:"
+
+    fun keep(sql: SyncSql, novelId: String, stamp: Hlc) =
+        sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", listOf(PREFIX + novelId, encodeHlc(stamp)))
+
+    fun has(sql: SyncSql, novelId: String, stamp: Hlc): Boolean =
+        sql.query("SELECT 1 FROM settings WHERE name = ? AND value = ?", listOf(PREFIX + novelId, encodeHlc(stamp))) { true }.isNotEmpty()
+
+    fun clear(sql: SyncSql) = sql.execute("DELETE FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'")
 }
 
 /** A place in the chapter at [url], with the last opening of the chapter when it was kept, and the last [note] of sync until then. */
