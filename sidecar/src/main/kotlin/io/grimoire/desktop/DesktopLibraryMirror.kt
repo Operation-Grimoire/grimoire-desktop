@@ -1758,10 +1758,13 @@ class DesktopLibraryMirror(
             val place = row.progress
             val placedAt = placedAt(key, place)
             val opened = stampOrUnknown(placedAt)
-            // A place that waits in the queue from before this one, which was not collected before its book left.
-            val outrun = placesBefore(key, place).any { movedAt(it) != null } &&
-                records.queuedChapters(novelId, setOf(url)).filter { it.first.progress != null }.maxByOrNull { it.second }
-                    ?.let { (edit, stamp) -> !samePlace(edit.progress!!.fraction, place) && opened!! > stamp } == true
+            // A place that waits in the queue from before this one, which was not collected before its book left, or was made outside.
+            val queuedPlace = records.queuedChapters(novelId, setOf(url)).filter { it.first.progress != null }.maxByOrNull { it.second }
+                ?.takeIf { (edit, _) -> !samePlace(edit.progress!!.fraction, place) }
+            val changedOutside = place != null && allBefore(key).let { all -> all.isNotEmpty() && all.none { samePlace(it.fraction, place) } }
+            val outrun = queuedPlace != null &&
+                (changedOutside || placesBefore(key, place).any { movedAt(it) != null } && opened!! > queuedPlace.second)
+            val afterQueued = queuedPlace?.second?.after(state.deviceId)?.takeIf { outrun }
             val placeSince = PROGRESS in since || !outrun && waiting.any { it.progress != null }
             val settled = settled()
             // Once all the account has is here, what it was known to have and has no more counts for nothing.
@@ -1789,8 +1792,7 @@ class DesktopLibraryMirror(
             val movedOn = lastPlace(sql, listOfNotNull(record) + saidByNumber(book, novelId, url))
                 ?.takeIf { (_, there) -> movedOutside(key, place, there) }?.first?.hlc?.after(state.deviceId)
             // So is it later than the place the reader had then, also when the account never heard of that one.
-            val sinceKept = allBefore(key).takeIf { all -> all.none { place != null && samePlace(it.fraction, place) } }
-                ?.mapNotNull(::movedAt)?.maxOrNull()?.let { stampOrUnknown(it) }
+            val sinceKept = allBefore(key).takeIf { changedOutside }?.mapNotNull(::movedAt)?.maxOrNull()?.let { stampOrUnknown(it) }
             val placed = when {
                 placeSince || !outrun && record != null && samePlace(record.progress?.fraction ?: 0.0, place) -> null
                 last != null -> when {
@@ -1802,8 +1804,8 @@ class DesktopLibraryMirror(
                     else -> Hlc.newest(signedOut, opened)
                 }
                 place == null || place <= 0.0 -> decision?.place
-                row.read && place >= 1.0 -> listOfNotNull(finished, decision?.place, movedOn, sinceKept).max()
-                else -> listOfNotNull(opened, decision?.place, movedOn, sinceKept).max()
+                row.read && place >= 1.0 -> listOfNotNull(finished, decision?.place, movedOn, sinceKept, afterQueued).max()
+                else -> listOfNotNull(opened, decision?.place, movedOn, sinceKept, afterQueued).max()
             }
             fun own(stamp: Hlc) = if (stamp.deviceId == state.deviceId) stamp else stamp.after(state.deviceId)
             suspend fun say(stamp: Hlc, marks: Boolean, places: Boolean) {

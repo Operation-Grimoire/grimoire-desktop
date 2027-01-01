@@ -270,6 +270,24 @@ class UnsentReadingRemovalTest {
         assertEverywhere(1, 0.9, continues = 1, one, other)
     }
 
+    @Test fun readingOnWhileTheBookIsAwayFollowsAPlaceThatWaitsInTheQueue() {
+        val (one, other) = pair()
+        at(32); one.scroll(1, 0.85); one.collect()
+        at(40); one.member(false); one.collect()
+        at(50); one.scroll(1, 0.9)
+        at(60); one.member(true)
+        assertEverywhere(1, 0.9, continues = 1, one, other)
+    }
+
+    @Test fun readingOnWhileTheBookIsAwaySurvivesAnotherRemoval() {
+        val (one, other) = pair()
+        at(32); one.scroll(1, 0.85)
+        at(40); one.member(false)
+        at(50); one.scroll(1, 0.9)
+        at(51); one.member(true); one.member(false); one.member(true)
+        assertEverywhere(1, 0.9, continues = 1, one, other)
+    }
+
     @Test fun marksChangedAgainWhileTheBookIsAwayHaveTheirOwnTime() {
         val (one, other) = pair()
         at(20); one.mark(3, true); one.sync(); other.sync()

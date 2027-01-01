@@ -257,7 +257,13 @@ internal sealed class KeptPlaces(private val prefix: String) {
                ON h.source_id = p.source_id AND h.novel_url = p.novel_url AND h.chapter_url = p.chapter_url
                WHERE p.source_id = ? AND p.novel_url = ?""", listOf(key.sourceId, key.url),
         ) { KeptPlace(it.text(0)!!, it.double(1)!!, it.long(2), it.text(3), note, it.long(4)) }.filter { only == null || it.url in only }
-            .map { place -> before[place.url]?.takeIf { it.fraction == place.fraction } ?: place }
+            .map { place ->
+                val last = before[place.url] ?: return@map place
+                // Nobody noted when the reader moved on outside the library: not before the place that was kept until now.
+                if (last.fraction == place.fraction) last
+                else if (place.movedAt != null || last.movedAt == null) place
+                else KeptPlace(place.url, place.fraction, place.openedAt, place.title, place.note, maxOf(last.movedAt, place.openedAt ?: 0L))
+            }
         val urls = now.mapTo(HashSet()) { it.url }
         write(sql, key, now + before.values.filter { it.url !in urls })
     }
