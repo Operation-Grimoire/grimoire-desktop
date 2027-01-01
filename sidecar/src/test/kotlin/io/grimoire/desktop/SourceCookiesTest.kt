@@ -77,6 +77,21 @@ class SourceCookiesTest {
         )) {
             assertEquals(category, sourceCategory(IllegalStateException("private", failure)))
         }
+        for ((message, code) in listOf(
+            "Incorrect hidden categories PIN" to "Incorrect hidden categories PIN",
+            "Repository is already added" to "repo_added",
+            "This index URL is already used" to "repo_used",
+            "Expected an HTTP(S) JSON index URL" to "repo_url",
+            "Invalid repository address" to "repo_url",
+            "Repository URL cannot contain a query or fragment" to "repo_url",
+            "Use the built-in official repository" to "repo_official",
+            "Go online to add a repository" to "offline",
+            "Unsigned repository requires confirmation" to "repo_unsigned",
+            "The repository key must be a base64 Ed25519 public key" to "repo_key",
+            "The index signature does not match the repository key" to "repo_signature",
+            "The index signature is not valid base64" to "repo_signature",
+            "The index signature is too large" to "repo_signature",
+        )) assertEquals(code, ReaderState(error = message).toJson { false }.getString("error"))
         assertEquals("action_failed", ReaderState(error = "private").toJson { false }.getString("error"))
     }
 

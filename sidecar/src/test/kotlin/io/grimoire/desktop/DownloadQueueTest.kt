@@ -233,6 +233,41 @@ class DownloadQueueTest {
     }
 
     @Test
+    fun verificationDoesNotRetryAnotherFailedWholeBook() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val other = NovelKey(key.sourceId, "/other")
+            for (book in listOf(key, other)) {
+                library.remember(book, Novel(book.url, "Story", Language.EN), emptyList())
+                library.enqueueEpub(book)
+            }
+            val checks = BrowserChallenges()
+            val otherStarted = CompletableDeferred<Unit>()
+            val worker = DesktopDownloadWorker(library, Dispatchers.IO, { true }, { false }, { sources },
+                fetch = { error("Unexpected chapter") }, save = { _, _, _ -> error("Unexpected save") },
+                changed = {}, reportError = {}, concurrency = { 2 }, challenges = checks, epub = { entry ->
+                    if (entry.key.novel == key) {
+                        otherStarted.await()
+                        throw BrowserCheckRequired("https://example.org/check")
+                    }
+                    otherStarted.complete(Unit)
+                    awaitUntil { checks.state.value?.retryable == true }
+                    throw EpubFailure("invalid_epub")
+                })
+            worker.start()
+            try {
+                awaitUntil { checks.state.value != null && worker.activeId == null }
+                val queue = library.downloadQueue(0, null, true)
+                assertEquals(1, queue.queued)
+                assertEquals(1, queue.failed)
+                assertEquals("queue.verify", worker.notice(key.sourceId))
+            } finally {
+                worker.stop()?.join()
+                worker.dispose()
+            }
+        }
+    }
+
+    @Test
     fun parallelFailuresDoNotSpendAnotherChaptersRetryBudget() = runBlocking {
         assertEquals(900_000L, SourceHttpFailure(429, "999999999").delayMillis)
         assertEquals(900_000L, SourceHttpFailure(503, "Fri, 01 Jan 2100 00:00:00 GMT").delayMillis)

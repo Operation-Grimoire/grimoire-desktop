@@ -1165,7 +1165,19 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     .put("offline", offline)
     .put("error", error?.let { message ->
         when (message) {
-            "Incorrect hidden categories PIN", "The hidden categories PIN changed on another device. Enter the new PIN",
+            "Incorrect hidden categories PIN", "The hidden categories PIN changed on another device. Enter the new PIN" -> message
+            "Repository is already added" -> "repo_added"
+            "This index URL is already used" -> "repo_used"
+            "Expected an HTTP(S) JSON index URL" -> "repo_url"
+            "Invalid repository address" -> "repo_url"
+            "Repository URL cannot contain a query or fragment" -> "repo_url"
+            "Use the built-in official repository" -> "repo_official"
+            "Go online to add a repository" -> "offline"
+            "Unsigned repository requires confirmation" -> "repo_unsigned"
+            "The repository key must be a base64 Ed25519 public key" -> "repo_key"
+            "The index signature does not match the repository key" -> "repo_signature"
+            "The index signature is not valid base64" -> "repo_signature"
+            "The index signature is too large" -> "repo_signature"
             "epub_save", "invalid_epub", "source_missing", "browser_check", "timeout", "connection", "offline", "source_unavailable" -> message
             else -> if (HTTP_STATUS.containsMatchIn(message)) "source_unavailable" else "action_failed"
         }

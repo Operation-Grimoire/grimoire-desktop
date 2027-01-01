@@ -174,6 +174,13 @@ impl State {
     }
     fn action_failure(&self, message: &str) -> String {
         self.i18n.t(match message {
+            "repo_added" => "extensions.alreadyAdded",
+            "repo_used" => "extensions.indexUsed",
+            "repo_url" => "extensions.invalidIndex",
+            "repo_official" => "extensions.useOfficial",
+            "repo_unsigned" => "extensions.unsignedWarning",
+            "repo_key" => "extensions.invalidKey",
+            "repo_signature" => "extensions.invalidSignature",
             "invalid_epub" => "errors.invalidEpub",
             "epub_save" => "errors.saveEpub",
             "source_missing" => "chapterList.sourceMissingUnnamed",
@@ -804,6 +811,13 @@ mod tests {
     fn source_errors_explain_how_to_recover() {
         let s = State::default();
         for (code, key) in [
+            ("repo_added", "extensions.alreadyAdded"),
+            ("repo_used", "extensions.indexUsed"),
+            ("repo_url", "extensions.invalidIndex"),
+            ("repo_official", "extensions.useOfficial"),
+            ("repo_unsigned", "extensions.unsignedWarning"),
+            ("repo_key", "extensions.invalidKey"),
+            ("repo_signature", "extensions.invalidSignature"),
             ("timeout", "errors.timeout"),
             ("connection", "errors.connection"),
             ("offline", "errors.offline"),

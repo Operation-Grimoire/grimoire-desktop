@@ -142,9 +142,9 @@ internal class DesktopDownloadWorker(
     @Synchronized private fun retryLater(entry: QueuedDownload, failure: Throwable): Boolean {
         val source = entry.key.novel.sourceId
         if (browserCheckOf(failure) != null) return holdForCheck(source, failure)
-        if (gates[source]?.verifying == true) return true
         // Repeating a whole file may consume a download quota. Only retry it on request.
         if (entry.key.url == SOURCE_EPUB) return false
+        if (gates[source]?.verifying == true) return true
         val status = failure.causes().filterIsInstance<SourceHttpFailure>().firstOrNull()
         val code = status?.status ?: failure.causes().firstNotNullOfOrNull {
             it.message?.let(HTTP_STATUS::find)?.groupValues?.get(1)?.toIntOrNull()
