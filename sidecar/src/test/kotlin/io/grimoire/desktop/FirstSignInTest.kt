@@ -4,6 +4,8 @@ import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.Fact
+import io.grimoire.reading.Ledger
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.ChapterProgress
 import io.grimoire.reading.sync.Hlc
@@ -460,6 +462,37 @@ class FirstSignInTest {
         assertEquals("Two", settle(service, computer, other).first())
     }
 
+    /** Each put the book out of sight, in a category the other one shows. */
+    @Test fun aBookHiddenOnBothSidesDoesNotComeIntoTheOpen() {
+        for (removed in listOf(false, true)) {
+            val service = service()
+            val (computer, other) = twoComputers(service)
+            if (removed) { at(15); computer.library.favorite(key, false); computer.sync(); other.sync() }
+            at(20); computer.signOut()
+            at(25); if (removed) computer.library.favorite(key, true)
+            computer.move("Hidden"); computer.rate(9); computer.call("Mine", null)
+            at(30); other.library.setCategoryHidden(other.category("One"), true)
+            other.library.setCategoryHidden(other.category("Hidden"), false); other.sync()
+            at(40); computer.signIn(service)
+            assertEquals("the rest is said", listOf("One", 9, "Mine", null), settle(service, computer, other))
+            assertTrue(service.novel().inLibrary)
+            for (device in listOf(computer, other)) {
+                assertTrue(device.library.categories().single { it.id == device.book().categoryId }.isHidden)
+                assertFalse(device.library.categories().single { it.name == "Hidden" }.isHidden)
+            }
+        }
+    }
+
+    @Test fun aMoveIntoACategoryShownMeanwhileStandsWhenTheAccountHidesNothing() {
+        val service = service()
+        val (computer, other) = twoComputers(service)
+        at(20); computer.signOut()
+        at(25); computer.move("Hidden")
+        at(30); other.library.setCategoryHidden(other.category("Hidden"), false); other.sync()
+        at(40); computer.signIn(service)
+        assertEquals("Hidden", settle(service, computer, other).first())
+    }
+
     @Test fun aBookPutBackWhileSignedOutStays() {
         for (shelf in listOf("Hidden", "Two", "One", null)) for (sent in listOf(true, false)) {
             val service = service()
@@ -492,6 +525,36 @@ class FirstSignInTest {
             at(40); computer.signIn(service); other.sync(); computer.sync()
             assertFalse("put back $putBack", service.novel().inLibrary)
             for (device in listOf(computer, other)) assertFalse(device.book().favorite)
+        }
+    }
+
+    /** A mark and a place held until their chapter is certain are as old as they are, also after a sign-out. */
+    @Test fun whatWasHeldAtTheSignOutKeepsItsTime() {
+        for (whole in listOf(true, false)) {
+            val service = service()
+            at(0)
+            val computer = Computer()
+            computer.signIn(service)
+            val other = Computer()
+            other.signIn(service)
+            fun certain(yes: Boolean) = computer.library.extensionWrite { db ->
+                JdbcSyncSql(db).saveLedger(key, Ledger(listOf(2, 3, 4).associate { "/c/$it" to Fact(doubted = !yes, verifying = !yes) }, protectedBook = true))
+            }
+            at(10); computer.open(3); computer.scroll(3, 0.5)
+            if (whole) computer.library.markChapters(listOf(2, 4).map { ChapterKey(key, "/c/$it") }, true, now.get()) else computer.mark(2, true)
+            certain(false)
+            computer.sync()
+            assertNull("held", service.chapter(2))
+            assertNull("held", service.chapter(3))
+            at(14); other.mark(2, true); other.sync()
+            at(15); other.mark(2, false); other.open(3); other.scroll(3, 0.75); other.sync()
+            at(16); computer.sync()
+            at(20); computer.signOut(); certain(true)
+            at(40); computer.signIn(service); other.sync(); computer.sync()
+            assertFalse("the later unread stands", service.chapter(2)!!.read)
+            assertEquals("the later place stands", 0.75, service.chapter(3)!!.progress!!.fraction, 1e-6)
+            for (device in listOf(computer, other)) assertFalse("/c/2" in device.book().readChapters)
+            if (whole) assertEquals("what nobody else marked is said, as old as it is", 10.0, second(service.chapter(4)), 0.0)
         }
     }
 

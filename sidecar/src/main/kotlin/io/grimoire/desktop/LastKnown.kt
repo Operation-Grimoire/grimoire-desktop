@@ -10,6 +10,7 @@ import io.grimoire.reading.sync.SyncRecords
 import io.grimoire.reading.sync.SyncSql
 import io.grimoire.reading.sync.decodeHlc
 import io.grimoire.reading.sync.encodeHlc
+import io.grimoire.reading.sync.syncState
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -120,7 +121,7 @@ internal object LastKnown {
     }
 
     /**
-     * At sign-out, before the notes and the queue go: keeps each mark that waits in them, with its time by [stampOf]. One
+     * At sign-out, before the notes, the queue and what is held go: keeps each mark that waits in them, with its time by [stampOf]. One
      * that was kept at an earlier sign-out and is older gives way.
      */
     fun rememberUnsent(sql: SyncSql, stampOf: (Long) -> Hlc) {
@@ -134,12 +135,13 @@ internal object LastKnown {
         val places = sql.query("SELECT source_id, novel_url, chapter_url FROM sync_changes WHERE kind = 'chapter' AND field IN ('progress', 'new') AND chapter_url IS NOT NULL") {
             NovelKey(it.long(0)!!, it.text(1)!!) to it.text(2)!!
         }.groupBy({ it.first }, { it.second })
-        if (!queued && notes.isEmpty() && places.isEmpty()) return
+        val held = sql.syncState()?.let { heldChapterEdits(sql, it.account) }.orEmpty()
+        if (!queued && notes.isEmpty() && places.isEmpty() && held.isEmpty()) return
         val books = sql.query("SELECT source_id, novel_url FROM books WHERE favorite = 1") { NovelKey(it.long(0)!!, it.text(1)!!) }
         for (key in books) {
             val noted = notes[key].orEmpty()
             val moved = places[key].orEmpty().toHashSet()
-            if (!queued && noted.isEmpty() && moved.isEmpty()) continue
+            if (!queued && noted.isEmpty() && moved.isEmpty() && key !in held) continue
             val novelId = DesktopLibraryMirror.syncNovelId(key) ?: continue
             // Read in incognito only is not read to sync.
             val read = sql.query(
@@ -156,7 +158,8 @@ internal object LastKnown {
             val urls = if (!queued) emptySet() else rows.keys + sql.query(
                 "SELECT chapter_url FROM chapter_progress WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
             ) { it.text(0)!! }
-            if (queued) for ((edit, stamp) in records.queuedChapters(novelId, urls)) {
+            val edits = if (queued) records.queuedChapters(novelId, urls) else emptyList()
+            for ((edit, stamp) in edits + held[key].orEmpty()) {
                 if (edit.progress != null) moved += edit.chapterUrl
                 val isRead = edit.read?.read ?: continue
                 // One that says all there is to say has "unread" in it also for a chapter nobody read.

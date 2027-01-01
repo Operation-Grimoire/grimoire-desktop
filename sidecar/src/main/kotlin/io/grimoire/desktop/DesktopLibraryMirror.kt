@@ -2495,25 +2495,39 @@ class DesktopLibraryMirror(
         // ---- From sync to the app ----
 
         /**
-         * After the first complete pull, before anything is sent: a move made while signed out ([novelChanged]) does not take
-         * a book out of a hidden category that another device put it in, or hid, meanwhile. Only out of the one it was known
-         * to be hidden in.
+         * After the first complete pull, before anything is sent: a move made while signed out ([novelChanged]) does not bring
+         * a book into the open out of a hidden category that another device put it in, or hid, meanwhile. Only out of the one
+         * it was known to be hidden in. The same for a move into a category that was hidden then and is not any more. What
+         * else the edit says still goes.
          */
         suspend fun checkOpenMoves() {
             val state = sync.state() ?: return
             val signedOut = LastKnown.signedOutAt(sql, state.account)?.let { Hlc(it, 0, state.deviceId) } ?: return
-            val moves = sql.query(
-                "SELECT o.position, n.id, n.categoryId FROM sync_outbox o JOIN sync_novels n ON n.id = o.record " +
-                    "JOIN sync_categories c ON c.id = n.categoryId AND c.hidden = 1 " +
-                    "WHERE o.kind = 'NOVEL' AND o.hlc = ? AND o.batch IS NULL AND o.rejection IS NULL",
-                listOf(encodeHlc(signedOut)),
-            ) { Triple(it.long(0)!!, it.text(1)!!, it.text(2)!!) }
-            if (moves.isEmpty()) return
+            val moved = sql.query(
+                "SELECT DISTINCT n.id, n.categoryId FROM sync_outbox o JOIN sync_novels n ON n.id = o.record " +
+                    "JOIN sync_categories c ON c.id = n.categoryId AND c.hidden = 1 WHERE o.kind = 'NOVEL'",
+            ) { it.text(0)!! to it.text(1)!! }
+            if (moved.isEmpty()) return
             val before = LastKnown.categories(sql)
-            for ((position, novelId, category) in moves) {
-                if (before[category]?.hidden == true && LastKnown.book(sql, novelId)?.category == category) continue
-                sync.dequeue(listOf(position))
-                records.novel(novelId)?.let { show(it) }
+            for ((novelId, category) in moved) {
+                val last = LastKnown.book(sql, novelId) ?: continue
+                if (last.category == category && before[category]?.hidden == true) continue
+                // Shown again here, and the account has not heard yet.
+                if (knownCategory(category)?.hidden != true) continue
+                var withdrawn = false
+                for (row in sync.queuedFor(RecordRef(RecordKind.NOVEL, novelId), 0)) {
+                    val edit = row.edit as? SyncEdit.PutNovel ?: continue
+                    val choice = edit.category ?: continue
+                    if (row.batch != null || row.rejection != null) continue
+                    val target = (choice as? Choice.Set)?.value
+                    if (target != null && knownCategory(target)?.hidden == true) continue
+                    if (row.hlc != signedOut && before[target]?.hidden != true) continue
+                    val rest = edit.copy(category = null)
+                    if (rest == SyncEdit.PutNovel(novelId, edit.sourceId, edit.novelUrl)) sync.dequeue(listOf(row.position))
+                    else sync.replace(row.copy(edit = rest))
+                    withdrawn = true
+                }
+                if (withdrawn) records.novel(novelId)?.let { show(it) }
             }
         }
 
