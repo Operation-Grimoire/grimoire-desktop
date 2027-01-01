@@ -1653,20 +1653,23 @@ class DesktopLibraryMirror(
          * - After a sign-out from this same account only what differs from what it was known to have is said. It changed after
          *   the sign-out, so its time is not before that, and "unread" is said too, if the reader marked it: a chapter without
          *   a row of its own may only have come back with its book. What had not gone by then has its own time, and is what a
-         *   later mark is told by.
+         *   later mark is told by. Of a chapter that is not certain here it is queued too, to be held: after this sign-in
+         *   nobody knows any more what differs, or since when.
          */
         private suspend fun sayBefore(novelId: String, key: ChapterKey, since: Set<String>) {
             val url = key.url
             val book = key.novel
             if (SyncLimits.url(url) == null || !ImportedBookIdentity.syncsChapter(book, url) || sources.isDoubted(book, url)) return
             val guard = exchange(sql, book)
-            if (!guard.allows(url)) return
             val state = sync.state() ?: return
+            val signedOutAt = LastKnown.signedOutAt(sql, state.account)
+            val unsure = !guard.allows(url)
+            if (unsure && (signedOutAt == null || !guard.waits(url))) return
             val id = SyncIds.chapterId(novelId, url)
             val row = chapterRow(key)
             val offered = records.chapterState(id)
             val record = offered?.takeIf(guard::accepts)
-            if (offered != null && record == null) return
+            if (offered != null && record == null && !unsure) return
             if (isOfAnother(book, url, record?.chapterTitle, record?.hlc)) return chapterChanged(novelId, row, emptySet(), clock.wallMillis())
             // A pull that stopped halfway can be hiding what the account says of this chapter.
             if (record == null && state.scanDirty) return later(CHAPTER, book, url)
@@ -1675,9 +1678,8 @@ class DesktopLibraryMirror(
             val markSince = READ in since || ASKED in since || RESTART in since || waiting.any { it.read != null }
             val placeSince = PROGRESS in since || waiting.any { it.progress != null }
             val settled = settled()
-            val signedOutAt = LastKnown.signedOutAt(sql, state.account)
             // Once all the account has is here, what it was known to have and has no more counts for nothing.
-            val last = if (signedOutAt == null || settled && record == null) null else lastKnown(book, novelId).let { it[url] ?: it[""]?.copy(chapterUrl = url) }
+            val last = if (signedOutAt == null || settled && offered == null) null else lastKnown(book, novelId).let { it[url] ?: it[""]?.copy(chapterUrl = url) }
             val decision = sources.decision(book, url)
             val finishedAt = knownFirstRead(row)
             val place = row.progress

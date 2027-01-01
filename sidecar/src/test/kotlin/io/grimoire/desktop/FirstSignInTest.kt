@@ -530,7 +530,8 @@ class FirstSignInTest {
 
     /** A mark and a place held until their chapter is certain are as old as they are, also after a sign-out. */
     @Test fun whatWasHeldAtTheSignOutKeepsItsTime() {
-        for (whole in listOf(true, false)) {
+        // The chapters are certain again before the sign-in, or only after its first complete pull.
+        for (whole in listOf(true, false)) for (late in listOf(false, true)) {
             val service = service()
             at(0)
             val computer = Computer()
@@ -549,11 +550,19 @@ class FirstSignInTest {
             at(14); other.mark(2, true); other.sync()
             at(15); other.mark(2, false); other.open(3); other.scroll(3, 0.75); other.sync()
             at(16); computer.sync()
-            at(20); computer.signOut(); certain(true)
-            at(40); computer.signIn(service); other.sync(); computer.sync()
+            at(20); computer.signOut()
+            if (!late) certain(true)
+            // The same again after a second sign-out.
+            at(30); computer.signIn(service)
+            if (late) { at(32); computer.signOut(); at(35); computer.signIn(service); computer.sync() }
+            if (late && whole) assertNull("still held", service.chapter(4))
+            at(40); certain(true)
+            computer.library.remember(key, computer.book().novel, computer.book().chapters)
+            computer.sync(); other.sync(); computer.sync()
             assertFalse("the later unread stands", service.chapter(2)!!.read)
             assertEquals("the later place stands", 0.75, service.chapter(3)!!.progress!!.fraction, 1e-6)
-            for (device in listOf(computer, other)) assertFalse("/c/2" in device.book().readChapters)
+            assertFalse("/c/2" in other.book().readChapters)
+            if (!late) assertFalse("/c/2" in computer.book().readChapters)
             if (whole) assertEquals("what nobody else marked is said, as old as it is", 10.0, second(service.chapter(4)), 0.0)
         }
     }

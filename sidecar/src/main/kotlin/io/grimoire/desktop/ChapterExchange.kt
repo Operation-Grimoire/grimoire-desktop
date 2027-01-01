@@ -103,6 +103,9 @@ internal class ChapterExchange(private val sql: SyncSql, val key: NovelKey) {
     }
 
     fun allows(url: String) = decide(url, Direction.OUT).outcome == Outcome.ALLOW
+
+    /** Whether what is said of the chapter is held until the chapter is certain, and goes then ([releaseChapterEdits]). */
+    fun waits(url: String) = decide(url, Direction.OUT).reason.let { it == Reason.VERIFY || it == Reason.UNCLASSIFIED }
 }
 
 internal fun Connection.rememberDisplaced(key: NovelKey, urls: Set<String>) {
