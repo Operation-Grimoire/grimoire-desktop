@@ -70,6 +70,8 @@ pub struct MigrateUi {
     pending_same: bool,
     /// Sources whose page was opened for a check or a sign-in; asking again can help now.
     visited: HashSet<String>,
+    /// Sources whose browser window was already requested, so a closed or failed visit can retry.
+    attempted: HashSet<String>,
 }
 impl Default for MigrateUi {
     fn default() -> Self {
@@ -89,6 +91,7 @@ impl Default for MigrateUi {
             saw_busy: false,
             pending_same: false,
             visited: HashSet::new(),
+            attempted: HashSet::new(),
         }
     }
 }
@@ -290,6 +293,7 @@ fn start(s: &mut State, query: String) {
     s.migrate.sources_open = false;
     s.migrate.result_page = 0;
     s.migrate.visited.clear();
+    s.migrate.attempted.clear();
     s.migrate.draft = TextEdit::new(query.clone());
     let picked = s.migrate.picked.clone();
     s.send(Command::StartMigration {
@@ -446,6 +450,7 @@ fn visit(s: &mut State, source_id: &str, verify: Option<&str>) {
         login: verify.is_none(),
         preview: s.migrate.chosen.as_ref().map(|c| c.novel.url.clone()),
     };
+    s.migrate.attempted.insert(source_id.to_owned());
     s.launch_visit(source, verify, false, Some(visit));
 }
 
@@ -526,7 +531,8 @@ fn recovery(s: &State, c: &Colors, r: Recovery, key: &str) -> Vec<El> {
         );
     }
     let retry = r.retry;
-    if visit_url.is_some() && !r.busy && (!check || visited) {
+    let tried = s.migrate.attempted.contains(&r.source_id) && !s.browser_active;
+    if visit_url.is_some() && !r.busy && (!check || visited || tried) {
         let id = r.source_id.clone();
         out.push(
             ActionButton::Ghost
