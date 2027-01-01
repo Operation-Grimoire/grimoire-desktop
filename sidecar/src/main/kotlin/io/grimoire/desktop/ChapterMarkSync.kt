@@ -12,6 +12,7 @@ import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncSql
 import io.grimoire.reading.sync.SyncSqlDatabase
 import io.grimoire.reading.sync.queueChapterMarks
+import io.grimoire.reading.sync.splitChapterMarks
 import kotlinx.coroutines.runBlocking
 import java.sql.Connection
 
@@ -106,6 +107,19 @@ internal fun Connection.queueMarks(book: SavedBook, asked: List<ChapterKey>, rea
                 .map { ChapterMark(it.url, it.name, it.chapterNumber.toString().toDoubleOrNull()) }
             val unchanged = marks.mapNotNullTo(HashSet()) {
                 it.chapterUrl.takeIf { url -> url !in book.incognitoRead && (url in book.readChapters) == read }
+            }
+            // A later read replaces an unsent bulk unread, including an unchanged request.
+            // Keep frozen batches intact and preserve the request flags on the surviving chapters.
+            if (read) {
+                val changed = marks.mapTo(HashSet()) { it.chapterUrl } - unchanged
+                for (entry in queuedChapterMarks(novel)) {
+                    val list = entry.edit as SyncEdit.PutChapterMarks
+                    if (entry.batch != null || entry.position > tap.position || list.read) continue
+                    val replaced = list.chapters.indices.filterTo(HashSet()) { list.chapters[it].chapterUrl in changed }
+                    if (replaced.isEmpty()) continue
+                    val rest = entry.splitChapterMarks(replaced) { _, _ -> }
+                    if (rest == null) dequeue(listOf(entry.position)) else replace(rest)
+                }
             }
             queueChapterMarks(novel, read, if (marks.size == 1) ReadCause.EXPLICIT else ReadCause.BULK,
                 marks, firstReadAt = origin.time(at).takeIf { read }, wallNow = at,

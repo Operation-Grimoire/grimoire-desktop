@@ -77,6 +77,10 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
     /** While set, each edit counts as made when it arrives, as the first sign-in of an earlier version had it. */
     var stamped = false
     var onPush: (String, List<StampedEdit>) -> Unit = { _, _ -> }
+    var refuse: (SyncEdit) -> Boolean = { false }
+    var afterPush: () -> Unit = {}
+    var pageSize = Int.MAX_VALUE
+    var beforePull: (String?) -> Unit = {}
 
     fun record(ref: RecordRef): SyncRecord? = records[ref]
 
@@ -135,6 +139,7 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
             hiddenLock?.let { lockPushes += it }
             return PushResponse(edits.map { apply(it, now) }, now, hiddenLock?.let { applyLock(it, now) })
                 .also { receipts[clientToken] = (edits to hiddenLock) to it }
+                .also { afterPush() }
         }
 
         override suspend fun pull(deviceId: String, cursor: String?, limit: Int): PullResponse {
@@ -143,7 +148,8 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
             val from = cursor?.split('.')?.get(2)?.toLong() ?: 0L
             if (apart) return PullResponse(emptyList(), "c1.1.$from", true, clock(), null)
             val waiting = records.values.filter { it.seq in (from + 1)..head }.sortedBy { it.seq }
-            val changes = waiting.take(limit)
+            beforePull(cursor)
+            val changes = waiting.take(minOf(limit, pageSize))
             val next = if (changes.size < waiting.size) changes.last().seq else head
             // The lock comes with the page whose range holds its place in the sequence.
             val held = lock?.takeIf { it.seq in (from + 1)..next }
@@ -175,6 +181,7 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
 
     private fun apply(sent: StampedEdit, now: Long): EditResult {
         val edit = sent.edit
+        if (refuse(edit)) return EditResult.Rejected(Rejection.QUOTA_EXCEEDED, now)
         val stamp = if (stamped) Hlc(now, 0, sent.hlc.deviceId) else sent.hlc
         if (stamp.wallMillis > now + Hlc.MAX_AHEAD_MILLIS) return EditResult.Rejected(Rejection.CLOCK_AHEAD, now)
         val ref = edit.target

@@ -601,7 +601,7 @@ class ReaderModel(
     }
 
     private fun requireVisible(key: NovelKey) {
-        check(state.value.hiddenShelvesUnlocked || !library.isHiddenBook(key)) { "Unlock hidden categories to open this book" }
+        check(state.value.hiddenShelvesUnlocked || !library.requiresUnlock(key)) { "Unlock hidden categories to open this book" }
     }
 
     /**
@@ -3699,14 +3699,19 @@ class ReaderModel(
      * Written in the call itself, as [createCategory]: the client offers Undo as soon as it returns, so
      * neither may be dropped because something else runs. All of [keys] leave, or none.
      */
-    fun removeFromLibrary(keys: Collection<NovelKey>) = changeMembership(keys, library::removeFromLibrary)
+    fun removeFromLibrary(keys: Collection<NovelKey>) = changeMembership(keys) { selected ->
+        selected.forEach(::requireVisible)
+        library.removeFromLibrary(selected)
+    }
 
     /** Undoes [removeFromLibrary]: the novels come back with the shelf, rating and settings they had. */
-    fun restoreToLibrary(keys: Collection<NovelKey>) = changeMembership(keys, library::restoreToLibrary)
+    fun restoreToLibrary(keys: Collection<NovelKey>) = changeMembership(keys) { selected ->
+        // A pull page may have arrived while the selection waited for its categories.
+        library.restoreToLibrary(selected) { selected.forEach(::requireVisible) }
+    }
 
     private fun changeMembership(keys: Collection<NovelKey>, change: (Collection<NovelKey>) -> Unit) {
         check(!closing.get()) { "Grimoire is closing" }
-        keys.forEach(::requireVisible)
         change(keys)
         synchronized(publishLock) {
             val open = state.value.book?.key?.takeIf { it in keys }?.let(library::book)
@@ -4481,6 +4486,7 @@ class ReaderModel(
     }
 
     private suspend fun setMembership(key: NovelKey, inLibrary: Boolean): SavedBook {
+        requireVisible(key)
         val entry = membership.setMembership(key, inLibrary) ?: error("Novel is no longer stored")
         return library.book(entry.key) ?: error("Novel is no longer stored")
     }

@@ -27,6 +27,28 @@ class AndroidDesktopSyncTest : AndroidDesktopConvergence() {
 
     private val hourAgo = System.currentTimeMillis() - 3_600_000
 
+    @Test fun olderReceiverHasThePrivateAccountRecordBeforeItCollectsTheReturn() {
+        val desktop = Desktop()
+        val phone = android()
+        desktop.save(Book(1))
+        desktop.synced()
+        phone.synced()
+        val shelf = desktop.category("Private", hidden = true)
+        desktop.library.updateBooksCategory(listOf(desktop.key(1)), shelf)
+        desktop.library.favorite(desktop.key(1), false)
+        desktop.synced()
+        phone.synced()
+        assertEquals(desktop.categoryId(shelf), phone.text("SELECT categoryId FROM sync_novels WHERE url='/n/1'"))
+        phone.exec("UPDATE novels SET favorite=1 WHERE url='/n/1'")
+        // The old mirror projects the category only when it collects the add.
+        assertNull(phone.long("SELECT categoryId FROM novels WHERE url='/n/1'"))
+        phone.queue()
+        assertEquals(phone.categoryRow("Private"), phone.long("SELECT categoryId FROM novels WHERE url='/n/1'"))
+        phone.synced()
+        desktop.synced()
+        assertEquals(shelf, desktop.library.book(desktop.key(1))!!.categoryId)
+    }
+
     @Test fun neitherDeviceSendsAnImportedBook() {
         val android = android()
         val desktop = Desktop()
