@@ -1276,13 +1276,14 @@ class DesktopLibraryMirror(
             if (sourceId == ANDROID_LOCAL_SOURCE_ID) null
             else SyncLimits.text(sourceName(sourceId)?.trim())?.trimEnd()?.takeIf { it.isNotEmpty() }
 
-        // When a refused add is followed by a removal, the account may already have the book
-        // outside the library. No new membership edit will supersede the add on retry.
-        private suspend fun cancelRefusedAdd(id: String) {
+        // A later local choice can already match the account, so no outgoing edit would
+        // supersede the opposite refused membership on retry. Keep independent fields.
+        private suspend fun cancelSupersededMembership(id: String, inLibrary: Boolean) {
             for (entry in sync.queuedFor(RecordRef(RecordKind.NOVEL, id), 0)) {
                 if (entry.rejection == null || entry.batch != null) continue
                 val edit = entry.edit as? SyncEdit.PutNovel ?: continue
-                if (edit.membership?.inLibrary != true) continue
+                val membership = edit.membership ?: continue
+                if (membership.inLibrary == inLibrary) continue
                 if (edit.category == null && edit.rating == null && edit.overrides == null) {
                     sync.dequeue(listOf(entry.position))
                 } else {
@@ -1297,7 +1298,7 @@ class DesktopLibraryMirror(
             val id = syncNovelId(key)!!
             val row = novelRow(key)
             val record = records.novel(id)
-            if (row?.inLibrary != true && (MEMBERSHIP in fields || LEFT in fields)) cancelRefusedAdd(id)
+            if (MEMBERSHIP in fields || LEFT in fields) cancelSupersededMembership(id, row?.inLibrary == true)
             val known = known(id, weighing = true, retain = record != null && (row?.inLibrary != true || returning(sql, key)))
             val nothing = SyncEdit.PutNovel(id, ImportedBookIdentity.wireSource(key)!!, key.url)
             // What the user changed here, and what the service refused: both are asked about.

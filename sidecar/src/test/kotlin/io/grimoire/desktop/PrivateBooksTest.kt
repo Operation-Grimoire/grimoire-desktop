@@ -621,6 +621,33 @@ class PrivateBooksTest {
         }
     }
 
+    @Test fun retryAfterReAddCannotSendAnObsoleteRefusedRemoval() {
+        for (withMove in listOf(false, true)) {
+            fresh()
+            val d = Device()
+            d.save(Book(1)); d.login(); tick()
+            if (withMove) d.move(d.category("Private", hidden = true))
+            d.member(false)
+            account.refuse = { it is SyncEdit.PutNovel }
+            d.sync(if (withMove) 2 else 1)
+            assertTrue(d.remote().inLibrary)
+            assertFalse(d.book().favorite)
+            d.member(true)
+            d.start()
+            account.refuse = { false }
+            pushes.clear()
+            runBlocking { d.engine.retryRejected() }
+            d.sync()
+            assertTrue(novels().none { it.membership != null })
+            assertTrue(d.remote().inLibrary)
+            assertTrue(d.book().favorite)
+            if (withMove) {
+                assertTrue(d.hidden())
+                assertEquals(d.categoryId(d.shelf("Private")), d.remote().categoryId)
+            }
+        }
+    }
+
     @Test fun retryAfterRemovalKeepsRefusedFieldsWithoutAddingTheBookBack() {
         for (withFields in listOf(false, true)) {
             fresh()
