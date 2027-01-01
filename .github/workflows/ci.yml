@@ -14,6 +14,70 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # One run on main can cover several merges (the concurrency queue keeps one
+  # pending run), so changes are measured from the commit of the last green
+  # push run of this workflow, not from the previous push. Ubuntu always runs;
+  # Windows and macOS run when native code changed since then. Manual runs,
+  # re-runs and runs without a usable green base run all three. A published
+  # release (release.yml) accepts only a run that passed every job on every OS.
+  plan:
+    name: Plan checks from the last green main run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tauri_os: ${{ steps.plan.outputs.tauri_os }}
+      cloud_auth_os: ${{ steps.plan.outputs.cloud_auth_os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the last green push run on main
+        id: base
+        if: github.event_name == 'push' && github.run_attempt == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          file=${WORKFLOW_REF%%@*}
+          file=${file##*/}
+          if sha=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${file}/runs?branch=${DEFAULT_BRANCH}&event=push&status=success&per_page=1" \
+                     --jq '.workflow_runs[0].head_sha // ""') &&
+             [ -n "$sha" ] && [ "$sha" != "$GITHUB_SHA" ] &&
+             git cat-file -e "${sha}^{commit}" 2>/dev/null &&
+             git merge-base --is-ancestor "$sha" HEAD; then
+            echo "Last green ${file} push run on ${DEFAULT_BRANCH}: ${sha}"
+            echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No usable green ${file} push run on ${DEFAULT_BRANCH}; every OS runs."
+          fi
+      - name: Choose operating systems from the files changed since then
+        id: plan
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          set -euo pipefail
+          all='["windows-latest","macos-latest","ubuntu-latest"]' linux='["ubuntu-latest"]'
+          if [ -z "$BASE" ] || ! changed=$(git diff --name-only --no-renames "$BASE" HEAD); then
+            echo "::notice::No green base; every OS runs."
+            printf '%s\n' "tauri_os=$all" "cloud_auth_os=$all" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf 'Changed since %s:\n%s\n' "$BASE" "${changed:-(nothing)}"
+          has() { grep -qE "$1" <<<"$changed"; }
+          # Native code: the Tauri crate and the npm packages it builds with.
+          tauri=$linux
+          has '^(src-tauri/|package(-lock)?\.json$|\.github/workflows/ci\.yml$)' && tauri=$all
+          # The session store reaches Keychain, DPAPI and Secret Service through
+          # code spread across the sidecar, so any sidecar change runs every OS.
+          cloud_auth=$linux
+          has '^(sidecar/|\.github/workflows/ci\.yml$)' && cloud_auth=$all
+          printf '%s\n' "tauri_os=$tauri" "cloud_auth_os=$cloud_auth" | tee -a "$GITHUB_OUTPUT"
+
   sidecar:
     name: JVM sidecar
     runs-on: ubuntu-latest
@@ -39,10 +103,11 @@ jobs:
   # Keeps a session in the real Keychain, DPAPI and Secret Service, which the job above has none of.
   cloud-auth:
     name: Cloud sign-in platform (${{ matrix.os }})
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.cloud_auth_os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -89,10 +154,11 @@ jobs:
 
   tauri:
     name: Rust / Tauri (${{ matrix.os }})
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.tauri_os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

@@ -25,6 +25,9 @@ jobs:
   version:
     name: Resolve version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -33,6 +36,49 @@ jobs:
         run: |
           echo "Releases are published from main. Use publish=false to test a branch." >&2
           exit 1
+      # Push runs of ci.yml skip Windows and macOS when no native code changed,
+      # so a published release needs the latest CI run of this exact commit to
+      # have run and passed every job on every OS.
+      - name: Require a complete green CI run of this commit
+        if: inputs.publish
+        timeout-minutes: 50
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json, os, subprocess, sys, time
+
+          repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+          OSES = ("windows-latest", "macos-latest", "ubuntu-latest")
+          REQUIRED = {"Plan checks from the last green main run", "JVM sidecar", "Frontend (TypeScript + Vite)",
+                      *(f"Rust / Tauri ({os})" for os in OSES), *(f"Cloud sign-in platform ({os})" for os in OSES)}
+
+          def api(path):
+              return json.loads(subprocess.run(["gh", "api", f"repos/{repo}/{path}"], check=True,
+                                               capture_output=True, text=True).stdout)
+
+          def fail(why):
+              sys.exit(f"::error::{why} Start CI with Run workflow on main (a manual run checks every OS), "
+                       "then run this release again once it is green.")
+
+          runs_path = f"actions/workflows/ci.yml/runs?branch=main&head_sha={sha}&per_page=1"
+          for _ in range(90):
+              runs = api(runs_path)["workflow_runs"]
+              if runs and runs[0]["status"] == "completed":
+                  break
+              time.sleep(30)
+          if not runs:
+              fail(f"No CI run for {sha}.")
+          run = runs[0]
+          if run["status"] != "completed" or run["conclusion"] != "success":
+              fail(f"CI run {run['html_url']} for {sha} is {run['status']} / {run['conclusion']}.")
+          jobs = api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")["jobs"]
+          passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
+          if missing := sorted(REQUIRED - passed):
+              fail(f"CI run {run['html_url']} did not pass {', '.join(missing)}.")
+          if api(runs_path)["workflow_runs"][0]["id"] != run["id"]:
+              fail("A newer CI run for this commit started while it was checked.")
+          print(f"CI run {run['html_url']} passed every job on every OS.")
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
