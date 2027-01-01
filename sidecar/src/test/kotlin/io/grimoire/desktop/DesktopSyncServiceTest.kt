@@ -95,7 +95,8 @@ class DesktopSyncServiceTest {
 
         // The first sync of each merges its library into the account.
         assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 4, fullResync = true), a.synced())
-        assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 7, fullResync = true), b.synced())
+        // The second looks at the account before it says what was read there: the book that both have comes again after its push.
+        assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 8, fullResync = true), b.synced())
         assertEquals(SyncReport(completedPull = true, pulled = 4), a.synced())
         val merged = listOf(
             "novel /n/1|Fantasy|8|Mine|null|$cut", "novel /n/2|Later|3|null|null|Novel 2", "novel /n/4|null|null|null|null|Novel 4",
