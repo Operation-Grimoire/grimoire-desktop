@@ -938,12 +938,13 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     "downloads.empty"
                 }),
                 detail: if filtered {
-                    String::new()
+                    None
                 } else {
-                    i.t("queue.emptySubtitle")
+                    Some(i.t("queue.emptySubtitle"))
                 },
                 illustration: icon(&icons::DOWNLOADS, 48.).color(c.accent),
                 actions: el(),
+                secondary: None,
             }
             .build(c),
         );

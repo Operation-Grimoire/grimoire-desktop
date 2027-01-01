@@ -397,9 +397,9 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     "history.readingEmpty"
                 }),
                 detail: if !any && !h.browsing && m.history_recording {
-                    i.t("history.readingEmptyHint")
+                    Some(i.t("history.readingEmptyHint"))
                 } else {
-                    String::new()
+                    None
                 },
                 actions: if any {
                     ActionButton::Secondary
@@ -410,6 +410,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 } else {
                     el()
                 },
+                secondary: None,
             }
             .build(c),
         );

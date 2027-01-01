@@ -898,9 +898,9 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                     "browse.noResults"
                 }),
                 detail: if m.library.is_empty() {
-                    i.t("updates.emptyNoLibrary")
+                    Some(i.t("updates.emptyNoLibrary"))
                 } else {
-                    String::new()
+                    None
                 },
                 actions: if filtered {
                     ActionButton::Secondary
@@ -913,6 +913,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 } else {
                     el()
                 },
+                secondary: None,
             }
             .build(c),
         );

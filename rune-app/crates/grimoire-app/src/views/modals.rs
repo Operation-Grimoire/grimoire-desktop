@@ -6,7 +6,7 @@ use super::{
 };
 use grimoire_core::{Command, ReaderState, Route, SettingsTab};
 use grimoire_theme::{BODY, DISPLAY, META, TITLE, Theme, components::*, icons};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 use std::{sync::Arc, time::Duration};
 
 #[derive(Default)]
@@ -472,24 +472,22 @@ fn pin_dialog(s: &State, t: &Theme, kind: Pin) -> ModalDialog {
             body = body
                 .child(text(label.clone()).font(BODY).color(c.text_primary))
                 .child(
-                    text_input(
+                    PinInput::field(
                         if confirm {
                             &s.modals.confirmation
                         } else {
                             &s.modals.pin
                         },
-                        BODY,
+                        &label,
+                        if confirm {
+                            8
+                        } else if kind == Pin::Unlock {
+                            12
+                        } else {
+                            8
+                        },
                     )
-                    .key(if confirm { "confirm-pin" } else { "pin" })
-                    .label(label)
-                    .single_line()
-                    .secure()
-                    .border(1., c.text_secondary)
-                    .fill(c.bg_surface)
-                    .radius(6.)
-                    .padding(10.)
-                    .color(c.text_primary)
-                    .w_full()
+                    .width(None)
                     .on_edit(move |s: &mut State| {
                         if confirm {
                             &mut s.modals.confirmation
@@ -497,7 +495,9 @@ fn pin_dialog(s: &State, t: &Theme, kind: Pin) -> ModalDialog {
                             &mut s.modals.pin
                         }
                     })
-                    .on_submit(|s: &mut State, _: &mut Tx| submit_pin(s)),
+                    .on_submit(|s: &mut State, _: &mut Tx| submit_pin(s))
+                    .build(&t.kit)
+                    .key(if confirm { "confirm-pin" } else { "pin" }),
                 );
         }
         if let Some(error) = &s.modals.pin_error {
@@ -1267,7 +1267,7 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
                                     "common.download"
                                 }),
                                 "https://github.com/Operation-Grimoire/grimoire-desktop/releases",
-                                true,
+                                false,
                             ))
                             .children(can_install.then(|| {
                                 ActionButton::Primary

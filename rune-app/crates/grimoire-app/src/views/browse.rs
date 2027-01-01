@@ -4,6 +4,7 @@ use grimoire_core::{
     BrowseFiltersStatus, BrowseMode, BrowseSource, FilterEntry, FilterInput, FilterKind,
     FilterState, Novel, SortValue, SourceSettingType, SourceSettingsPanel,
 };
+use grimoire_theme::components::content_chrome_padding;
 use grimoire_theme::{Colors, META, TITLE};
 use rune::{
     Direction, Icon, Pixels, ScrollSpec, SurfaceFit, Tx,
@@ -1230,12 +1231,15 @@ fn results(s: &State, m: &ReaderState, t: &Theme) -> El {
 
 fn catalog(s: &State, m: &ReaderState, t: &Theme, source: &BrowseSource) -> El {
     let i = &s.i18n;
+    let (chrome_left, chrome_right) = content_chrome_padding();
     let mut page = col().grow(1.).min_h(0.).child(
         row()
             .h(76.)
-            .px(space::PAGE)
+            .pl(space::PAGE + chrome_left)
+            .pr(space::PAGE + chrome_right)
             .center_y()
             .gap(12.)
+            .window_drag()
             .child(button(t, "browse-back", i.t("browse.title"), false, |s| {
                 s.send(Command::ShowGlobalSearch)
             }))
@@ -1491,6 +1495,7 @@ pub fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 !ready || m.busy,
             ));
         // Overlay the trailing edge so the listing never loses its minimum width.
+        let (drawer_left, drawer_right) = content_chrome_padding();
         let drawer = col()
             .modal_tx(true, |s: &mut State, tx| {
                 s.browse.filters = None;
@@ -1500,11 +1505,14 @@ pub fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
             .label(i.t("filters.title"))
             .focus_return("browse-filters")
             .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("filters-close", true))
-            .w(340.)
+            .w(340. + drawer_left + drawer_right)
             .max_w_full()
             .h_full()
             .fill(t.colors.bg_surface)
-            .padding(16.)
+            .pl(16. + drawer_left)
+            .pr(16. + drawer_right)
+            .pt(16.)
+            .pb(16.)
             .gap(12.)
             .child(
                 row()
