@@ -68,10 +68,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - uses: ./.github/actions/sccache
       - uses: swatinem/rust-cache@v2
         with:
-          cache-targets: false
           workspaces: rune-app -> target
       - name: Lint
         working-directory: rune-app
@@ -101,8 +99,3 @@ jobs:
       - name: Build source browser
         working-directory: rune-app
         run: cargo build --locked -p grimoire-platform --features browser-helper --bin grimoire-source-browser
-      - name: sccache statistics
-        if: always() && env.RUSTC_WRAPPER == 'sccache'
-        # Statistics only: a cache service outage must not fail a green job.
-        continue-on-error: true
-        run: sccache --show-stats
