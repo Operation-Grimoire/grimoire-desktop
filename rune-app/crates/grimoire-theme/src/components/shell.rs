@@ -179,6 +179,7 @@ impl AppShell<'_> {
         };
         let side_inset = if rtl { insets.trailing } else { insets.leading };
         let mut brand = row()
+            .key("sidebar-brand")
             .h(52.)
             .w_full()
             .gap(10.)
@@ -187,10 +188,8 @@ impl AppShell<'_> {
         if compact {
             brand = brand.center().child(logo);
         } else {
-            let base = 6.;
             brand = brand
-                .pl(base + if rtl { 0. } else { side_inset })
-                .pr(base + if rtl { side_inset } else { 0. })
+                .px(6.)
                 .child(logo)
                 .child(
                     text(i.t("common.appName"))
@@ -215,13 +214,19 @@ impl AppShell<'_> {
             .pb(12.)
             .gap(2.)
             .fill(c.bg_sidebar);
-        if compact && side_inset > 0. {
-            sidebar = sidebar.child(el().h(insets.height).w_full());
+        if side_inset > 0. {
+            sidebar = sidebar.child(
+                el().key("sidebar-chrome-spacer")
+                    .h(insets.height)
+                    .w_full()
+                    .window_drag(),
+            );
         }
         sidebar = sidebar.child(brand);
         if compact {
             sidebar = sidebar.child(
                 row()
+                    .key("sidebar-expand")
                     .w_full()
                     .h(32.)
                     .justify_center()
