@@ -20,6 +20,7 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder,
 enum Message {
     Page(String, bool),
     Agent(String),
+    NormalPage(String),
 }
 
 fn cookies(view: &WebView) -> Result<Vec<Cookie<'static>>> {
@@ -140,14 +141,27 @@ fn run(mut visit: Visit) -> Result<SourceBrowserResult> {
                             )?;
                         }
                     } else {
+                        window.set_title(&visit.req.title);
                         visit.page(&url);
                         if finished && (visit.success() || visit.verifying()) {
                             let session = visit.finish(&cookies(&view)?, false);
                             if visit.success() || visit.passed(&session) {
                                 return Ok(Some(session));
                             }
+                            let proxy = agent.clone();
+                            view.evaluate_script_with_callback(
+                                r#"!!document.body && !document.querySelector('#challenge-running, #challenge-form, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], script[src*="/challenge-platform/"]') && !/just a moment|checking your browser|verify you are human/i.test(document.title)"#,
+                                move |json| {
+                                    if json == "true" {
+                                        let _ = proxy.send_event(Message::NormalPage(url.clone()));
+                                    }
+                                },
+                            )?;
                         }
                     }
+                }
+                Event::UserEvent(Message::NormalPage(url)) if view.url().ok().as_ref()==Some(&url) => {
+                    window.set_title("No check needed. Close this window to continue");
                 }
                 Event::UserEvent(Message::Agent(json)) if !started => {
                     if let Ok(ua) = serde_json::from_str::<String>(&json)

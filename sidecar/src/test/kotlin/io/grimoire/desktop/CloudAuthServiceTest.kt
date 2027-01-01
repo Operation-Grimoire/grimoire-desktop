@@ -47,10 +47,16 @@ class CloudAuthServiceTest {
     private val store = object : CloudSessionStore {
         @Volatile var saved: String? = null
         @Volatile var locked = false
+        var writes = 0
+        var timeoutAfterSave = false
+        var failFirst = false
         override fun read() = saved
         override fun write(payload: String) {
             if (locked) throw CloudSessionStoreException.Locked("test")
+            writes++
+            if (failFirst && writes == 1) throw java.io.IOException(payload)
             saved = payload
+            if (timeoutAfterSave) throw java.net.SocketTimeoutException(payload)
         }
         override fun clear() {
             if (locked) throw CloudSessionStoreException.Locked("test")
@@ -311,7 +317,25 @@ class CloudAuthServiceTest {
         }
     }
 
-    @Test fun storageFailureAfterVerifiedExchangeInstallsNothing() = runBlocking {
+    @Test fun lateKeyringReplyIsConfirmedByReadingBack() = checkSave(true)
+
+    @Test fun transientWriteIsRetriedOnce() = checkSave(false)
+
+    private fun checkSave(late: Boolean) = runBlocking {
+        store.timeoutAfterSave = late
+        store.failFirst = !late
+        val auth = auth()
+        exchange(token())
+        jwks()
+        auth.start()
+        callback(withTimeout(5000) { opened.await() })
+        assertNull(withTimeout(5000) { auth.identity.first { !it.signingIn } }.error)
+        assertNotNull(auth.current())
+        assertEquals(if (late) 1 else 2, store.writes)
+        assertFalse(logged.single().contains(checkNotNull(store.saved)))
+    }
+
+    @Test fun storageFailureKeepsOnlyATemporarySession() = runBlocking {
         val auth = auth()
         exchange(token())
         jwks()
@@ -319,9 +343,9 @@ class CloudAuthServiceTest {
         auth.start()
         callback(withTimeout(5000) { opened.await() })
         val identity = withTimeout(5000) { auth.identity.first { !it.signingIn } }
-        assertEquals(CloudIdentity(error = "storage"), identity)
-        assertNull(auth.current())
-        assertNull(auth.session.value)
+        assertEquals("temporary", identity.error)
+        assertNotNull(auth.current())
+        assertTrue(java.nio.file.Files.exists(pending))
         assertNull(store.saved)
         assertEquals(2, server.requestCount)
     }

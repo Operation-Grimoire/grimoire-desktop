@@ -16,7 +16,7 @@ data class DownloadChapter(
 )
 
 /** One novel of the Downloads screen. [chapters] is null until the screen opens the novel. */
-data class NovelDownloads(val book: SavedBook, val counts: DownloadCounts, val chapters: List<DownloadChapter>?)
+data class NovelDownloads(val book: SavedBook, val counts: DownloadCounts, val chapters: List<DownloadChapter>?, val notice: String? = null)
 
 /** Where an entry of the queue stands, given the ids of the entries [running] now. */
 internal fun QueuedDownload.stateAmong(running: Set<Long>): DownloadState = when {

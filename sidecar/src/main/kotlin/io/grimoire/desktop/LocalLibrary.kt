@@ -2799,6 +2799,27 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         }
     }
 
+    @Synchronized internal fun hasQueuedDownloads(sourceId: Long): Boolean =
+        !closed && db.query("SELECT 1 FROM download_queue WHERE source_id=? AND status='QUEUED' LIMIT 1", sourceId) { true }.isNotEmpty()
+
+    @Synchronized internal fun isQueued(id: Long): Boolean =
+        !closed && db.query("SELECT 1 FROM download_queue WHERE id=? AND status='QUEUED'", id) { true }.isNotEmpty()
+
+    @Synchronized internal fun enqueueEpub(key: NovelKey) = write {
+        val title = checkNotNull(book(key)).effectiveNovel().title
+        db.execute("""INSERT INTO download_queue(source_id,novel_url,chapter_url,book_title,chapter_title,add_to_library)
+            VALUES(?,?,?,?,?,0) ON CONFLICT(source_id,novel_url,chapter_url) DO UPDATE SET
+            status='QUEUED', error=NULL, book_title=excluded.book_title""",
+            key.sourceId, key.url, SOURCE_EPUB, title, SOURCE_EPUB)
+    }
+
+    /** Called inside the file replacement transaction. A cancelled or replaced entry cannot publish a late file. */
+    internal fun finishEpub(entry: QueuedDownload) {
+        check(queuedSaveMembership(entry.id, entry.key) != null)
+        db.execute("DELETE FROM download_queue WHERE id=?", entry.id)
+        clearCompletedQueue()
+    }
+
     @Synchronized internal fun setDownloadsPaused(paused: Boolean) = write {
         setSetting("download_queue_paused", paused.toString())
     }

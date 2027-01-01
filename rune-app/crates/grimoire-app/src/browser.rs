@@ -26,7 +26,50 @@ pub(crate) fn by_id<'a>(m: &'a ReaderState, id: &str) -> Option<&'a BrowseSource
     m.sources.iter().find(|x| x.source_id == id)
 }
 
+fn import_error(error: String) -> &'static str {
+    let kind = if error.contains("timed out") {
+        "timeout"
+    } else if error.contains("closed") {
+        "closed"
+    } else {
+        "unconfirmed"
+    };
+    eprintln!("Browser import: {kind}");
+    "sourceBrowser.unknown"
+}
+
+#[derive(Debug, PartialEq)]
+enum AfterImport {
+    Retry,
+    Empty,
+    Done,
+}
+
+fn after_import(
+    retry: bool,
+    current: Option<&str>,
+    visited: Option<&str>,
+    accepted: usize,
+) -> AfterImport {
+    // A normal page may close without changing any cookies.
+    if retry && current.is_some() && current == visited {
+        AfterImport::Retry
+    } else if accepted == 0 && visited.is_none() {
+        AfterImport::Empty
+    } else {
+        AfterImport::Done
+    }
+}
+
 impl State {
+    pub(crate) fn browser_notice(&self) -> Option<&String> {
+        self.failure.as_ref().filter(|notice| {
+            ["sourceBrowser.notSaved", "sourceBrowser.unknown"]
+                .iter()
+                .any(|key| **notice == self.i18n.t(key))
+        })
+    }
+
     pub(crate) fn open_source(&mut self, source: &BrowseSource, verify: Option<&str>, retry: bool) {
         self.launch_visit(source, verify, retry, None);
     }
@@ -77,18 +120,32 @@ impl State {
         self.background(
             async move {
                 let result = tokio::task::spawn_blocking(move || {
-                    let res = grimoire_platform::launch_source_browser(request.clone())
-                        .map_err(|_| ())?;
-                    Ok::<_, ()>(payload(&request, res))
+                    let res = grimoire_platform::launch_source_browser(request.clone()).map_err(
+                        |error| {
+                            let kind = if error.is::<std::io::Error>() {
+                                "I/O"
+                            } else if error.is::<serde_json::Error>() {
+                                "invalid reply"
+                            } else {
+                                "helper failure"
+                            };
+                            eprintln!("Source browser: {kind}");
+                            "sourceBrowser.notSaved"
+                        },
+                    )?;
+                    Ok::<_, &'static str>(payload(&request, res))
                 })
                 .await
-                .map_err(|_| ())??;
+                .map_err(|_| {
+                    eprintln!("Source browser worker stopped");
+                    "sourceBrowser.unknown"
+                })??;
                 match result {
                     Some(params) => rpc
                         .query::<usize>("importBrowserCookies", params)
                         .await
                         .map(Some)
-                        .map_err(|_| ()),
+                        .map_err(import_error),
                     None => Ok(None),
                 }
             },
@@ -96,28 +153,35 @@ impl State {
                 s.browser_active = false;
                 let accepted = match result {
                     Ok(None) => return,
-                    Err(()) => {
-                        s.failure = Some(s.i18n.t("sourceBrowser.notSaved"));
+                    Err(key) => {
+                        s.failure = Some(s.i18n.t(key));
                         return;
                     }
                     Ok(Some(count)) => count,
                 };
+                if s.browser_notice().is_some() {
+                    s.failure = None;
+                }
                 if let Some(visit) = visit {
                     visit.complete(s, accepted);
-                } else if accepted == 0 {
-                    s.failure = Some(
-                        s.i18n
-                            .t_args("sourceBrowser.nothingSaved", &[("source", &name)]),
-                    );
-                } else if retry
-                    && s.startup.state.as_ref().is_some_and(|m| {
-                        !m.offline
-                            && m.browser_challenge
-                                .as_ref()
-                                .is_some_and(|c| Some(&c.url) == challenge.as_ref())
-                    })
-                {
-                    s.send(Command::RetryBrowserChallenge);
+                    return;
+                }
+                let current = s
+                    .startup
+                    .state
+                    .as_ref()
+                    .filter(|m| !m.offline)
+                    .and_then(|m| m.browser_challenge.as_ref())
+                    .map(|c| c.url.as_str());
+                match after_import(retry, current, challenge.as_deref(), accepted) {
+                    AfterImport::Retry => s.send(Command::RetryBrowserChallenge),
+                    AfterImport::Empty => {
+                        s.failure = Some(
+                            s.i18n
+                                .t_args("sourceBrowser.nothingSaved", &[("source", &name)]),
+                        );
+                    }
+                    AfterImport::Done => {}
                 }
             },
         );
@@ -136,6 +200,25 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uncertain_import_and_normal_page_close() {
+        assert_eq!(
+            import_error("Request timed out".into()),
+            "sourceBrowser.unknown"
+        );
+        for count in [0, 1] {
+            assert_eq!(
+                after_import(true, Some("page"), Some("page"), count),
+                AfterImport::Retry
+            );
+            assert_eq!(
+                after_import(true, Some("other"), Some("page"), count),
+                AfterImport::Done
+            );
+        }
+        assert_eq!(after_import(false, None, None, 0), AfterImport::Empty);
+    }
+
     #[test]
     fn login_uses_only_origin_and_preserves_session_fields() {
         let req = SourceBrowserRequest {

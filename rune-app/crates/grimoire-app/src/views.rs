@@ -45,7 +45,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut body = col().w_full().h_full().fill(c.bg_canvas);
     #[cfg(target_os = "macos")]
     crate::menu::refresh(s);
-    if s.startup.stale || s.error || s.failure.is_some() {
+    let visit_notice = s.browser_notice().filter(|_| {
+        s.startup
+            .state
+            .as_ref()
+            .is_some_and(|m| m.browser_challenge.is_some())
+    });
+    if s.startup.stale || s.error || (s.failure.is_some() && visit_notice.is_none()) {
         body = body.child(
             row()
                 .w_full()
@@ -129,7 +135,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     ..Default::default()
                 });
             let url = check.url.clone();
-            let retry = check.retryable;
+            // A download can register its retry while the browser is already open.
+            // The engine also clears a detection that has no action on close.
             body = body.child(
                 row()
                     .center_y()
@@ -138,24 +145,30 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .py(6.)
                     .fill(c.warn_soft)
                     .child(
-                        text(i.t_args("sourceBrowser.verifyTitle", &[("source", &source.name)]))
-                            .font(BODY)
-                            .color(c.text_primary)
-                            .grow(1.)
-                            .truncate(),
+                        text(visit_notice.cloned().unwrap_or_else(|| {
+                            i.t_args("sourceBrowser.verifyTitle", &[("source", &source.name)])
+                        }))
+                        .font(BODY)
+                        .color(c.text_primary)
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap(),
                     )
                     .child(
                         ActionButton::Primary
                             .build(
                                 c,
                                 i.t("sourceBrowser.verifyInBrowser"),
-                                move |s: &mut State| s.open_source(&source, Some(&url), retry),
+                                move |s: &mut State| s.open_source(&source, Some(&url), true),
                             )
                             .disabled(s.browser_active || model.offline)
                             .key("verify-source"),
                     )
                     .child(
                         ActionButton::Ghost.build(c, i.t("common.cancel"), |s: &mut State| {
+                            if s.browser_notice().is_some() {
+                                s.failure = None;
+                            }
                             s.send(Command::DismissBrowserChallenge);
                             // The error that came with the challenge goes with it.
                             s.send(Command::ClearError);

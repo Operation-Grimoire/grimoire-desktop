@@ -83,8 +83,13 @@ class DesktopHttpPlatform(
 
     override val interceptors = listOf(
         Interceptor { chain ->
-            if (!networkEnabled.get()) throw IOException("Offline mode is enabled")
-            chain.proceed(chain.request())
+            if (!networkEnabled.get()) throw SourceOffline()
+            try {
+                chain.proceed(chain.request())
+            } catch (failure: IOException) {
+                logSourceFailure(failure, chain.request().url.host)
+                throw failure
+            }
         },
         Interceptor { chain ->
             val hop = Hop()
@@ -95,16 +100,19 @@ class DesktopHttpPlatform(
             else if (transport.doh || !transport.systemProxy) {
                 transport.routed(chain, request, routingInterceptor())
             } else {
-                chain.withConnectTimeout(transport.timeout, TimeUnit.SECONDS)
-                    .withReadTimeout(transport.timeout, TimeUnit.SECONDS)
-                    .withWriteTimeout(transport.timeout, TimeUnit.SECONDS).proceed(request)
+                chain.withConnectTimeout(transport.limit(chain.connectTimeoutMillis()), TimeUnit.MILLISECONDS)
+                    .withReadTimeout(transport.limit(chain.readTimeoutMillis()), TimeUnit.MILLISECONDS)
+                    .withWriteTimeout(transport.limit(chain.writeTimeoutMillis()), TimeUnit.MILLISECONDS).proceed(request)
             }
             // After redirects this is the address that actually answered, often another mirror.
             val answered = response.request.url.toString()
             val asked = request.url.toString()
             // Every answer updates the memory, so an address that stopped redirecting is its own again.
             challenges.answered(asked, answered)
-            if (!response.isSourceBrowserChallenge()) return@Interceptor response
+            if (!response.isSourceBrowserChallenge()) {
+                DownloadResponse.answered(response.code, response.header("Retry-After"))
+                return@Interceptor response
+            }
             logRepeatedCheck(response, hop)
             response.close()
             // The browser check belongs to the host that showed it, so the source browser opens that
@@ -171,12 +179,17 @@ internal class SourceTransport(
             .build()
     }
 
-    fun configure(builder: OkHttpClient.Builder): OkHttpClient.Builder = builder.apply {
-        if (!systemProxy) proxy(Proxy.NO_PROXY)
-        connectTimeout(timeout.toLong(), TimeUnit.SECONDS)
-        readTimeout(timeout.toLong(), TimeUnit.SECONDS)
-        writeTimeout(timeout.toLong(), TimeUnit.SECONDS)
-        if (doh) dns(resolver)
+    internal fun limit(millis: Int) = minOf(millis.takeIf { it > 0 } ?: Int.MAX_VALUE, timeout * 1000)
+
+    fun configure(builder: OkHttpClient.Builder, chain: Interceptor.Chain? = null): OkHttpClient.Builder {
+        val client = if (chain == null) builder.build() else null
+        return builder.apply {
+            if (!systemProxy) proxy(Proxy.NO_PROXY)
+            connectTimeout(limit(chain?.connectTimeoutMillis() ?: client!!.connectTimeoutMillis).toLong(), TimeUnit.MILLISECONDS)
+            readTimeout(limit(chain?.readTimeoutMillis() ?: client!!.readTimeoutMillis).toLong(), TimeUnit.MILLISECONDS)
+            writeTimeout(limit(chain?.writeTimeoutMillis() ?: client!!.writeTimeoutMillis).toLong(), TimeUnit.MILLISECONDS)
+            if (doh) dns(resolver)
+        }
     }
 
     /**
@@ -188,7 +201,7 @@ internal class SourceTransport(
         val outer = chain.call() as? RealCall ?: throw IOException("Unsupported source client")
         if (outer.isCanceled()) throw IOException("Canceled")
         val client = outer.client
-        val builder = configure(client.newBuilder())
+        val builder = configure(client.newBuilder(), chain)
         val prefix = builder.interceptors().indexOfFirst { it === here }
         if (prefix < 0) throw IOException("Missing source transport")
         builder.interceptors().subList(0, prefix + 1).clear()
@@ -277,6 +290,23 @@ class BrowserChallenges {
     private val lock = Any()
     private val mutable = MutableStateFlow<BrowserChallenge?>(null)
     private var retryAction: (() -> Boolean)? = null
+    private data class Held(val challenge: BrowserChallenge, val release: () -> Unit)
+    private val held = linkedMapOf<Long, Held>()
+
+    internal fun hold(source: Long, failure: Throwable, release: () -> Unit): Boolean {
+        val url = checkedUrl(browserCheckOf(failure) ?: return false)
+        val site = siteOf(url) ?: return false
+        synchronized(lock) {
+            held[source] = Held(BrowserChallenge(url, site, true), release)
+            if (mutable.value?.retryable != true) mutable.value = held.values.first().challenge
+        }
+        return true
+    }
+
+    internal fun forget(source: Long) = synchronized(lock) {
+        val removed = held.remove(source) ?: return@synchronized
+        if (mutable.value == removed.challenge && retryAction == null) mutable.value = held.values.firstOrNull()?.challenge
+    }
 
     val state: StateFlow<BrowserChallenge?> = mutable.asStateFlow()
 
@@ -350,16 +380,20 @@ class BrowserChallenges {
      * start yet (the app is still busy), the challenge stays so the user can retry again.
      */
     fun retry(): Boolean {
-        val (action, challenge) = synchronized(lock) {
-            val pending = retryAction to mutable.value
+        val (action, challenge, releases) = synchronized(lock) {
+            val current = mutable.value
+            val matching = held.values.filter { it.challenge.site == current?.site }
+            held.values.removeAll(matching.toSet())
+            val pending = Triple(retryAction, current, matching)
             retryAction = null
-            mutable.value = null
+            mutable.value = held.values.firstOrNull()?.challenge
             pending
         }
-        if (action == null) return false
+        releases.forEach { it.release() }
+        if (action == null) return releases.isNotEmpty()
         if (action()) return true
         synchronized(lock) {
-            if (mutable.value == null) {
+            if (retryAction == null) {
                 retryAction = action
                 mutable.value = challenge
             }
@@ -370,6 +404,10 @@ class BrowserChallenges {
     fun dismiss() = synchronized(lock) {
         retryAction = null
         mutable.value = null
+    }
+
+    internal fun remind() = synchronized(lock) {
+        if (mutable.value == null) mutable.value = held.values.firstOrNull()?.challenge
     }
 
     private companion object {

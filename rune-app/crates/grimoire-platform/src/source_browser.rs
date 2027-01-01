@@ -118,6 +118,7 @@ pub fn launch_source_browser(req: SourceBrowserRequest) -> Result<SourceBrowserR
     let read = stdout.read_to_end(&mut output);
     let mut child = ACTIVE.lock().unwrap().take().unwrap();
     let status = child.wait()?;
+    eprintln!("Source browser exited with {status}");
     written?;
     read?;
     ensure!(status.success(), "source browser failed ({status})");

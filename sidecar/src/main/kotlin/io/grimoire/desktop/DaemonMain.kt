@@ -336,8 +336,13 @@ internal fun runDaemon(
         }
         stopSyncFn = ::stopSync
 
+        val sourceCommands = SourceCommands(daemonScope)
         while (true) {
-            val line = readLine() ?: break
+            val line = readLine()
+            if (line == null) {
+                runBlocking { sourceCommands.shutdown {} }
+                break
+            }
             if (line.isBlank()) continue
             val req = runCatching { JSONObject(line) }.getOrNull() ?: continue
             val id = if (req.has("id") && !req.isNull("id")) req.get("id") else null
@@ -439,7 +444,7 @@ internal fun runDaemon(
             }
 
             if (method == "shutdown") {
-                runBlocking { sendLast() }
+                runBlocking { sourceCommands.shutdown { sendLast() } }
                 stopSync()
                 runBlocking {
                     runCatching { activeModel.close() }
@@ -524,16 +529,23 @@ internal fun runDaemon(
                 }
                 continue
             }
-            if (method == "importBrowserCookies") {
-                // The window tells the user what was saved, so it needs the count of what the store took.
-                answer { importBrowserCookies(params, activeCookieStore, activeModel) }
-                continue
-            }
-            respond {
-                if (method == "setNetworkSettings") {
-                    configureNetwork(params)
-                } else if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
-                    dispatchMethod(method, params, activeModel, activePositionFlushes, activeCoverProxy, activeLibrary)
+            sourceCommands.ordered(method, req.optLong("deadlineMs", Long.MAX_VALUE),
+                expired = { answer { error("Source request expired") } }) {
+                if (method == "importBrowserCookies") {
+                    answer {
+                        try {
+                            importBrowserCookies(params, activeCookieStore, activeModel)
+                        } catch (failure: Exception) {
+                            System.err.println("Browser import failed (${failure.javaClass.simpleName})")
+                            error("Browser import failed")
+                        }
+                    }
+                } else respond {
+                    if (method == "setNetworkSettings") {
+                        configureNetwork(params)
+                    } else if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
+                        dispatchMethod(method, params, activeModel, activePositionFlushes, activeCoverProxy, activeLibrary)
+                    }
                 }
             }
         }
@@ -542,6 +554,64 @@ internal fun runDaemon(
         throw failure
     } finally {
         cleanup()
+    }
+}
+
+/** Only work that can use the browser session waits for an import. Local edits and
+ * position reports must reach the model immediately, including just before shutdown. */
+internal class SourceCommands(parent: CoroutineScope, private val waitMillis: Long = 2_000L) {
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
+    private var tail: Job? = null
+
+    fun ordered(method: String, deadlineMs: Long, expired: () -> Unit, action: () -> Unit) {
+        val importing = method == "importBrowserCookies"
+        if (!importing && method !in sessionMethods) {
+            action()
+            return
+        }
+        if (System.currentTimeMillis() >= deadlineMs) {
+            expired()
+            return
+        }
+        val previous = tail
+        if (!importing && previous?.isCompleted != false) {
+            action()
+            return
+        }
+        tail = scope.launch {
+            if (previous != null) {
+                val budget = minOf(waitMillis, deadlineMs - System.currentTimeMillis())
+                if (withTimeoutOrNull(budget) { previous.join() } == null) {
+                    expired()
+                    // A later request must still wait for the import, even if this one gave up.
+                    previous.join()
+                    return@launch
+                }
+            }
+            ensureActive()
+            if (System.currentTimeMillis() >= deadlineMs) expired() else action()
+        }
+    }
+
+    private companion object {
+        val sessionMethods = setOf(
+            "clearSourceCookies", "retryBrowserChallenge", "validateSourceSettings",
+            "selectSource", "browse", "loadMore", "search", "setBrowseMode", "loadFilterOptions",
+            "applyFilters", "clearFilters", "searchAllSources", "retryGlobalSearch", "openSearchResult",
+            "openBrowsedNovel", "details", "openQuickView", "openQuickViewDetails", "refreshBook", "listChapters",
+            "read", "readNext", "readPrevious", "readHistory", "readUpdate", "resumeSaved",
+            "updateLibrary", "retryUpdateIssue", "retryAllUpdateIssues",
+            "searchMigrationSources", "previewMigration", "downloadMigrationTarget",
+            "nuSearch", "nuOpenSeries", "nuLoadBook", "nuSearchForLink",
+        )
+    }
+
+    suspend fun shutdown(sendLast: suspend () -> Unit) {
+        // Leave time for position persistence, the final sync and model close within the shell deadline.
+        withTimeoutOrNull(250L) { tail?.join() }
+        // A blocking import may still be finishing. Do not let its followers touch the closing model.
+        scope.cancel()
+        sendLast()
     }
 }
 
@@ -677,7 +747,7 @@ private fun BrowserChallenge.toJson(): JSONObject = JSONObject()
     .put("url", url)
     .put("site", site)
     .put("retryable", retryable)
-    .put("error", error ?: JSONObject.NULL)
+    .put("error", error?.let { "browser_check" } ?: JSONObject.NULL)
 
 private fun SourceFailure.toJson(): JSONObject = JSONObject()
     .put("kind", kind.name)
@@ -1138,7 +1208,25 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)
     .put("offline", offline)
-    .put("error", error ?: JSONObject.NULL)
+    .put("error", error?.let { message ->
+        when (message) {
+            "Incorrect hidden categories PIN", "The hidden categories PIN changed on another device. Enter the new PIN" -> message
+            "Repository is already added" -> "repo_added"
+            "This index URL is already used" -> "repo_used"
+            "Expected an HTTP(S) JSON index URL" -> "repo_url"
+            "Invalid repository address" -> "repo_url"
+            "Repository URL cannot contain a query or fragment" -> "repo_url"
+            "Use the built-in official repository" -> "repo_official"
+            "Go online to add a repository" -> "offline"
+            "Unsigned repository requires confirmation" -> "repo_unsigned"
+            "The repository key must be a base64 Ed25519 public key" -> "repo_key"
+            "The index signature does not match the repository key" -> "repo_signature"
+            "The index signature is not valid base64" -> "repo_signature"
+            "The index signature is too large" -> "repo_signature"
+            "epub_save", "invalid_epub", "source_missing", "browser_check", "timeout", "connection", "offline", "source_unavailable" -> message
+            else -> if (HTTP_STATUS.containsMatchIn(message)) "source_unavailable" else "action_failed"
+        }
+    } ?: JSONObject.NULL)
     .put("sourceName", sourceName ?: JSONObject.NULL)
     .put("historyRecording", historyRecording && !recoveryOpen)
     .put("hasHiddenShelves", hasHiddenShelves)
@@ -1556,6 +1644,7 @@ private fun NovelDownloads.toJson(): JSONObject {
         .put("novelUrl", book.key.url)
         .put("title", novel.title)
         .put("thumbnailUrl", novel.thumbnailUrl ?: JSONObject.NULL)
+        .put("notice", notice)
         .put("counts", JSONObject()
             .put("DOWNLOADING", counts.downloading)
             .put("QUEUED", counts.queued)
@@ -1665,6 +1754,7 @@ private fun SavedBook.toJson(
 }
 
 internal fun ChapterListing.toJson(): JSONObject = JSONObject()
+    .put("waiting", waiting)
     .put("loading", loading)
     .put("error", error ?: JSONObject.NULL)
     .put("empty", empty)

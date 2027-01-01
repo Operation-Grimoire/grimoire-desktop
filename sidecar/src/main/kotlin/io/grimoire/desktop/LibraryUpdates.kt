@@ -510,7 +510,7 @@ internal suspend fun <T> retrySourceCall(attempts: Int = 2, block: suspend () ->
 }
 
 /** A 4xx/5xx status named in a source error, e.g. "HTTP 429" or "status code: 503". */
-private val HTTP_STATUS = Regex("""(?i)\b(?:http|status|code)\D{0,3}([45]\d\d)\b""")
+internal val HTTP_STATUS = Regex("""(?i)\b(?:http|status|code)\D{0,3}([45]\d\d)\b""")
 
 /** Readable text for the issues list; the raw exception goes to the log. */
 internal fun describe(failure: Throwable): String {

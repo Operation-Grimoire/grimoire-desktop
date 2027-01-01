@@ -8,6 +8,8 @@ import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -66,6 +68,62 @@ class SourceCookiesTest {
     private fun get(client: OkHttpClient, path: String = "/", userAgent: String? = null): String =
         client.newCall(Request.Builder().url(url(path)).apply { userAgent?.let { header("User-Agent", it) } }.build())
             .execute().use { it.body!!.string() }
+
+    @Test
+    fun sourceFailuresMatchTheMobileCategoriesAndNeverPublishExceptionText() {
+        for ((failure, category) in listOf(
+            java.net.NoRouteToHostException() to "offline",
+            java.util.concurrent.TimeoutException() to "timeout",
+            java.net.ConnectException() to "connection",
+            java.util.zip.ZipException() to "source_unavailable",
+        )) {
+            assertEquals(category, sourceCategory(IllegalStateException("private", failure)))
+        }
+        for ((message, code) in listOf(
+            "Incorrect hidden categories PIN" to "Incorrect hidden categories PIN",
+            "Repository is already added" to "repo_added",
+            "This index URL is already used" to "repo_used",
+            "Expected an HTTP(S) JSON index URL" to "repo_url",
+            "Invalid repository address" to "repo_url",
+            "Repository URL cannot contain a query or fragment" to "repo_url",
+            "Use the built-in official repository" to "repo_official",
+            "Go online to add a repository" to "offline",
+            "Unsigned repository requires confirmation" to "repo_unsigned",
+            "The repository key must be a base64 Ed25519 public key" to "repo_key",
+            "The index signature does not match the repository key" to "repo_signature",
+            "The index signature is not valid base64" to "repo_signature",
+            "The index signature is too large" to "repo_signature",
+        )) assertEquals(code, ReaderState(error = message).toJson { false }.getString("error"))
+        assertEquals("action_failed", ReaderState(error = "private").toJson { false }.getString("error"))
+    }
+
+    @Test
+    fun unresponsiveMirrorKeepsShorterTimeoutsOnBothRoutes() {
+        val store = openStore()
+        try {
+            val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
+            for (proxy in listOf(true, false)) {
+                val transport = platform.configure(JSONObject().put("systemProxy", proxy).put("timeoutSeconds", 30))
+                val builder = client(platform).newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(80, TimeUnit.MILLISECONDS)
+                assertEquals(10_000, transport.configure(builder.build().newBuilder()).build().connectTimeoutMillis)
+                val observed = java.util.concurrent.atomic.AtomicInteger()
+                val source = builder.addInterceptor { chain ->
+                    observed.set(chain.connectTimeoutMillis())
+                    chain.proceed(chain.request())
+                }.build()
+                server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+                val logs = logged("Source") {
+                    val failure = assertThrows(java.net.SocketTimeoutException::class.java) { get(source, "/private") }
+                    assertEquals("timeout", sourceCategory(failure))
+                }
+                assertEquals(10_000, observed.get())
+                assertTrue(logs.any { "SocketTimeoutException" in it && "host=127.0.0.1" in it })
+                assertFalse(logs.any { "private" in it })
+            }
+        } finally {
+            store.close()
+        }
+    }
 
     @Test
     fun sourceTransportChangesApplyToExistingClients() {
@@ -373,6 +431,25 @@ class SourceCookiesTest {
     }
 
     @Test
+    fun queuedSourcePreservesRetryAfterWhenAnExtensionDiscardsHeaders() = kotlinx.coroutines.runBlocking {
+        val platform = DesktopHttpPlatform(AtomicBoolean(true), openStore())
+        try {
+            server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "17"))
+            val result = runCatching {
+                DownloadResponse.track {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { get(client(platform)) }
+                    error("Rejected")
+                }
+            }
+            val rejected = result.exceptionOrNull() as SourceHttpFailure
+            assertEquals(429, rejected.status)
+            assertEquals(17_000L, rejected.delayMillis)
+        } finally {
+            platform.store.close()
+        }
+    }
+
+    @Test
     fun ordinaryForbiddenPageIsNotAChallenge() {
         val platform = DesktopHttpPlatform(AtomicBoolean(true), openStore())
         server.enqueue(MockResponse().setResponseCode(503).setBody("<h1>503 Service Temporarily Unavailable</h1><center>nginx</center>"))
@@ -563,6 +640,73 @@ class SourceCookiesTest {
             proxy.stop()
             store.close()
         }
+    }
+
+    @Test
+    fun shutdownFlushesPositionWhileImportIsBlockedAndCancelsItsFollowers() = kotlinx.coroutines.runBlocking {
+        val commands = SourceCommands(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + coroutineContext.job))
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val followed = AtomicBoolean()
+        var position = 0
+        var flushed = 0
+        try {
+            commands.ordered("importBrowserCookies", Long.MAX_VALUE, { fail() }) {
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            commands.ordered("retryBrowserChallenge", Long.MAX_VALUE, { fail() }) { followed.set(true) }
+            val changes = mutableListOf<String>()
+            for (method in listOf("favorite", "setReaderSettings", "markCurrentChapterRead", "position", "flushPosition")) {
+                commands.ordered(method, Long.MAX_VALUE, { fail() }) {
+                    if (method == "position") position = 42
+                    changes += method
+                }
+            }
+            kotlinx.coroutines.withTimeout(2_000) {
+                commands.shutdown { flushed = position }
+            }
+            assertEquals(42, flushed)
+            assertEquals(listOf("favorite", "setReaderSettings", "markCurrentChapterRead", "position", "flushPosition"), changes)
+        } finally {
+            release.countDown()
+        }
+        coroutineContext.job.children.toList().joinAll()
+        assertFalse(followed.get())
+    }
+
+    @Test
+    fun expiredActionsNeverRunAndDoNotLetLaterSourceRequestsOvertakeTheImport() = kotlinx.coroutines.runBlocking {
+        val commands = SourceCommands(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + coroutineContext.job),
+            waitMillis = 100)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val expired = java.util.concurrent.LinkedBlockingQueue<String>()
+        val executed = java.util.concurrent.LinkedBlockingQueue<String>()
+        try {
+            commands.ordered("importBrowserCookies", Long.MAX_VALUE, { fail() }) { release.await(5, TimeUnit.SECONDS) }
+            for (method in listOf("browse", "retryBrowserChallenge")) {
+                commands.ordered(method, Long.MAX_VALUE, { expired.add(method) }) { executed.add(method) }
+                assertEquals(method, expired.poll(2, TimeUnit.SECONDS))
+            }
+            commands.ordered("refreshBook", System.currentTimeMillis() - 1, { expired.add("late") }) { executed.add("late") }
+            assertEquals("late", expired.poll())
+        } finally {
+            release.countDown()
+            commands.shutdown {}
+        }
+        coroutineContext.job.children.toList().joinAll()
+        assertTrue(executed.isEmpty())
+    }
+
+    @Test
+    fun quickImportDrainsBeforeTheLastPositionFlush() = kotlinx.coroutines.runBlocking {
+        val commands = SourceCommands(this)
+        val order = mutableListOf<String>()
+        commands.ordered("importBrowserCookies", Long.MAX_VALUE, { fail() }) { order += "import" }
+        commands.ordered("retryBrowserChallenge", Long.MAX_VALUE, { fail() }) { order += "command" }
+        commands.shutdown { order += "flush" }
+        assertEquals(listOf("import", "command", "flush"), order)
     }
 
     /** The window calls a save failed when the engine's reply does not carry this count. */

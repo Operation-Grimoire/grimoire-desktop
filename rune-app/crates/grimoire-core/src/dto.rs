@@ -573,6 +573,7 @@ pub struct SavedBook {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterListing {
+    pub waiting: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
     pub empty: bool,
@@ -903,6 +904,7 @@ pub struct DownloadChapter {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NovelDownloads {
+    pub notice: Option<String>,
     pub source_id: String,
     pub novel_url: String,
     pub title: String,

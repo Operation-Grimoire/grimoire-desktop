@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::oneshot;
 
@@ -667,17 +667,27 @@ impl Rpc {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
         let request = InFlight(self.pending.clone(), id);
-        self.send(json!({"id":id,"method":method,"params":params}))?;
         let seconds = if method.starts_with("bookLocker") {
             600
+        } else if method == "importBrowserCookies" {
+            120
         } else if method.starts_with("elevenLabs") {
             100
         } else {
             30
         };
+        let timeout = Duration::from_secs(seconds);
+        // Include time in the writer queue when the engine decides whether a deferred
+        // source action is still wanted. Both processes use the same system clock.
+        let deadline = (SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            + timeout)
+            .as_millis() as u64;
+        self.send(json!({"id":id,"method":method,"params":params,"deadlineMs":deadline}))?;
         Ok(async move {
             let _request = request;
-            tokio::time::timeout(Duration::from_secs(seconds), rx)
+            tokio::time::timeout(timeout, rx)
                 .await
                 .map_err(|_| "Request to Grimoire engine timed out")?
                 .map_err(|_| "Grimoire engine closed before replying")?
@@ -751,6 +761,41 @@ mod tests {
             Incoming::State { .. }
         ));
     }
+    #[test]
+    fn source_deadlines_start_when_enqueued_and_allow_longer_imports() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let rpc = Rpc {
+            tx: Mutex::new(Some(tx)),
+            next: AtomicU64::new(1),
+            pending: Arc::new(Pending::default()),
+        };
+        let now = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64
+        };
+        for (method, budget) in [("browse", 30_000), ("importBrowserCookies", 120_000)] {
+            let before = now();
+            let _pending = rpc.enqueue(method, json!({})).unwrap();
+            let sent: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+            let deadline = sent["deadlineMs"].as_u64().unwrap();
+            assert!((before + budget..=now() + budget).contains(&deadline));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_browser_import_accepts_a_late_confirmation() {
+        let rpc = Rpc::connect(std::io::sink());
+        let reply = async {
+            tokio::time::sleep(Duration::from_secs(31)).await;
+            rpc.resolve(1, true, json!(2), None);
+        };
+        let (result, ()) =
+            tokio::join!(rpc.query::<usize>("importBrowserCookies", json!({})), reply);
+        assert_eq!(result, Ok(2));
+    }
+
     #[tokio::test]
     async fn multiplexes_out_of_order_errors_and_drains_on_exit() {
         let rpc = Rpc::connect(std::io::sink());

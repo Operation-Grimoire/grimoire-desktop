@@ -963,7 +963,12 @@ fn repo_review(s: &State, m: &ReaderState, t: &Theme, p: &PendingRepository) -> 
     if let Some(warning) = &p.warning {
         body = body.child(note(t, warning).color(t.colors.warn));
     }
-    if let Some(error) = s.extensions.error.as_ref().or(m.error.as_ref()) {
+    if let Some(error) = s
+        .extensions
+        .error
+        .clone()
+        .or_else(|| m.error.as_deref().map(|code| s.action_failure(code)))
+    {
         body = body.child(note(t, error).color(t.colors.danger));
     }
     let cancel = |s: &mut State| {
@@ -1143,7 +1148,12 @@ fn repositories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
     }
     let footer = if let Some(f) = s.extensions.form.as_ref().filter(|f| valid_prefill(m, f)) {
         body = body.child(repo_form(s, t, f));
-        if let Some(error) = s.extensions.error.as_ref().or(m.error.as_ref()) {
+        if let Some(error) = s
+            .extensions
+            .error
+            .clone()
+            .or_else(|| m.error.as_deref().map(|code| s.action_failure(code)))
+        {
             body = body.child(note(t, error).color(t.colors.danger));
         }
         disabled(

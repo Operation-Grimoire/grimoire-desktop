@@ -705,6 +705,24 @@ fn status(i: &I18n, a: &CloudAccountState, offline: bool) -> String {
     result
 }
 
+pub(super) fn account_error_key(err: &str) -> &'static str {
+    match err {
+        "expired" => "cloud.expired",
+        "disconnected" => "cloud.refused",
+        "offline" => "nav.offline",
+        "browser" => "cloud.browser",
+        "temporary" => "cloud.temporary",
+        "storage" => "cloud.storage",
+        "restore" => "cloud.restore",
+        "clear" => "cloud.clear",
+        "timeout" | "invalid_grant" => "cloud.restart",
+        "access_denied" => "cloud.denied",
+        "rate_limited" => "cloud.limited",
+        "unavailable" => "cloud.unavailable",
+        _ => "cloud.failed",
+    }
+}
+
 fn alerts(rows: &mut Rows, a: &CloudAccountState, offline: bool, full: bool) {
     let i = rows.i;
     let c = rows.c;
@@ -730,20 +748,7 @@ fn alerts(rows: &mut Rows, a: &CloudAccountState, offline: bool, full: bool) {
         rows.add(key, &terms, panel);
     };
     if let Some(err) = a.error.as_deref() {
-        let key = match err {
-            "expired" => "cloud.expired",
-            "disconnected" => "cloud.refused",
-            "offline" => "nav.offline",
-            "browser" => "cloud.browser",
-            "storage" => "cloud.storage",
-            "restore" => "cloud.restore",
-            "clear" => "cloud.clear",
-            "timeout" | "invalid_grant" => "cloud.restart",
-            "access_denied" => "cloud.denied",
-            "rate_limited" => "cloud.limited",
-            "unavailable" => "cloud.unavailable",
-            _ => "cloud.failed",
-        };
+        let key = account_error_key(err);
         show(key, String::new(), err == "disconnected");
         if err == "disconnected" {
             return;
