@@ -515,6 +515,41 @@ class SourceEpubUnsentEditsSyncTest {
     }
 
     @Test
+    fun sourceEpubTakeLaterCombinesPrePulledLastingMarkWithOldNumberedPlace() {
+        val service = FakeSyncService { now }
+        val key = NovelKey(LibraryRows.SOURCE, "/source-epub/mixed-lasting-and-old")
+        val numbered = NumberedBook(PERSUASION, temp.newFile("persuasion-mixed.epub").toPath())
+        val movedPeer = Peer(service, "moved")
+        val oldPeer = Peer(service, "old")
+        val desktop = Peer(service, "desktop")
+
+        movedPeer.library.storeNumbered(key, numbered, NumberingApp.PHONE)
+        oldPeer.library.storeNumbered(key, numbered, NumberingApp.PHONE)
+        desktop.library.storeNumbered(key, numbered, NumberingApp.COMPUTER)
+        settle(movedPeer, oldPeer, desktop)
+
+        // movedPeer moves to lasting addresses and marks chapter 4 read.
+        movedPeer.library.storeSourceEpub(key, numbered.now.novel, numbered.now.chapters, tick(), numbered.path, numbered.hash, null, numbered.ofPhone)
+        val lastingCh4 = ChapterKey(key, numbered.addresses[4])
+        movedPeer.mark(lastingCh4, read = true)
+        movedPeer.sync()
+
+        // oldPeer (still on old numbers) scrolls chapter 4 to 0.60 with no read mark.
+        val oldCh4 = ChapterKey(key, "${key.url}/${numbered.listOf(NumberingApp.PHONE).indexOf(4)}")
+        oldPeer.scroll(oldCh4, 0.60)
+        oldPeer.sync()
+
+        // Desktop pulls both records BEFORE moving (lasting-address read mark is skipped while unlisted),
+        // then moves and syncs: takeLater() must apply BOTH the pre-pulled lasting read mark and the old-numbered place.
+        desktop.sync()
+        assertTrue(desktop.library.moveSourceBook(key))
+        desktop.sync()
+
+        assertTrue("Pre-pulled lasting-address read mark must be applied", desktop.isRead(lastingCh4))
+        assertEquals("Old-numbered progress must be applied", 0.60, desktop.progress(lastingCh4), 1e-6)
+    }
+
+    @Test
     fun sourceEpubUnsentReadSurvivesNewerRemoteProgressForFreshAndPreviouslyReadChapters() {
         val service = FakeSyncService { now }
         val file = epubFile()

@@ -864,21 +864,20 @@ class DesktopLibraryMirror(
                     (before?.place?.let { placed.first.hlc > it } ?: (doubted || placed.second > (row.progress ?: 0.0)))
                 val id = SyncIds.chapterId(novelId, url)
                 val own = records.chapterState(id)
-                if (!newerMark && !newerPlace) {
-                    // A lasting-address record pulled before this book moved was skipped while unlisted or doubted.
-                    // Normal show() applies it and ends doubt while respecting any waiting local edits, without re-emitting.
-                    if (own != null && (doubted || (mark?.chapterUrl == url && (marked == null || mark.hlc > marked)) ||
-                        (placed?.first?.chapterUrl == url && (before?.place?.let { placed.first.hlc > it } ?: (placed.second > (row.progress ?: 0.0)))))) {
-                        show(own, previous = own)
-                    }
-                    continue
-                }
+                // A lasting-address record pulled before this book moved was skipped while unlisted or doubted.
+                // Apply it first via normal show() (which respects waiting local edits and clears doubt without re-emitting)
+                // so neither a skip nor a mixed old-numbered update drops its fields.
+                val showOwn = own != null && (doubted || (mark?.chapterUrl == url && (marked == null || mark.hlc > marked)) ||
+                    (placed?.first?.chapterUrl == url && (before?.place?.let { placed.first.hlc > it } ?: (placed.second > (row.progress ?: 0.0)))))
+                if (showOwn) show(own, previous = own)
+                if (!newerMark && !newerPlace) continue
+                val current = if (showOwn) chapterRow(chapter) else row
                 show(
                     checkNotNull(listOfNotNull(mark.takeIf { newerMark }, placed?.first.takeIf { newerPlace }).maxByOrNull { it.hlc }).copy(
-                        chapterId = id, chapterUrl = url, chapterTitle = row.label.title, chapterNumber = row.label.number,
-                        read = if (mark != null && newerMark) mark.read else row.read,
-                        firstReadAt = if (newerMark) all.fold(row.firstReadAt) { first, record -> earliest(first, record.firstReadAt) } else row.firstReadAt,
-                        progress = if (placed != null && newerPlace) placed.first.progress else row.progress?.let(::ChapterProgress),
+                        chapterId = id, chapterUrl = url, chapterTitle = current.label.title, chapterNumber = current.label.number,
+                        read = if (mark != null && newerMark) mark.read else current.read,
+                        firstReadAt = if (newerMark) all.fold(current.firstReadAt) { first, record -> earliest(first, record.firstReadAt) } else current.firstReadAt,
+                        progress = if (placed != null && newerPlace) placed.first.progress else current.progress?.let(::ChapterProgress),
                     ), previous = own, weighed = true,
                 )
                 sources.endDoubt(key, url)
