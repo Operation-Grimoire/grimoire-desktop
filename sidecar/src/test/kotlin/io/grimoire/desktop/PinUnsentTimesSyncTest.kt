@@ -606,20 +606,25 @@ class PinUnsentTimesSyncTest {
         val service = FakeSyncService { now }
         val desktop = Peer(service)
         val phone = Peer(service)
-        val key = novelKey()
+        val bookA = novelKey(1)
+        val bookB = novelKey(2)
 
-        // Desktop initially lists only chapters 1..2; Phone lists 1..5 and marks chapters 1 and 3 read.
-        desktop.saveNovel(key, 1..2)
-        phone.saveNovel(key, 1..5)
+        // Book A is listed in full on both devices; Book B initially lists 1..2 on Desktop and 1..5 on Phone.
+        desktop.saveNovel(bookA, 1..2)
+        phone.saveNovel(bookA, 1..2)
+        desktop.saveNovel(bookB, 1..2)
+        phone.saveNovel(bookB, 1..5)
         desktop.syncAndReconcile()
         phone.syncAndReconcile()
 
         now += 1_000L
-        phone.finishInReader(1, key, at = now)
-        phone.finishInReader(3, key, at = now)
+        phone.finishInReader(1, bookA, at = now)
+        phone.finishInReader(1, bookB, at = now)
+        phone.finishInReader(3, bookB, at = now)
         phone.syncAndReconcile()
         desktop.syncAndReconcile()
-        assertEquals(setOf("/c/1"), desktop.library.book(key)!!.readChapters)
+        assertEquals(setOf("/c/1"), desktop.library.book(bookA)!!.readChapters)
+        assertEquals(setOf("/c/1"), desktop.library.book(bookB)!!.readChapters)
 
         // Enable chapterMarks so markChapters goes through Connection.queueMarks.
         runBlocking {
@@ -629,28 +634,29 @@ class PinUnsentTimesSyncTest {
             }
         }
 
-        // Desktop refreshes its chapter list to 1..5, leaving an uncollected CHAPTERS note. Chapter 3 looks unread locally.
+        // Desktop refreshes Book B's chapter list to 1..5, leaving an uncollected CHAPTERS note. Chapter 3 looks unread locally.
         now += 1_000L
         val refreshed = (1..5).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
-        desktop.library.remember(key, Novel(key.url, "Novel", Language.EN, initialized = true), refreshed)
-        assertFalse("/c/3" in desktop.library.book(key)!!.readChapters)
+        desktop.library.remember(bookB, Novel(bookB.url, "Novel", Language.EN, initialized = true), refreshed)
+        assertFalse("/c/3" in desktop.library.book(bookB)!!.readChapters)
 
-        // User bulk-marks chapters 1..5 unread: caller passes only currently-read chapters in `chapters` ([/c/1]),
-        // while keeping all 5 in `asked` (matching ReaderModel.bulkMarkBooksRead / markChaptersRead).
+        // User bulk-marks Book A and Book B unread together: Book A's queueMarks call drains sync_changes (writing Book B's ch3),
+        // then Book B's queueMarks call runs with sync_changes already empty.
         now += 1_000L
-        val asked = (1..5).map { ChapterKey(key, "/c/$it") }
-        val changedOnly = listOf(ChapterKey(key, "/c/1"))
+        val asked = (1..2).map { ChapterKey(bookA, "/c/$it") } + (1..5).map { ChapterKey(bookB, "/c/$it") }
+        val changedOnly = listOf(ChapterKey(bookA, "/c/1"), ChapterKey(bookB, "/c/1"))
         var mirrorWritten = false
         desktop.library.markChapters(changedOnly, read = false, now = now, asked = asked, onMirrorWritten = { mirrorWritten = true })
 
         assertTrue("Mirror collection should have reported its write", mirrorWritten)
-        assertFalse("Newly listed chapter 3 must end up unread locally after explicit bulk mark unread", "/c/3" in desktop.library.book(key)!!.readChapters)
-        assertTrue("All chapters 1..5 should be unread locally", desktop.library.book(key)!!.readChapters.isEmpty())
+        assertFalse("Newly listed chapter 3 on Book B must end up unread locally after bulk mark unread", "/c/3" in desktop.library.book(bookB)!!.readChapters)
+        assertTrue("Book A should be unread locally", desktop.library.book(bookA)!!.readChapters.isEmpty())
+        assertTrue("Book B should be unread locally", desktop.library.book(bookB)!!.readChapters.isEmpty())
         val queuedCh3 = desktop.outbox().firstOrNull {
-            (it.edit as? SyncEdit.PutChapterState)?.chapterUrl == "/c/3"
+            (it.edit as? SyncEdit.PutChapterState)?.let { e -> e.novelId == novelId(bookB) && e.chapterUrl == "/c/3" } == true
         }
-        assertNotNull("Chapter 3 unread mark should be queued", queuedCh3)
+        assertNotNull("Book B chapter 3 unread mark should be queued", queuedCh3)
         assertEquals(false, (queuedCh3!!.edit as SyncEdit.PutChapterState).read?.read)
-        assertNull("Chapter 3 was changed by mirror collection before queuing, so it must not be masked as unchanged", queuedCh3.unchangedIndices)
+        assertNull("Book B chapter 3 was changed by mirror collection before queuing, so it must not be masked as unchanged", queuedCh3.unchangedIndices)
     }
 }

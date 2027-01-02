@@ -2623,7 +2623,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.rememberAbsent(request, novel, keys, read)
                     return@forEach
                 }
-                if (db.queueMarks(original, keys, read, request, syncAnchor, sourceName, onMirrorWritten = {
+                if (db.queueMarks(original, keys, read, request, syncAnchor, sourceName, alreadyWritten = collectedWritten, onMirrorWritten = {
                     collectedWritten = true
                     onMirrorWritten()
                 })) {

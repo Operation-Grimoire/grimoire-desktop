@@ -98,6 +98,7 @@ internal fun Connection.queueMarks(
     tap: ChapterMarkTap,
     anchor: () -> MonotonicAnchor? = { null },
     sourceName: (Long) -> String? = { null },
+    alreadyWritten: Boolean = false,
     onMirrorWritten: () -> Unit = {},
 ): Boolean {
     val at = tap.at
@@ -141,7 +142,7 @@ internal fun Connection.queueMarks(
                     onMirrorWritten()
                 }
             }
-            val readNow = if (collectedWritten) {
+            val readNow = if (alreadyWritten || collectedWritten) {
                 sql.query(
                     "SELECT chapter_url FROM reading_states WHERE source_id=? AND novel_url=? AND json_extract(state, '$.value.status')='READ'",
                     listOf(book.key.sourceId, book.key.url),
