@@ -1060,16 +1060,14 @@ fn account(section: &mut Section, m: &ReaderState, a: &CloudAccountState) {
             }
             if l.enabled != Some(false) {
                 let on = l.auto_download_book_locker != Some(false);
-                section.switch_hint_disabled(
-                    "bookLocker.autoDownload",
-                    None,
-                    on,
-                    false,
-                    move |s| s.send(Command::SetAutoDownloadBookLocker { enabled: !on }),
-                );
-                if on && l.auto_download_low_space == Some(true) {
-                    push_alert(section, "bookLocker.lowSpace", i.t("bookLocker.lowSpace"), String::new(), false);
-                }
+                let status = if on && l.auto_download_low_space == Some(true) {
+                    "bookLocker.lowSpace"
+                } else {
+                    ""
+                };
+                section.switch("bookLocker.autoDownload", status, on, move |s| {
+                    s.send(Command::SetAutoDownloadBookLocker { enabled: !on })
+                });
             }
         }
         if extensions {
@@ -3723,18 +3721,27 @@ mod tests {
     #[test]
     fn automatic_download_requires_a_locker_and_the_warning_requires_the_switch() {
         let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
-        for (available, on) in [(None, true), (Some(true), false), (Some(false), true)] {
+        for (available, on, full) in [
+            (None, true, true),
+            (Some(true), true, false),
+            (Some(true), false, true),
+            (Some(false), true, true),
+        ] {
             rt.update(move |s, _| {
                 locker_scene(s);
                 let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
                 let locker = m.cloud.as_mut().unwrap().book_locker.as_mut().unwrap();
                 locker.enabled = available;
                 locker.auto_download_book_locker = Some(on);
-                locker.auto_download_low_space = Some(true);
+                locker.auto_download_low_space = Some(full);
             });
             rt.frame(0.);
             assert_eq!(rt.find("settings-bookLocker.autoDownload").is_some(), available != Some(false));
-            assert_eq!(rt.find("settings-bookLocker.lowSpace").is_some(), on && available != Some(false));
+            let message = rt.state.i18n.t("bookLocker.lowSpace");
+            assert_eq!(
+                rt.elements().iter().any(|e| e.text.as_ref() == Some(&message)),
+                full && on && available != Some(false)
+            );
         }
         assert_eq!(
             serde_json::to_value(Command::SetAutoDownloadBookLocker { enabled: false }).unwrap(),

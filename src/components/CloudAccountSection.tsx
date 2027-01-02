@@ -123,17 +123,15 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             />
           )}
           {account.bookLocker && account.bookLocker.enabled !== false && (
-            <>
-              <SwitchRow
-                title={t("bookLocker.autoDownload")}
-                checked={account.bookLocker.autoDownloadBookLocker !== false}
-                disabled={busy}
-                onChange={(enabled) => void act("setAutoDownloadBookLocker", { enabled })}
-              />
-              {account.bookLocker.autoDownloadLowSpace && (
-                <p role="status" className="px-4 pb-3 text-body text-muted-foreground">{t("bookLocker.lowSpace")}</p>
+            <SwitchRow
+              title={t("bookLocker.autoDownload")}
+              subtitle={account.bookLocker.autoDownloadBookLocker !== false && account.bookLocker.autoDownloadLowSpace && (
+                <span role="status">{t("bookLocker.lowSpace")}</span>
               )}
-            </>
+              checked={account.bookLocker.autoDownloadBookLocker !== false}
+              disabled={busy}
+              onChange={(enabled) => void act("setAutoDownloadBookLocker", { enabled })}
+            />
           )}
           {account.extensionSyncAvailable && account.syncExtensionsEnabled !== undefined && (
             <SwitchRow

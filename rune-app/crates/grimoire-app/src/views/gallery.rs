@@ -814,7 +814,7 @@ fn automatic_download_gallery() {
     let root = std::env::temp_dir().join("rune-locker-shots");
     fs::create_dir_all(&root).unwrap();
     type Scene = (&'static str, fn(&mut State));
-    let scenes: [Scene; 4] = [
+    let scenes: [Scene; 6] = [
         ("01-account-sync-switch", settings::locker_scene),
         ("02-account-sync-low-space", |s| {
             settings::locker_scene(s);
@@ -835,17 +835,20 @@ fn automatic_download_gallery() {
                 Some(grimoire_core::BookLockerFileTransfer::Downloading);
         }),
         ("04-book-ready", |s| book_detail::audit_scene(s, "en", "")),
+        ("account-compact-dark", settings::locker_scene),
+        ("library-compact-dark", |s| book_detail::audit_scene(s, "en", "")),
     ];
     for (name, scene) in scenes {
         let mut state = State::default();
         scene(&mut state);
+        state.collapsed = name.ends_with("-compact-dark");
         let png = root.join(format!("{name}.png"));
         crate::desktop()
             .with_state(state)
             .args(
                 [
                     "--theme",
-                    "light",
+                    if name.ends_with("-compact-dark") { "dark" } else { "light" },
                     "--size",
                     "1280x920",
                     "--scale",
