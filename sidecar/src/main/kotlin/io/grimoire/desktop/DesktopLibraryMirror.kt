@@ -51,6 +51,7 @@ import io.grimoire.reading.sync.SyncSqlDatabase
 import io.grimoire.reading.sync.SyncSqlRow
 import io.grimoire.reading.sync.SyncTransaction
 import io.grimoire.reading.sync.queue
+import io.grimoire.reading.sync.splitChapterMarks
 import io.grimoire.reading.sync.syncState
 import kotlinx.coroutines.runBlocking
 import java.security.SecureRandom
@@ -449,6 +450,7 @@ class DesktopLibraryMirror(
                 if (previous != null) pass.replaced(previous, record)
                 pass.show(record, previous)
                 pass.arrived(record)
+                pass.settledRecord(record)
             }
             is SyncRecord.Resume -> {
                 pass.libraryKey(record.novelId)?.let { if (!exchange(sql, it).incoming(record)) return }
@@ -784,6 +786,14 @@ class DesktopLibraryMirror(
             else if (sources.hasNovel(key) && !sources.hasMoved(key)) pulledEditions += record.novelId
         }
 
+        /** Our own push at a lasting address settled: any pre-move decision belongs to this address now. */
+        suspend fun settledRecord(record: SyncRecord.ChapterState) {
+            if (!hasLastingAddress(record.chapterUrl)) return
+            if (record.hlc.deviceId != sync.state()?.deviceId) return
+            val key = libraryRow(record.novelId) ?: return
+            sources.settledAt(key, record.chapterUrl)
+        }
+
         /** A place under an old number asks for the same: it can be all that another device said of the book. */
         fun arrived(record: SyncRecord.Resume) {
             val key = libraryRow(record.novelId) ?: return
@@ -848,17 +858,26 @@ class DesktopLibraryMirror(
                 val doubted = sources.isDoubted(key, url)
                 val before = known[url]?.takeUnless { doubted }
                 val marked = before?.mark ?: row.firstReadAt?.takeIf { row.read && !doubted }?.let { stampOf(it) }
-                val newerMark = mark != null && (marked == null || mark.hlc > marked)
-                val newerPlace = placed != null && (before?.place?.let { placed.first.hlc > it } ?: (doubted || placed.second > (row.progress ?: 0.0)))
-                if (!newerMark && !newerPlace) continue
+                // A record already at the lasting address is settled by the service per field; only an old-numbered record needs carrying over.
+                val newerMark = mark != null && mark.chapterUrl != url && (marked == null || mark.hlc > marked)
+                val newerPlace = placed != null && placed.first.chapterUrl != url &&
+                    (before?.place?.let { placed.first.hlc > it } ?: (doubted || placed.second > (row.progress ?: 0.0)))
                 val id = SyncIds.chapterId(novelId, url)
                 val own = records.chapterState(id)
+                // A lasting-address record pulled before this book moved was skipped while unlisted or doubted.
+                // Apply it first via normal show() (which respects waiting local edits and clears doubt without re-emitting)
+                // so neither a skip nor a mixed old-numbered update drops its fields.
+                val showOwn = own != null && (doubted || (mark?.chapterUrl == url && (marked == null || mark.hlc > marked)) ||
+                    (placed?.first?.chapterUrl == url && (before?.place?.let { placed.first.hlc > it } ?: (placed.second > (row.progress ?: 0.0)))))
+                if (showOwn) show(own, previous = own)
+                if (!newerMark && !newerPlace) continue
+                val current = if (showOwn) chapterRow(chapter) else row
                 show(
                     checkNotNull(listOfNotNull(mark.takeIf { newerMark }, placed?.first.takeIf { newerPlace }).maxByOrNull { it.hlc }).copy(
-                        chapterId = id, chapterUrl = url, chapterTitle = row.label.title, chapterNumber = row.label.number,
-                        read = if (mark != null && newerMark) mark.read else row.read,
-                        firstReadAt = if (newerMark) all.fold(row.firstReadAt) { first, record -> earliest(first, record.firstReadAt) } else row.firstReadAt,
-                        progress = if (placed != null && newerPlace) placed.first.progress else row.progress?.let(::ChapterProgress),
+                        chapterId = id, chapterUrl = url, chapterTitle = current.label.title, chapterNumber = current.label.number,
+                        read = if (mark != null && newerMark) mark.read else current.read,
+                        firstReadAt = if (newerMark) all.fold(current.firstReadAt) { first, record -> earliest(first, record.firstReadAt) } else current.firstReadAt,
+                        progress = if (placed != null && newerPlace) placed.first.progress else current.progress?.let(::ChapterProgress),
                     ), previous = own, weighed = true,
                 )
                 sources.endDoubt(key, url)
@@ -905,16 +924,16 @@ class DesktopLibraryMirror(
                 if (page.size < 200) break
                 after = page.last().position
             }
-            val moved = HashMap<Pair<String, NovelKey>, MutableMap<String, List<SyncRecord.ChapterState>>>()
             for ((novelId, url) in seen) {
                 val key = libraryRow(novelId) ?: continue
                 if (!sources.has(key, url) || url !in chapterList(key)) continue
-                // What waits is as old as before the move. A device that moved earlier can have said something later there.
+                val id = SyncIds.chapterId(novelId, url)
                 if (hasLastingAddress(url)) {
-                    records.chapterState(SyncIds.chapterId(novelId, url))?.let { moved.getOrPut(novelId to key, ::HashMap)[url] = listOf(it) }
+                    // Only a pre-move replay queued from an old address can be superseded here; normal lasting-address
+                    // edits carry per-field stamps resolved by the service and must never be overwritten or re-emitted.
+                    reconcilePreMoveAtLastingAddress(key, novelId, id, url)
                     continue
                 }
-                val id = SyncIds.chapterId(novelId, url)
                 val other = records.chapterState(id)?.takeIf { isOfAnother(key, url, it.chapterTitle, it.hlc) } ?: continue
                 val mine = records.queuedChapters(novelId, setOf(url)).filter { (edit, hlc) -> !isOfAnother(key, url, edit.chapterTitle, hlc) }
                 if (mine.isEmpty()) continue
@@ -924,7 +943,49 @@ class DesktopLibraryMirror(
                 sayAll(novelId, chapterRow(ChapterKey(key, url)), checkNotNull(Hlc.newest(mine.maxOf { it.second }, other.hlc)).after(device),
                     decision = null, replaces = true)
             }
-            for ((book, latest) in moved) takeLater(book.second, book.first, sync.state()?.deviceId ?: return, latest)
+        }
+
+        /**
+         * When a chapter moved from an old numbered address to its lasting address [url] and a device that moved earlier
+         * already wrote a provably newer opposite mark or reset at [url], drops the superseded field(s) from the pre-move
+         * edit and shows the service's record locally without re-emitting it at a bumped counter.
+         */
+        private suspend fun reconcilePreMoveAtLastingAddress(key: NovelKey, novelId: String, id: String, url: String) {
+            val decision = sources.decision(key, url)?.takeIf { it.url != url } ?: return
+            val own = records.chapterState(id) ?: return
+            val device = sync.state()?.deviceId ?: return
+            val preMoveStamp = Hlc.newest(decision.mark, decision.place)?.after(device) ?: return
+            val preMove = sync.queuedFor(RecordRef(RecordKind.CHAPTER_STATE, id), 0)
+                .filter { it.batch == null && it.rejection == null && it.hlc <= preMoveStamp }
+            val queuedProgress = preMove.mapNotNull { (it.edit as? SyncEdit.PutChapterState)?.progress?.fraction }.lastOrNull()
+            val ownMark = marked(sql, own)?.hlc
+            val ownPlace = lastPlace(sql, listOf(own))
+            val markProven = own.progress == null ||
+                (!own.read && own.progress?.fraction == 0.0) ||
+                own.progress?.let { queuedProgress != null && samePlace(it.fraction, queuedProgress) } == true
+            val placeProven = ownMark == null || (!own.read && ownPlace?.second == 0.0)
+            var changed = false
+            for (entry in preMove) {
+                val edit = entry.edit as? SyncEdit.PutChapterState ?: continue
+                val dropRead = edit.read != null && markProven && own.read != edit.read!!.read && ownMark != null && ownMark > entry.hlc
+                val dropPlace = edit.progress != null && placeProven && ownPlace != null &&
+                    !samePlace(ownPlace.second, edit.progress!!.fraction) && ownPlace.first.hlc > entry.hlc
+                if (!dropRead && !dropPlace) continue
+                val keepFirstRead = edit.firstReadAt?.takeIf { own.firstReadAt == null || it < own.firstReadAt!! }
+                val next = edit.copy(
+                    read = edit.read.takeUnless { dropRead },
+                    firstReadAt = if (dropRead) keepFirstRead else edit.firstReadAt,
+                    progress = edit.progress.takeUnless { dropPlace },
+                )
+                if (next.read == null && next.firstReadAt == null && next.progress == null) sync.dequeue(listOf(entry.position))
+                else sync.replace(entry.copy(edit = next))
+                changed = true
+            }
+            sources.settledAt(key, url)
+            if (changed) {
+                sources.endDoubt(key, url)
+                show(own, previous = own)
+            }
         }
 
         /**
@@ -972,6 +1033,18 @@ class DesktopLibraryMirror(
                 chapterTitle = row.label.title, chapterNumber = row.label.number,
             )
             sync.dequeue(sync.queuedFor(RecordRef(RecordKind.CHAPTER_STATE, id), 0).filter { it.batch == null && it.rejection == null }.map { it.position })
+            if (edit.read != null) {
+                for (entry in sync.queuedChapterMarks(novelId)) {
+                    if (entry.batch != null || entry.rejection != null) continue
+                    if (stamp != null && entry.hlc > stamp) continue
+                    val list = entry.edit as SyncEdit.PutChapterMarks
+                    val replaced = list.chapters.indices.filterTo(HashSet()) { list.chapters[it].chapterUrl == url }
+                    if (replaced.isEmpty()) continue
+                    val rest = entry.splitChapterMarks(replaced) { _, _ -> }
+                    if (rest == null) sync.dequeue(listOf(entry.position)) else sync.replace(rest)
+                    pendingLists.remove(novelId)
+                }
+            }
             if (stamp != null) {
                 val device = sync.state()?.deviceId
                 val earlier = place != null && !all && decision?.mark != null && place < decision.mark && edit.progress != null && edit.read != null
@@ -1581,6 +1654,8 @@ class DesktopLibraryMirror(
             // What the reader did since the chapter came to its address is later than what it came with.
             if (NEW in fields && (markedAt != null || placedAt != null) && sources.decision(key.novel, key.url) != null) {
                 sources.decided(key.novel, key.url, SourceChapters.Decision(markedAt?.let { stampOf(it) }, placedAt?.let { stampOf(it) }, key.url))
+            } else if (NEW !in fields && hasLastingAddress(key.url)) {
+                sources.settledAt(key.novel, key.url)
             }
             val novelId = syncNovelId(key.novel)!!
             // A place from before the book was taken out, not collected until it came back, has the time it had then.
