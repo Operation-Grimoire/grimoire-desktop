@@ -2999,7 +2999,7 @@ class DesktopLibraryMirror(
          * The file of a source book came, and the account has what was read of it under old chapter numbers: chapters nobody
          * read here show that at once. The next sync weighs all of them ([Pass.readNumbers]).
          */
-        internal fun takeNumbered(sql: SyncSql, key: NovelKey) {
+        internal fun takeNumbered(sql: SyncSql, key: NovelKey, automatic: Boolean = false) {
             if (!syncing(sql, key)) return
             val novelId = syncNovelId(key)!!
             val sources = SourceChapters(sql)
@@ -3019,8 +3019,8 @@ class DesktopLibraryMirror(
             }
             sql.execute("DELETE FROM sync_changes WHERE id > ? AND kind = '$CHAPTER'", listOf(before))
             for (url in taken) noteNew(sql, key, url)
-            takeSyncedResume(sql, key, listed, ChapterExchange(sql, key))
-            followAtOnce(sql, key)
+            takeSyncedResume(sql, key, listed, ChapterExchange(sql, key), automatic)
+            if (!automatic) followAtOnce(sql, key)
         }
 
         /** The book has moved, and what the account's place in it means is known now: Continue does not wait for the next sync. */
@@ -3474,6 +3474,7 @@ class DesktopLibraryMirror(
             atMillis: Long,
             adopted: Boolean = false,
             serviceAt: Long? = null,
+            preserveLastRead: Boolean = false,
         ): Boolean {
             val raw = sql.query("SELECT metadata FROM books WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url)) {
                 it.text(0)
@@ -3485,7 +3486,7 @@ class DesktopLibraryMirror(
             val currentResumeOpenedAt = if (root.has("resumeOpenedAt") && !root.isNull("resumeOpenedAt")) root.getLong("resumeOpenedAt") else null
             val currentAdopted = root.optBoolean("resumeAdopted", false)
             // Nobody knows when an opening of the account without a time was made: that is no reading to show.
-            val nextLastRead = if (serviceAt != null && serviceAt <= UNKNOWN_TIME) currentLastRead
+            val nextLastRead = if (preserveLastRead || (serviceAt != null && serviceAt <= UNKNOWN_TIME)) currentLastRead
                 else if (!root.isNull("resumeServiceAt") && currentResumeOpenedAt == currentLastRead)
                 atMillis else maxOf(currentLastRead, atMillis)
             if (currentResume == chapterUrl && currentResumeOpenedAt == atMillis && currentAdopted == adopted && nextLastRead == currentLastRead) {
@@ -3634,7 +3635,7 @@ class DesktopLibraryMirror(
          *
          * Only while this computer syncs: records left from an account that signed out are not taken.
          */
-        fun takeSyncedReadState(sql: SyncSql, key: NovelKey, urls: Collection<String>) {
+        fun takeSyncedReadState(sql: SyncSql, key: NovelKey, urls: Collection<String>, automatic: Boolean = false) {
             if (urls.isEmpty() || !syncing(sql, key)) return
             val novelId = syncNovelId(key)!!
             val listed = urls.toHashSet()
@@ -3670,10 +3671,10 @@ class DesktopLibraryMirror(
                     }
                 }
             }
-            takeSyncedResume(sql, key, urls, guard)
+            takeSyncedResume(sql, key, urls, guard, automatic)
         }
 
-        private fun takeSyncedResume(sql: SyncSql, key: NovelKey, urls: Collection<String>, guard: ChapterExchange) {
+        private fun takeSyncedResume(sql: SyncSql, key: NovelKey, urls: Collection<String>, guard: ChapterExchange, automatic: Boolean) {
             val novelId = syncNovelId(key)!!
             val queuedResume = sql.query(
                 "SELECT 1 FROM sync_outbox WHERE kind = ? AND record = ? AND rejection IS NULL LIMIT 1",
@@ -3691,9 +3692,10 @@ class DesktopLibraryMirror(
                             root.optJSONObject("position") != null
                         )
                     resolveChapterUrl(sql, novelId, key, resumeRecord.chapterId, urls, guard)?.let { resumeUrl ->
-                        SyncedHistory.project(sql, key, resumeUrl, resumeRecord, guard)
+                        if (!automatic) SyncedHistory.project(sql, key, resumeUrl, resumeRecord, guard)
                         if (!hasLocalResume) {
-                            writeResumeChapter(sql, key, resumeUrl, sql.deviceTime(resumeRecord.hlc.wallMillis), serviceAt = resumeRecord.hlc.wallMillis)
+                            writeResumeChapter(sql, key, resumeUrl, sql.deviceTime(resumeRecord.hlc.wallMillis),
+                                serviceAt = resumeRecord.hlc.wallMillis, preserveLastRead = automatic)
                         }
                     }
                 }

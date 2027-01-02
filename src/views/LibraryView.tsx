@@ -482,8 +482,7 @@ export function LibraryView({
 
   const resumeBook = async (book: SavedBook) => {
     const key = { sourceId: book.sourceId, novelUrl: book.novelUrl };
-    if (book.sourceId !== "0" && cloudOnly(book)) {
-      if (cloudOnly(book) === "downloading") return;
+    if (cloudOnly(book) && !book.downloadedCount) {
       const done = await rpc<boolean | null>("bookLockerDownload", { ...key, open: true });
       if (done === false) {
         // The reason the sidecar recorded for the book arrives with the state, around the answer.
@@ -559,7 +558,7 @@ export function LibraryView({
   );
   // A book that is one file (an import, or an EPUB from a source) has no chapters to queue: it is skipped, not counted.
   const wholeSourceIds = new Set(state.sources.filter((source) => source.epub).map((source) => source.sourceId));
-  const webSelection = selectedBooks.filter((b) => b.sourceId !== "0" && !b.sourceOriginal && !wholeSourceIds.has(b.sourceId));
+  const downloadSelection = selectedBooks.filter((b) => cloudOnly(b) || (b.sourceId !== "0" && !b.sourceOriginal && !wholeSourceIds.has(b.sourceId)));
   const selectionActions: SelectionAction[] = [
     {
       label: t("library.markRead"),
@@ -571,13 +570,13 @@ export function LibraryView({
       disabled: noneSelected,
       run: () => runOnSelection("bulkMarkBooksRead", { read: false }, selectedBooks, t("library.markedUnread", { count: selectedBooks.length })),
     },
-    ...(webSelection.length > 0
+    ...(downloadSelection.length > 0
       ? [
           {
             label: t("common.download"),
             description: state.offline ? t("library.goOnlineToDownload") : t("library.queueAllChapters"),
             disabled: state.busy || state.offline,
-            run: () => runOnSelection("bulkDownloadBooks", {}, webSelection, t("library.queuedDownloads", { count: webSelection.length })),
+            run: () => runOnSelection("bulkDownloadBooks", {}, downloadSelection, t("library.queuedDownloads", { count: downloadSelection.length })),
           },
         ]
       : []),

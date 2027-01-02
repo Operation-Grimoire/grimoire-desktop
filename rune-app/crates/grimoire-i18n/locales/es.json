@@ -984,6 +984,8 @@
   "cloud.introBenefitLocker": "Guarda libros EPUB y TXT en tu Book Locker",
   "cloud.introNotNow": "Ahora no",
   "cloud.introFindLater": "Encuéntralo siempre en {settings} › {account}",
+  "bookLocker.autoDownload": "Descargar automáticamente los libros de Book Locker",
+  "bookLocker.lowSpace": "Las descargas automáticas se han detenido. Este dispositivo está casi lleno.",
   "bookLocker.automatic": "Guardar libros de fuentes automáticamente",
   "bookLocker.choose": "Elegir para cada libro",
   "bookLocker.newOnly": "Solo descargas nuevas",

@@ -220,6 +220,7 @@ internal fun parseLocalBook(
     path: Path,
     originalName: String? = null,
     limits: EpubUnpackLimits = EpubUnpackLimits(),
+    identified: (NovelKey) -> Unit = {},
 ): ImportedBook {
     val fileName = path.fileName.toString()
     val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -232,6 +233,7 @@ internal fun parseLocalBook(
         .substringBeforeLast('.').trim().ifBlank { "Imported book" }
     val hash = Files.newInputStream(path).use(LocalBooks::sha256)
     val url = ImportedBookIdentity.novelUrl(extension, hash)
+    identified(NovelKey(ANDROID_LOCAL_SOURCE_ID, url))
     val (novel, chapters, numbering) = if (extension == "txt") {
         readTxt(Files.newInputStream(path).use { it.readLimited(MAX_TXT_BYTES) }, url, fallback).let { (novel, chapters) -> Triple(novel, chapters, chapters.map<ImportedChapter, String?> { it.id }) }
     } else {

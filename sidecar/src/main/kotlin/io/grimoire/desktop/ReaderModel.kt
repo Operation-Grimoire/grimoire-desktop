@@ -2683,6 +2683,7 @@ class ReaderModel(
 
     private fun enqueueEpub(key: NovelKey) {
         requireVisible(key)
+        library.tapLocker(key)
         library.enqueueEpub(key)
         challenges?.remind()
         publishDownloadQueue()
@@ -3620,7 +3621,10 @@ class ReaderModel(
     fun prepareBookImport(path: Path) = operate {
         pendingBook = null
         mutable.update { it.copy(bookImportPreview = null) }
-        val imported = parseLocalBook(path)
+        val imported = parseLocalBook(path, identified = { key ->
+            requireVisible(key)
+            library.tapLocker(key)
+        })
         val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
         requireVisible(key)
         pendingBook = imported

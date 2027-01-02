@@ -461,7 +461,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     /** Writes metadata and the chapter list; callers hold a transaction. */
     private fun storeBook(key: NovelKey, old: SavedBook?, novel: Novel, chapters: List<Chapter>, lastUpdated: Long,
-        chaptersIncomplete: Boolean = false) {
+        chaptersIncomplete: Boolean = false, automatic: Boolean = false) {
         val urls = chapters.mapTo(HashSet(chapters.size)) { it.url }
         val metadata = SavedBook(
             key = key,
@@ -495,7 +495,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         if (old != null && (old.chapters != chapters || old.withheld.isNotEmpty())) db.guardPending()
         // A novel from another device shows what was read there as soon as its first list arrives, not a sync later.
         if (old != null && old.favorite && old.chapters.isEmpty() && chapters.isNotEmpty()) {
-            DesktopLibraryMirror.takeSyncedReadState(JdbcSyncSql(db), key, urls)
+            DesktopLibraryMirror.takeSyncedReadState(JdbcSyncSql(db), key, urls, automatic)
         }
         // What was read of a chapter the file of a source book does not have (see [SourceEdition]) stays beside the list.
         db.query("SELECT chapter_url FROM reading_states WHERE source_id=? AND novel_url=?", key.sourceId, key.url) { it.getString(1) }
@@ -828,6 +828,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun sweepOriginals(): Int {
         if (!Files.isDirectory(importedOriginals) || !database.canSweepBookFiles()) return 0
         var removed = 0
+        // A crash after deleting an import’s chapters can leave its marked original.
+        val deleted = db.query("SELECT id,local FROM locker_deleted WHERE local IS NOT NULL") {
+            it.getString(1) to it.getString(2)
+        }.toMap()
         for (folder in listOf(importedOriginals, sourceOriginals)) {
             if (!Files.isDirectory(folder)) continue
             Files.list(folder).use { files -> files.filter(Files::isRegularFile).toList() }.forEach { file ->
@@ -835,7 +839,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 val partial = name.startsWith(".import-") && name.endsWith(".tmp") ||
                     name.startsWith(".locker-") && (name.endsWith(".epub") || name.endsWith(".txt")) ||
                     name.startsWith(".") && name.endsWith(".part")
-                if (partial && runCatching { Files.deleteIfExists(file) }.getOrDefault(false)) removed++
+                val ref = if (folder == importedOriginals && deleted.isNotEmpty())
+                    LocalBooks.parse("${name.substringAfterLast('.')}:sha256:${name.substringBeforeLast('.')}") else null
+                val marked = ref != null && deleted[ref.novelId] == ref.sha256
+                if ((partial || marked) && runCatching { Files.deleteIfExists(file) }.getOrDefault(false)) removed++
             }
         }
         return removed
@@ -1291,9 +1298,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         // The chapters may be renamed: a reader's unsaved position names them as they are now.
         if (pendingPositions.isNotEmpty()) flush()
         val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
+        tapLocker(key)
         keepOriginal(imported)
         // A book that came from sync without its file gets its chapters from this one, as a download would give them.
-        if (book(key)?.chapters?.isEmpty() == true) importDownloadedBook(imported, now)
+        if (book(key) != null && !hasBookText(key)) importDownloadedBook(imported, now)
         write(invalidatesPositionEligibility = true) {
             val stored = book(key)
             if (stored != null) {
@@ -1325,24 +1333,28 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * sync says another device read last, unless this computer has a place of its own. A book that is
      * gone meanwhile is stored again outside the library. A book that has its chapters already keeps them.
      */
-    @Synchronized internal fun importDownloadedBook(imported: ImportedBook, now: Long, validate: (Connection) -> Unit = {}): SavedBook {
+    @Synchronized internal fun importDownloadedBook(imported: ImportedBook, now: Long, automatic: Boolean = false, validate: (Connection) -> Unit = {}): SavedBook {
         if (pendingPositions.isNotEmpty()) flush()
         val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
         write(invalidatesPositionEligibility = true) {
             validate(db)
-            keepOriginal(imported)
             val stored = book(key)
-            if (stored != null && stored.chapters.isNotEmpty()) return@write
+            if (stored != null && hasBookText(key)) return@write
             val chapters = imported.chapterList()
             val title = stored?.novel?.title?.takeIf { it.isNotBlank() && it != key.url }
             val novel = imported.novel.copy(title = title ?: imported.novel.title,
                 author = imported.novel.author ?: stored?.novel?.author)
-            storeBook(key, stored, novel, chapters, now)
+            storeBook(key, stored, novel, chapters, if (automatic) stored?.lastUpdated ?: 0 else now, automatic = automatic)
             chapters.zip(imported.chapters).forEach { (chapter, parsed) -> putImportedContent(key, chapter, parsed) }
             val book = checkNotNull(book(key))
             val resume = book.resumeChapterUrl ?: book.position?.chapterUrl ?: syncedResume(key, chapters)
             db.putBook(book.copy(resumeChapterUrl = resume, chaptersIncomplete = false))
         }
+        // A crash here leaves readable chapters. A tap can recover the original.
+        if (automatic) {
+            val target = checkNotNull(originalPlace(key))
+            Files.move(imported.original, target, StandardCopyOption.ATOMIC_MOVE)
+        } else keepOriginal(imported)
         return checkNotNull(book(key))
     }
 
@@ -1371,6 +1383,43 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 current?.chaptersIncomplete ?: false)
         }
         return checkNotNull(book(key))
+    }
+
+    internal fun lockerStage(format: String): Path {
+        Files.createDirectories(importedOriginals)
+        return Files.createTempFile(importedOriginals, ".locker-", ".$format")
+    }
+
+    internal fun lockerSpace() = Files.getFileStore(importedOriginals.parent).usableSpace
+
+    @Synchronized internal fun hasBookText(key: NovelKey) = db.query(
+        "SELECT 1 FROM contents WHERE source_id=? AND novel_url=? AND has_content=1 LIMIT 1", key.sourceId, key.url,
+    ) { true }.isNotEmpty()
+
+    @Synchronized internal fun tapLocker(key: NovelKey) {
+        val id = DesktopLibraryMirror.syncNovelId(key) ?: return
+        write { LockerShelf.tapped(JdbcSyncSql(db), id) }
+    }
+
+    @Synchronized internal fun autoDownloadBookLocker() = setting("autoDownloadBookLocker") != "false"
+
+    @Synchronized internal fun setAutoDownloadBookLocker(enabled: Boolean) = write {
+        setSetting("autoDownloadBookLocker", enabled.toString())
+    }
+
+    @Synchronized internal fun deleteImportDownload(key: NovelKey, account: String): Boolean {
+        if (LibraryAccount(JdbcSyncSql(db)).syncing() != account) return false
+        val file = importedOriginal(key) ?: return false
+        val ref = LocalBooks.parse(key.url) ?: return false
+        val current = book(key) ?: return false
+        if (db.query("SELECT fileSha256 FROM sync_novels WHERE id=?", ref.novelId) { it.getString(1) }.firstOrNull() != ref.sha256) return false
+        write {
+            LockerShelf.mark(JdbcSyncSql(db), key, ref.sha256)
+            deleteContents(current.chapters.map { ChapterKey(key, it.url) }, deletingImport = true)
+        }
+        // A locked file can be retried at startup, using the committed mark.
+        runCatching { Files.deleteIfExists(file) }
+        return true
     }
 
     @Synchronized internal fun autoUploadSourceBooks() = setting("autoUploadSourceBooks") == "true"
@@ -1434,6 +1483,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val current = book(key) ?: return
         require(stored != null || isWholeBook(current, null))
         write {
+            LockerShelf.mark(JdbcSyncSql(db), key, sourceFileIdentity(key)?.first)
             db.execute("DELETE FROM novel_files WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
             deleteContents(current.chapters.map { ChapterKey(key, it.url) })
         }
@@ -1447,7 +1497,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         // What the old numbers mean is said best by the file they were made of, which another edition replaces.
         if (sourceFileIdentity(key)?.first != hash) moveSourceBook(key)
         val book = readSourceBook(path, hash, key.url, title, lasting = hasLastingChapters(key))
-        return storeSourceEpub(key, book.novel, book.chapters, now, path, hash, automaticAccount, book.addresses, validate)
+        return storeSourceEpub(key, book.novel, book.chapters, now, path, hash, automaticAccount, book.addresses, validate = validate)
     }
 
     /** Whether the chapters of the source EPUB at [key] left the numbers that earlier versions gave them. */
@@ -1574,7 +1624,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun storeSourceEpub(
         key: NovelKey, epub: Novel, chapters: List<ImportedChapter>, now: Long,
         path: Path? = null, hash: String? = null, automaticAccount: String? = null,
-        addresses: SourceAddresses? = null, validate: (Connection) -> Unit = {},
+        addresses: SourceAddresses? = null, automatic: Boolean = false, validate: (Connection) -> Unit = {},
     ): SavedBook? {
         require(key.sourceId != ANDROID_LOCAL_SOURCE_ID && chapters.isNotEmpty())
         if (pendingPositions.isNotEmpty()) flush()
@@ -1584,7 +1634,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         try {
             write(invalidatesPositionEligibility = true) {
                 validate(db)
-                putSourceEpub(current, epub, chapters, now, addresses, same = previous != null && sourceFileIdentity(key)?.first == hash)
+                val details = if (automatic && current.novel.title.isNotBlank() && current.novel.title != key.url)
+                    epub.copy(title = current.novel.title) else epub
+                putSourceEpub(current, details, chapters, if (automatic) current.lastUpdated else now, addresses,
+                    same = previous != null && sourceFileIdentity(key)?.first == hash, automatic = automatic)
                 if (kept != null) {
                     retainSource(key, path!!, hash!!, epub.title, automaticAccount, previous, kept)
                     // The same file fails again each time.
@@ -1647,7 +1700,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * stored chapters were made of this very file. Callers hold a transaction.
      */
     private fun putSourceEpub(
-        current: SavedBook, epub: Novel?, chapters: List<ImportedChapter>, now: Long, addresses: SourceAddresses? = null, same: Boolean = false,
+        current: SavedBook, epub: Novel?, chapters: List<ImportedChapter>, now: Long, addresses: SourceAddresses? = null,
+        same: Boolean = false, automatic: Boolean = false,
     ) {
         val key = current.key
         val listed = sourceEpubChapters(key.url, chapters, addresses)
@@ -1655,7 +1709,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val edition = SourceEdition.take(db, key, current.chapters, chapters, addresses, same)
         val stored = checkNotNull(book(key))
         // A novel from another device that had no chapters yet takes what was read there.
-        storeBook(key, stored, if (epub == null) stored.novel else withEpubDetails(stored.novel, epub), listed, now)
+        storeBook(key, stored, if (epub == null) stored.novel else withEpubDetails(stored.novel, epub), listed, now, automatic = automatic)
         // A move of its own accord brings no download back that the reader deleted.
         val deleted = if (epub != null) emptySet() else db.query(
             "SELECT chapter_url FROM contents WHERE source_id = ? AND novel_url = ? AND has_content = 0", key.sourceId, key.url,
@@ -1668,7 +1722,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         for (url in edition.passed) if (url !in stored.readChapters) storeCompletion(ReadingCompletionInput.MarkRead(ChapterKey(key, url), now), incognito = true)
         edition.note(db)
         for ((old, new) in edition.moved) if (old != new) movedChapters[ChapterKey(key, old)] = new
-        if (addresses != null) DesktopLibraryMirror.takeNumbered(JdbcSyncSql(db), key)
+        if (addresses != null) DesktopLibraryMirror.takeNumbered(JdbcSyncSql(db), key, automatic)
     }
 
     /** Stores the text of a chapter whose saved places move by the letters before them: the old and the new reader can split it apart. */
@@ -3145,8 +3199,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     /** Cancellation and deletion use the same serialization boundary as commit. All of [keys] go, or none do. */
     @Synchronized internal fun deleteDownloads(keys: Collection<ChapterKey>) = write { deleteContents(keys) }
 
-    private fun deleteContents(keys: Collection<ChapterKey>) {
-        check(keys.none { it.novel.sourceId == ANDROID_LOCAL_SOURCE_ID }) { "Imported book chapters must stay available offline" }
+    private fun deleteContents(keys: Collection<ChapterKey>, deletingImport: Boolean = false) {
+        check(deletingImport || keys.none { it.novel.sourceId == ANDROID_LOCAL_SOURCE_ID }) { "Imported book chapters must stay available offline" }
         for (key in keys) {
             db.execute("DELETE FROM download_queue WHERE source_id=? AND novel_url=? AND chapter_url=?",
                 key.novel.sourceId, key.novel.url, key.url)

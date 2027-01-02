@@ -1010,6 +1010,8 @@
   "reader.tabBehavior": "行為",
   "cloud.deviceLimit": "已達裝置數量上限",
   "cloud.deviceLimitBody": "目前方案的同步裝置數量已滿。請在管理帳戶中移除舊裝置或升級方案，然後點擊立即同步。",
+  "bookLocker.autoDownload": "自動下載 Book Locker 中的書籍",
+  "bookLocker.lowSpace": "已停止自動下載。此裝置的儲存空間即將用盡。",
   "bookLocker.automatic": "自動儲存來源中的書籍",
   "bookLocker.choose": "逐本選擇",
   "bookLocker.newOnly": "僅限新下載的書籍",

@@ -1047,6 +1047,8 @@
   "reader.tabBehavior": "Comportamento",
   "cloud.deviceLimit": "Limite di dispositivi raggiunto",
   "cloud.deviceLimitBody": "Il limite di dispositivi sincronizzati del tuo piano è pieno. Rimuovi un dispositivo precedente o aggiorna il piano in Gestisci account, poi tocca Sincronizza ora.",
+  "bookLocker.autoDownload": "Scarica automaticamente i libri da Book Locker",
+  "bookLocker.lowSpace": "Download automatici interrotti. Lo spazio su questo dispositivo è quasi esaurito.",
   "bookLocker.automatic": "Salva automaticamente i libri dalle fonti",
   "bookLocker.choose": "Scegli per ogni libro",
   "bookLocker.newOnly": "Solo nuovi download",

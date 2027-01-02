@@ -901,6 +901,8 @@ export const en = {
   "cloud.introBenefitLocker": "Keep EPUB and TXT books in your Book Locker",
   "cloud.introNotNow": "Not now",
   "cloud.introFindLater": "Find this anytime in {settings} › {account}",
+  "bookLocker.autoDownload": "Download Book Locker books automatically",
+  "bookLocker.lowSpace": "Automatic downloads stopped. This device is almost full.",
   "bookLocker.automatic": "Save books from sources automatically",
   "bookLocker.choose": "Choose per book",
   "bookLocker.newOnly": "New downloads only",

@@ -256,12 +256,13 @@ internal class DesktopDownloadWorker(
     private fun finishRun() {
         stalled.clear()
         if (!draining) return
-        draining = false
         val saved = runSaved.get()
         val failed = runFailed.get()
         // The client tells runs apart by finishedAt, so two runs in the same millisecond still differ.
         val finishedAt = maxOf(System.currentTimeMillis(), (lastRun?.finishedAt ?: 0L) + 1)
         if (saved + failed > 0) lastRun = DownloadRunSummary(finishedAt, saved, failed)
+        // Publish the summary before observers can see an idle worker.
+        draining = false
         changed()
     }
 

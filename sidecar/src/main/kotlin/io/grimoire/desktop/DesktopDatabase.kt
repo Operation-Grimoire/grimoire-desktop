@@ -169,6 +169,9 @@ internal class DesktopDatabase(
                 connection.seedChapterProtection(books)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
+            if (connection.scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='locker_deleted'") == 0L) {
+                transaction { LockerShelf.install(connection, update = true) }
+            }
             // Also for a new library, which has all other tables from the start.
             NUMBERED_MARK_TRIGGERS.forEach(connection::execute)
             // Also support databases created by earlier local SQL24 builds.
@@ -317,6 +320,7 @@ internal class DesktopDatabase(
                     chapterWordCount(decodeChapterContent(body)))
                 } }
                 rekeyImportedBooks(db)
+                LockerShelf.install(db, update = manifest != null)
                 db.execute("INSERT INTO settings VALUES('legacy',?)", fingerprints.toString())
                 db.commit()
             }

@@ -164,15 +164,6 @@ internal suspend fun applyPulledBookFiles(
     locker: BookLockerRemote? = null,
 ) {
     books.synced(report, account)
-    // A file failing never fails the library's sync. The log has the name of a failure and nothing else about it.
-    try {
-        books.restoreKept()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        failure.rethrowAccountFailure()
-        bookFilesLog.log(System.Logger.Level.WARNING, "Opening kept book files failed (${failure.javaClass.simpleName})")
-    }
     if (account != null && locker != null) {
         try {
             books.refreshStatusIfNeeded(account, locker)

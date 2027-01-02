@@ -350,6 +350,9 @@ pub enum Command {
         source_id: String,
     },
     RemoveHiddenShelfPin,
+    SetAutoDownloadBookLocker {
+        enabled: bool,
+    },
     SetAutoUploadSourceBooks {
         enabled: bool,
     },

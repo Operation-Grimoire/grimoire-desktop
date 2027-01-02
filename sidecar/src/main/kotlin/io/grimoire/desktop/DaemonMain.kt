@@ -471,6 +471,15 @@ internal fun runDaemon(
                 }
             }
             fun respond(action: () -> Unit) = answer { action(); null }
+            if (method == "bulkDownloadBooks" && cloud != null) {
+                respond {
+                    val keys = params.novelKeys("books")
+                    val files = sync.books.prepareBulk(keys)
+                    activeModel.bulkDownloadBooks(keys - files.toSet())
+                    daemonScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { sync.books.bulk(files) }
+                }
+                continue
+            }
             if (method == "deleteSourceDownload") {
                 daemonScope.launch {
                     val done = runCatching {

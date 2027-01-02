@@ -279,6 +279,9 @@ fn total(b: &SavedBook) -> i64 {
 }
 
 fn downloadable(m: &ReaderState, b: &SavedBook) -> bool {
+    if b.downloaded_count == 0 && b.source_original != Some(true) && cloud_only(m, b).is_some() {
+        return true;
+    }
     b.source_id != "0"
         && b.source_original != Some(true)
         && !m
@@ -1467,11 +1470,22 @@ fn card_grid(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) 
     if total(b) > 0 && b.read_count > 0 {
         card = card.progress(b.read_count as f32 / total(b) as f32);
     }
-    if !l.selecting && b.started && total(b) > 0 {
+    let restore = cloud_only(m, b).is_some() && b.downloaded_count == 0;
+    if !l.selecting && b.started && (total(b) > 0 || restore) {
         let key = id.clone();
         card = card.quick_play(
             i.t_args("cover.resume", &[("title", &b.novel.title)]),
-            move |s: &mut State| s.send(resume(&key)),
+            move |s: &mut State| {
+                if restore {
+                    s.send(Command::BookLockerDownload {
+                        source_id: key.source_id.clone(),
+                        novel_url: key.novel_url.clone(),
+                        open: true,
+                    });
+                } else {
+                    s.send(resume(&key));
+                }
+            },
         );
     }
     card.build(c, open_book_handler(id))

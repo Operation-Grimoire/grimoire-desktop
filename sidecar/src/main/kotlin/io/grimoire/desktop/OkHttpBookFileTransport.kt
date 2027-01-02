@@ -28,7 +28,11 @@ internal fun OkHttpClient.sendingOnce(): OkHttpClient = newBuilder()
     // A connection from before may have been closed by the other end without this side noticing: each request makes its own.
     .connectionPool(ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
     // The client follows a 503 that says `Retry-After: 0` by itself, below every application interceptor.
-    .addNetworkInterceptor { chain -> chain.proceed(chain.request()).let { it.newBuilder().removeHeader("Retry-After").build() } }
+    .addNetworkInterceptor { chain ->
+        val answer = chain.proceed(chain.request())
+        if (answer.code == 503 && answer.header("Retry-After") == "0")
+            answer.newBuilder().removeHeader("Retry-After").build() else answer
+    }
     .build()
 
 /**
@@ -70,7 +74,14 @@ internal class OkHttpBookFileTransport(
     }
 
     override suspend fun <T> get(url: String, read: suspend (status: Int, length: Long?, body: InputStream) -> T): T {
-        val response = client.newCall(Request.Builder().url(url).get().build()).await()
+        val hint = kotlinx.coroutines.currentCoroutineContext()[LockerResponse]
+        val response = try {
+            client.newCall(Request.Builder().url(url).get().build()).await()
+        } catch (e: IOException) {
+            hint?.failed(e)
+            throw e
+        }
+        hint?.received(response.code, response.header("Retry-After"))
         try {
             val length = response.body?.contentLength()?.takeIf { it >= 0 }
             val stream = response.body?.byteStream() ?: java.io.ByteArrayInputStream(ByteArray(0))

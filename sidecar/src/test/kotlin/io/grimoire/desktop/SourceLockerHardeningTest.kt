@@ -47,10 +47,20 @@ class SourceLockerHardeningTest {
     }
     private val fake = BookLockerTest.FakeLocker(FakeSyncService()).apply { enabled = true }
     private inner class Remote : BookLockerRemote by fake {
+        override suspend fun download(novelId: String, target: File, expected: NovelFile?, beforeRequest: suspend () -> Unit): NovelFile {
+            beforeRequest()
+            betweenRequests()
+            beforeRequest()
+            calls++
+            Files.copy(path, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            intercept(target)
+            return file
+        }
+
         override suspend fun download(novelId: String, target: File, expected: NovelFile?): NovelFile {
             assertEquals(file, expected)
             Files.copy(path, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            hold()
+            intercept(target)
             return file
         }
         override suspend fun deleteFile(novelId: String, expectedSha256: String): DeletedBookFile {
@@ -83,7 +93,8 @@ class SourceLockerHardeningTest {
         val db = DesktopSyncDatabase(library)
         // The mirror writes what a refused file leaves, in the transaction that drops the edit.
         val store = SqlSyncStore(db, DesktopLibraryMirror())
-        val books = DesktopBookLocker(db, library, lockers, { accounts.session.value })
+        val books = DesktopBookLocker(db, library, lockers, { accounts.session.value },
+            online = { online }, space = { free }, random = { 0.0 }, now = { time })
         suspend fun seed(held: NovelFile? = file, account: String = "A") {
             accounts.session.value = Session(account)
             save(Book(1))
@@ -100,6 +111,352 @@ class SourceLockerHardeningTest {
         fun armed() = long("SELECT manual OR autoUpload FROM novel_files WHERE novelId=?", id)
         suspend fun view() = books.views(accounts.current()!!.accountId).getValue("${key.sourceId}:${key.url}")
         override fun close() = library.close()
+    }
+
+    private var free = Long.MAX_VALUE
+    private var time = 1_800_000_000_000L
+    private var online = true
+    private var calls = 0
+    private var betweenRequests: () -> Unit = {}
+    private var intercept: suspend (File) -> Unit = { hold() }
+
+    private suspend fun Device.ready() {
+        seed()
+        exec("UPDATE sync_state SET cursor='1',fullResync=0")
+        books.downloads.complete("A")
+    }
+
+    @Test fun automaticSourceDoesNotMoveMetadataOrExposeLockedBooks() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            val shelf = d.category("Private", hidden = true)
+            d.save(Book(1, category = shelf, lastUpdated = 42))
+            val work = async { d.books.downloads.drain() }
+            withTimeout(5000) { reached.await() }
+            assertTrue(d.books.views("A").isEmpty())
+            release.complete(Unit)
+            assertEquals(BookFetchState.Done(null), work.await())
+            assertTrue(d.library.hasBookText(key))
+            assertEquals("Novel 1", d.library.book(key)!!.novel.title)
+            assertEquals(42L, d.library.book(key)!!.lastUpdated)
+            assertEquals(0L, d.library.book(key)!!.lastReadAt)
+            assertEquals(1, calls)
+            assertTrue(d.books.views("A").isEmpty())
+        }
+    }
+
+    @Test fun automaticTransferStopsWhenDisabled() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            val work = async { d.books.downloads.drain() }
+            withTimeout(5000) { reached.await() }
+            d.books.downloads.enabled = false
+            release.complete(Unit)
+            assertEquals(BookFetchState.Stopped, work.await())
+            assertFalse(d.library.hasBookText(key))
+            assertNull(d.library.sourceOriginal(key))
+        }
+        Device().use { assertFalse(it.books.downloads.enabled) }
+    }
+
+    @Test fun manualContinueTakesOverAndFinishesWithSwitchOff() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            val work = async { d.books.downloads.drain() }
+            withTimeout(5000) { reached.await() }
+            var opened = false
+            val tap = async(start = CoroutineStart.UNDISPATCHED) {
+                d.books.downloadSource(key) { valid -> opened = valid() }
+            }
+            d.books.downloads.enabled = false
+            release.complete(Unit)
+            assertTrue(tap.await())
+            work.await()
+            assertTrue(opened)
+            assertEquals(1, calls)
+            assertTrue(d.library.hasBookText(key))
+        }
+    }
+
+    @Test fun accountChangeDuringManualTakeoverDiscardsTheFile() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            val work = async { d.books.downloads.drain() }
+            withTimeout(5000) { reached.await() }
+            val tap = async(start = CoroutineStart.UNDISPATCHED) { d.books.downloadSource(key) }
+            accounts.session.value = Session("B")
+            d.books.reset()
+            release.complete(Unit)
+            assertFalse(tap.await())
+            work.await()
+            assertFalse(d.library.hasBookText(key))
+            assertNull(d.library.sourceOriginal(key))
+        }
+    }
+
+    @Test fun aBookLeavingDuringDownloadCannotBeStored() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            intercept = { d.save(Book(1, favorite = false)) }
+            d.books.downloads.drain()
+            assertFalse(d.library.hasBookText(key))
+            assertNull(d.library.sourceOriginal(key))
+            assertEquals(0L, d.long("SELECT count(*) FROM locker_deleted"))
+        }
+    }
+
+    @Test fun neverRepairTextOrFileAndNeverDownloadWithoutACompleteLibrary() = runBlocking {
+        Device().use { d ->
+            d.seed()
+            assertEquals(BookFetchState.Stopped, d.books.downloads.drain())
+            d.exec("UPDATE sync_state SET cursor='1',fullResync=0")
+            d.library.keepSourceEpub(key, path, "Book", 5L)
+            d.exec("UPDATE contents SET has_content=0,content=NULL")
+            d.books.downloads.drain()
+            assertEquals(0, calls)
+            d.library.keepSourceEpub(key, path, "Book", 5L)
+            d.exec("DELETE FROM novel_files")
+            d.books.downloads.drain()
+            assertEquals(0, calls)
+        }
+    }
+
+    @Test fun deletionNamesBothFilesAndANewEditionEndsIt() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            val other = Files.write(temp.newFile("other.epub").toPath(), EpubSourceTest.book(listOf("New" to "Here")))
+            d.library.keepSourceEpub(key, other, "Book", 5L)
+            d.books.deleteDownload(key)
+            assertEquals(file.sha256, d.text("SELECT cloud FROM locker_deleted"))
+            assertEquals(Files.newInputStream(other).use(LocalBooks::sha256), d.text("SELECT local FROM locker_deleted"))
+            d.books.downloads.enabled = false
+            d.books.downloads.enabled = true
+            d.save(Book(1, favorite = false))
+            d.save(Book(1))
+        }
+        Device().use { d ->
+            d.books.downloads.drain()
+            assertEquals(0, calls)
+            d.exec("UPDATE sync_novels SET fileSha256=?", "c".repeat(64))
+            d.books.downloads.complete("A")
+            assertEquals(0L, d.long("SELECT count(*) FROM locker_deleted"))
+        }
+    }
+
+    @Test fun unknownDeletionWaitsAcrossAccountsForACompleteRecord() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            d.arm()
+            d.db.transaction { LibraryAccount(it).leave() }
+            d.library.deleteSourceDownload(key)
+            d.seed(null, "B")
+            d.exec("UPDATE sync_state SET cursor='1',fullResync=0")
+            d.books.downloads.complete("B")
+            assertEquals(1L, d.long("SELECT pending FROM locker_deleted"))
+            d.store.transaction { put(record(file.copy(sha256 = "d".repeat(64))), 1) }
+            d.books.downloads.complete("B")
+            assertEquals("d".repeat(64), d.text("SELECT cloud FROM locker_deleted"))
+            assertEquals(0L, d.long("SELECT pending FROM locker_deleted"))
+            d.books.downloads.drain()
+            assertEquals(0, calls)
+        }
+    }
+
+    @Test fun oneTimeUpdateMarksDeletedSourceOutsideLibraryAndKeepsBothKnownHashes() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            d.arm()
+            d.library.deleteSourceDownload(key)
+            d.save(Book(1, favorite = false))
+            for (table in listOf("locker_deleted", "locker_queue", "locker_rest")) d.exec("DROP TABLE $table")
+        }
+        Device().use { d ->
+            assertEquals(27L, d.long("PRAGMA user_version"))
+            assertEquals(1L, d.long("SELECT firstRun FROM locker_queue"))
+            assertEquals(file.sha256, d.text("SELECT local FROM locker_deleted"))
+            d.exec("UPDATE sync_novels SET fileSha256=?", "e".repeat(64))
+            d.save(Book(1))
+            d.books.downloads.complete("A")
+            assertEquals("e".repeat(64), d.text("SELECT cloud FROM locker_deleted"))
+            d.books.downloads.drain()
+            assertEquals(0, calls)
+        }
+    }
+
+    @Test fun lowSpaceOfflineAndDiskFullDoNotCountAsFailures() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            online = false
+            assertEquals(BookFetchState.Stopped, d.books.downloads.drain())
+            online = true
+            free = BookFetchRule.KEPT_FREE_BYTES + 3 * file.size - 1
+            assertTrue(d.books.downloads.drain() is BookFetchState.Full)
+            assertEquals(0, calls)
+            free++
+            intercept = { throw BookNotWrittenException(java.io.IOException()) }
+            assertTrue(d.books.downloads.drain() is BookFetchState.Full)
+            assertNull(d.library.sourceOriginal(key))
+            assertFalse(d.library.hasBookText(key))
+            assertEquals(0L, d.long("SELECT count(*) FROM locker_rest"))
+        }
+    }
+
+    @Test fun wrongSizeThenWrongHashWaitAcrossRestartAndManualTapClearsEvenOnFailure() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            intercept = { it.writeText("short") }
+            d.books.downloads.drain()
+            assertEquals(1L, d.long("SELECT tries FROM locker_rest"))
+            d.books.downloads.drain()
+            assertEquals(1, calls)
+        }
+        Device().use { d ->
+            time++
+            d.books.downloads.complete("A")
+            intercept = { it.writeBytes(ByteArray(file.size.toInt())) }
+            assertEquals(BookFetchState.Done(time + 3_600_000), d.books.downloads.drain())
+            assertEquals(BookFileProblem.DAMAGED, (d.view().transfer as BookTransfer.Failed).problem)
+            intercept = { throw BookTransferException(404, "gone") }
+            assertFalse(d.books.downloadSource(key))
+            assertEquals(0L, d.long("SELECT count(*) FROM locker_rest"))
+            assertNull(d.library.sourceOriginal(key))
+        }
+    }
+
+    @Test fun storageRefusalRefreshesOnceThenBacksOffAndSignsOutCleanly() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            intercept = { throw BookTransferException(403, "expired") }
+            assertEquals(BookFetchState.Paused(time + 1000), d.books.downloads.drain())
+            assertEquals(2, calls)
+            d.db.transaction { LibraryAccount(it).leave() }
+            assertNull(d.text("SELECT reason FROM locker_queue"))
+        }
+    }
+
+    @Test fun servicePausesResumeOnlyAtTheScheduledTimeOrAfterSync() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            intercept = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, retryAfterSeconds = 42) }
+            assertEquals(BookFetchState.Paused(time + 42000), d.books.downloads.drain())
+            time += 42000
+            intercept = { throw BookLockerUnavailableException("503") }
+            assertEquals(BookFetchState.Paused(time + 900000), d.books.downloads.drain())
+            time += 900000
+            intercept = { throw SyncRemoteException(RemoteFailure.SIGNED_OUT) }
+            assertEquals(BookFetchState.Paused(null), d.books.downloads.drain())
+            time++
+            d.books.downloads.complete("A")
+            intercept = { throw BookNotFoundException(id, "404") }
+            d.books.downloads.drain()
+            assertEquals("GONE", d.text("SELECT reason FROM locker_rest"))
+            d.exec("UPDATE sync_novels SET seq=seq+1")
+            intercept = { throw BookFileBlockedException(id, "blocked") }
+            d.books.downloads.drain()
+            assertEquals(5, calls)
+        }
+    }
+
+    @Test fun lowSpaceTracksVisibleWaitingBooksAndRechecksWithoutAnEdit() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            free = 1
+            assertTrue(d.books.downloads.drain() is BookFetchState.Full)
+            assertTrue(d.books.lowSpace())
+            d.save(Book(1, category = d.category("Private", hidden = true)))
+            assertFalse(d.books.lowSpace())
+            assertTrue(d.books.downloads.lowSpace(true))
+            free = Long.MAX_VALUE
+            release.complete(Unit)
+            d.books.downloads.drain()
+            assertFalse(d.books.downloads.lowSpace(true))
+            assertTrue(d.library.hasBookText(key))
+        }
+    }
+
+    @Test fun offlineBetweenRequestsAndDuringReadingDoesNotRestTheBook() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            betweenRequests = { online = false }
+            assertEquals(BookFetchState.Stopped, d.books.downloads.drain())
+            assertEquals(0, calls)
+            online = true
+            betweenRequests = {}
+            intercept = { online = false }
+            assertEquals(BookFetchState.Stopped, d.books.downloads.drain())
+            assertFalse(d.library.hasBookText(key))
+            assertEquals(0L, d.long("SELECT count(*) FROM locker_rest"))
+            online = true
+            intercept = {}
+            d.books.downloads.drain()
+            assertTrue(d.library.hasBookText(key))
+        }
+    }
+
+    @Test fun aReplacementDuringTransferDiscardsOldBytesAndRechecksTheNewSize() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            val replacement = EpubSourceTest.book(listOf("New" to "Here"))
+            val hash = replacement.inputStream().use(LocalBooks::sha256)
+            intercept = { target ->
+                if (calls == 1) {
+                    d.store.transaction { put(record(file.copy(sha256 = hash, size = replacement.size.toLong())), 1) }
+                } else target.writeBytes(replacement)
+            }
+            d.books.downloads.drain()
+            assertEquals(2, calls)
+            assertEquals(hash, d.library.sourceFileIdentity(key)?.first)
+        }
+    }
+
+    @Test fun sameBytesInAnImportAndASourceHaveSeparateOriginalsAndMarks() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            val imported = d.library.importLocalBook(parseLocalBook(path), 1)
+            release.complete(Unit)
+            d.books.downloads.drain()
+            val original = d.library.importedOriginal(imported.key)
+            assertNotNull(original)
+            assertNotEquals(original, d.library.sourceOriginal(key))
+            d.books.deleteDownload(key)
+            assertTrue(Files.exists(original))
+            assertTrue(d.library.hasBookText(imported.key))
+            assertEquals(id, d.text("SELECT id FROM locker_deleted"))
+        }
+    }
+
+    @Test fun aSecondManualBookDoesNotQueueBehindAnAutomaticTransfer() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            val work = async { d.books.downloads.drain() }
+            withTimeout(5000) { reached.await() }
+            val other = d.save(Book(2))
+            val otherId = SyncIds.novelId(other.sourceId, other.url)
+            d.store.transaction { put(SyncRecord.Novel(otherId, other.sourceId, other.url, true, 1,
+                NovelSnapshot("Second", null, null, "Books"), seq = 2, hlc = stamp, file = file), 1) }
+            intercept = {}
+            assertTrue(withTimeout(5000) { d.books.downloadSource(other) })
+            assertTrue(work.isActive)
+            release.complete(Unit)
+            work.await()
+            assertTrue(d.library.hasBookText(key))
+            assertTrue(d.library.hasBookText(other))
+        }
+    }
+
+    @Test fun noAnswerAndRateLimitingBackOffTogether() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            intercept = { throw BookTransferException(null, "disconnected") }
+            assertEquals(BookFetchState.Paused(time + 1000), d.books.downloads.drain())
+            time += 1000
+            intercept = { throw BookTransferException(429, "busy") }
+            assertEquals(BookFetchState.Paused(time + 2000), d.books.downloads.drain())
+            time += 2000
+            intercept = {}
+            d.books.downloads.drain()
+            assertTrue(d.library.hasBookText(key))
+        }
     }
 
     @Test fun replaceKeepsImportsSeparateFromBothSourceCopies() = runBlocking {
@@ -121,7 +478,7 @@ class SourceLockerHardeningTest {
             a.db.transaction { LibraryAccount(it).replaceLibrary("A") }
             a.seed()
             a.library.extensionWrite { it.putBook(imported.copy(chapters = emptyList())) }
-            a.books.restoreKept()
+            assertTrue(a.books.download(imported.key.url))
             assertEquals(imported.chapters.size, a.library.book(imported.key)!!.downloaded.size)
             assertEquals(-1L, Files.mismatch(path, a.library.importedOriginal(imported.key)!!))
         }

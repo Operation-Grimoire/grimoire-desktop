@@ -572,6 +572,7 @@ pub fn problem_key(p: BookFileProblem) -> &'static str {
         BookFileProblem::Unavailable => "bookLocker.unavailable",
         BookFileProblem::NotFound => "bookLocker.notFound",
         BookFileProblem::Damaged => "bookLocker.damaged",
+        BookFileProblem::InvalidEpub => "errors.invalidEpub",
         BookFileProblem::Unreadable => "bookLocker.unreadable",
         BookFileProblem::Failed => "bookLocker.failed",
     }
@@ -608,9 +609,6 @@ pub fn file_action(
     limit: i64,
 ) -> Option<FileAction> {
     if source_book {
-        if file.in_cloud && !file.local {
-            return None;
-        }
         if status == FileStatus::Saved {
             return Some(FileAction::Delete);
         }
@@ -817,7 +815,7 @@ impl<'a> Facts<'a> {
                     None => numbered,
                 });
         let downloaded = book.downloaded_count > 0;
-        let remote = whole && file.is_some_and(|f| f.in_cloud && !f.local) && !downloaded;
+        let remote = file.is_some_and(|f| f.in_cloud && !f.local) && !downloaded;
         let needs_epub = whole && !remote && !downloaded;
         let legacy = whole && downloaded && book.source_original != Some(true);
         let known = book
@@ -914,7 +912,7 @@ impl<'a> Facts<'a> {
         let busy = self.file.is_some_and(|f| f.transfer.is_some());
         match self.primary() {
             Some(Primary::ShowQueue) => true,
-            Some(Primary::Restore) => !busy,
+            Some(Primary::Restore) => !self.model.offline && (!busy || self.status == Some(FileStatus::Downloading)),
             Some(Primary::DownloadEpub) => {
                 !self.refreshing && !self.model.offline && self.source.is_some()
             }
@@ -1598,14 +1596,18 @@ fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
             }),
         );
     }
-    if f.whole && downloaded {
+    if downloaded && (f.whole || (book.source_id == "0" && f.file.is_some_and(|file| file.local_matches_cloud == Some(true)))) {
         menu = menu.item(
             menu_item(i.t("detail.deleteDownload"), "bd-menu-delete-download")
                 .danger(true)
                 .aria_disabled(model.busy || s.book_detail.checking_copy || busy)
                 .on_select(|s: &mut State| {
                     close_menu(s);
-                    ask_delete_local(s)
+                    if ident(s).is_some_and(|(source, _)| source == "0") {
+                        locker_request(s, "deleteSourceDownload", None, false, "");
+                    } else {
+                        ask_delete_local(s)
+                    }
                 }),
         );
     }
@@ -1972,6 +1974,7 @@ fn file_line(
             .unwrap_or_default();
         let label = match action {
             FileAction::Delete => i.t("bookLocker.delete"),
+            FileAction::Download if failed => i.t("bookLocker.retry"),
             FileAction::Download => i.t("bookLocker.download"),
             FileAction::UploadAgain if failed => i.t("bookLocker.retry"),
             FileAction::UploadAgain => i.t("bookLocker.upload"),
