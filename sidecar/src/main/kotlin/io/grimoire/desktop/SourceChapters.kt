@@ -85,6 +85,20 @@ internal class SourceChapters(private val sql: SyncSql) {
         keep(key, known.with(others = lines))
     }
 
+    /** Marks the chapter's last decision as belonging to its current address [url] now. */
+    fun settledAt(key: NovelKey, url: String) {
+        val known = of(key)[url] ?: return
+        val decision = known.decision ?: return
+        if (decision.url == url) return
+        val line = Decision(decision.mark, decision.place, url).toString()
+        val lines = known.others.filterNot { it.startsWith(DECIDED) } + line
+        sql.execute(
+            "UPDATE source_chapter_identities SET others = ? WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+            listOf(lines.joinToString("\n"), key.sourceId, key.url, url),
+        )
+        keep(key, known.with(others = lines))
+    }
+
     /** Whether a book is a source EPUB here. */
     fun hasNovel(key: NovelKey): Boolean = of(key).isNotEmpty()
 
