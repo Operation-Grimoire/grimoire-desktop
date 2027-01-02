@@ -862,9 +862,17 @@ class DesktopLibraryMirror(
                 val newerMark = mark != null && mark.chapterUrl != url && (marked == null || mark.hlc > marked)
                 val newerPlace = placed != null && placed.first.chapterUrl != url &&
                     (before?.place?.let { placed.first.hlc > it } ?: (doubted || placed.second > (row.progress ?: 0.0)))
-                if (!newerMark && !newerPlace) continue
                 val id = SyncIds.chapterId(novelId, url)
                 val own = records.chapterState(id)
+                if (!newerMark && !newerPlace) {
+                    // A lasting-address record pulled before this book moved was skipped while unlisted or doubted.
+                    // Normal show() applies it and ends doubt while respecting any waiting local edits, without re-emitting.
+                    if (own != null && (doubted || (mark?.chapterUrl == url && (marked == null || mark.hlc > marked)) ||
+                        (placed?.first?.chapterUrl == url && (before?.place?.let { placed.first.hlc > it } ?: (placed.second > (row.progress ?: 0.0)))))) {
+                        show(own, previous = own)
+                    }
+                    continue
+                }
                 show(
                     checkNotNull(listOfNotNull(mark.takeIf { newerMark }, placed?.first.takeIf { newerPlace }).maxByOrNull { it.hlc }).copy(
                         chapterId = id, chapterUrl = url, chapterTitle = row.label.title, chapterNumber = row.label.number,
@@ -964,9 +972,10 @@ class DesktopLibraryMirror(
                 val dropPlace = edit.progress != null && placeProven && ownPlace != null &&
                     !samePlace(ownPlace.second, edit.progress!!.fraction) && ownPlace.first.hlc > entry.hlc
                 if (!dropRead && !dropPlace) continue
+                val keepFirstRead = edit.firstReadAt?.takeIf { own.firstReadAt == null || it < own.firstReadAt!! }
                 val next = edit.copy(
                     read = edit.read.takeUnless { dropRead },
-                    firstReadAt = edit.firstReadAt.takeUnless { dropRead },
+                    firstReadAt = if (dropRead) keepFirstRead else edit.firstReadAt,
                     progress = edit.progress.takeUnless { dropPlace },
                 )
                 if (next.read == null && next.firstReadAt == null && next.progress == null) sync.dequeue(listOf(entry.position))

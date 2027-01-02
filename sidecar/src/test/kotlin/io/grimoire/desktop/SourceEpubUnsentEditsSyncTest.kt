@@ -368,6 +368,106 @@ class SourceEpubUnsentEditsSyncTest {
     }
 
     @Test
+    fun sourceEpubPreMoveSupersededReadPreservesEarlierFirstReadAt() {
+        val service = FakeSyncService { now }
+        val key = NovelKey(LibraryRows.SOURCE, "/source-epub/premove-first-read")
+        val numbered = NumberedBook(PERSUASION, temp.newFile("persuasion-first.epub").toPath())
+        val phone = Peer(service, "phone")
+        val desktop = Peer(service, "desktop")
+
+        phone.library.storeNumbered(key, numbered, NumberingApp.PHONE)
+        desktop.library.storeNumbered(key, numbered, NumberingApp.COMPUTER)
+        settle(phone, desktop)
+
+        // Phone moves first.
+        phone.library.storeSourceEpub(key, numbered.now.novel, numbered.now.chapters, tick(), numbered.path, numbered.hash, null, numbered.ofPhone)
+        phone.sync()
+
+        // Desktop (still on old numbers) reads chapter 6 at T0 (unsent).
+        val oldDesktopUrl = "${key.url}/${numbered.listOf(NumberingApp.COMPUTER).indexOf(6)}"
+        val t0 = tick()
+        desktop.library.markChapters(listOf(ChapterKey(key, oldDesktopUrl)), read = true, now = t0)
+
+        // Phone (already moved) marks chapter 6 read at a later T1 then unread at T2 and syncs.
+        val lastingCh = ChapterKey(key, numbered.addresses[6])
+        phone.mark(lastingCh, read = true)
+        phone.mark(lastingCh, read = false)
+        phone.sync()
+
+        // Desktop moves and syncs: its superseded pre-move read=true must not be pushed,
+        // while its earlier firstReadAt (T0) must be preserved locally and on the service.
+        assertTrue(desktop.library.moveSourceBook(key))
+        desktop.pushed.clear()
+        settle(desktop, phone)
+
+        val chapterEdits = desktop.pushed.map { it.edit }.filterIsInstance<SyncEdit.PutChapterState>()
+            .filter { it.chapterUrl == lastingCh.url }
+        assertTrue("Superseded pre-move read=true must not be pushed: $chapterEdits", chapterEdits.none { it.read?.read == true })
+        assertFalse(desktop.isRead(lastingCh))
+        assertFalse(phone.isRead(lastingCh))
+        assertEquals(t0, desktop.library.book(key)!!.firstReadAt[lastingCh.url])
+        assertEquals(t0, phone.library.book(key)!!.firstReadAt[lastingCh.url])
+    }
+
+    @Test
+    fun sourceEpubDoubtedChapterAppliesPrePulledLastingRecordAfterMove() {
+        val service = FakeSyncService { now }
+        val key = NovelKey(LibraryRows.SOURCE, "/source-epub/doubted-prepulled")
+        val alike = listOf(BookPage("Northanger Abbey"), BookPage("Northanger Abbey", text = false)) +
+            List(5) { BookPage("Northanger Abbey") }
+        val numbered = NumberedBook(alike, temp.newFile("northanger.epub").toPath())
+        val phone = Peer(service, "phone")
+        val desktop = Peer(service, "desktop")
+
+        phone.library.storeNumbered(key, numbered, NumberingApp.PHONE)
+        desktop.library.storeNumbered(key, numbered, NumberingApp.COMPUTER)
+        settle(phone, desktop)
+
+        // Desktop knows phone is Android; phone marks page 3 (maps to desktop's old /3 -> page 4, doubted)
+        // and page 4 (phone's old /4 -> maps to page 4 in readNumbers()).
+        val phoneDeviceId = phone.library.extensionRead { db ->
+            db.query("SELECT deviceId FROM sync_state") { it.getString(1) }.single()
+        }
+        desktop.library.extensionWrite { db ->
+            NumberWriters.remember(JdbcSyncSql(db), mapOf(phoneDeviceId to SyncDevice.Platform.ANDROID))
+        }
+        val phoneOld3 = ChapterKey(key, "${key.url}/${numbered.listOf(NumberingApp.PHONE).indexOf(3)}")
+        val phoneOld4 = ChapterKey(key, "${key.url}/${numbered.listOf(NumberingApp.PHONE).indexOf(4)}")
+        phone.mark(phoneOld3, read = true)
+        phone.mark(phoneOld4, read = true)
+        settle(phone, desktop)
+
+        // Phone moves and writes a newer lasting-address record for page 4 (progress 0.75, read = false).
+        phone.library.storeSourceEpub(key, numbered.now.novel, numbered.now.chapters, tick(), numbered.path, numbered.hash, null, numbered.ofPhone)
+        val lastingPage4 = ChapterKey(key, numbered.addresses[4])
+        phone.mark(lastingPage4, read = false)
+        phone.scroll(lastingPage4, 0.75)
+        phone.sync()
+
+        // Desktop pulls the lasting-address record BEFORE moving (skipped by show() because unlisted yet).
+        desktop.sync()
+        assertTrue(desktop.library.moveSourceBook(key))
+        assertTrue(
+            "Page 4 should be doubted immediately after move",
+            desktop.library.extensionRead { numberedMarks(JdbcSyncSql(it), key)[lastingPage4.url] == DOUBTED },
+        )
+
+        // Next sync runs readNumbers() -> takeLater(): must show the lasting record and clear doubt without re-emitting.
+        desktop.pushed.clear()
+        desktop.sync()
+
+        assertFalse(
+            "Doubt on page 4 should be cleared by lasting-address record",
+            desktop.library.extensionRead { numberedMarks(JdbcSyncSql(it), key)[lastingPage4.url] == DOUBTED },
+        )
+        assertFalse(desktop.isRead(lastingPage4))
+        assertEquals(0.75, desktop.progress(lastingPage4), 1e-6)
+        val reemitted = desktop.pushed.map { it.edit }.filterIsInstance<SyncEdit.PutChapterState>()
+            .filter { it.chapterUrl == lastingPage4.url }
+        assertTrue("Must not re-emit already-stored lasting-address record: $reemitted", reemitted.isEmpty())
+    }
+
+    @Test
     fun sourceEpubUnsentReadSurvivesNewerRemoteProgressForFreshAndPreviouslyReadChapters() {
         val service = FakeSyncService { now }
         val file = epubFile()
