@@ -468,6 +468,53 @@ class SourceEpubUnsentEditsSyncTest {
     }
 
     @Test
+    fun sourceEpubPostMoveBulkUnreadKeepsNewerStampOverMidwayRemoteRead() {
+        val service = FakeSyncService { now }
+        val key = NovelKey(LibraryRows.SOURCE, "/source-epub/postmove-bulk-unread")
+        val pages = (1..12).map { n -> BookPage("Chapter $n") }
+        val numbered = NumberedBook(pages, temp.newFile("twelve.epub").toPath())
+        val phone = Peer(service, "phone", advertiseChapterMarks = true)
+        val desktop = Peer(service, "desktop", advertiseChapterMarks = true)
+
+        phone.library.storeNumbered(key, numbered, NumberingApp.PHONE)
+        desktop.library.storeNumbered(key, numbered, NumberingApp.COMPUTER)
+        settle(phone, desktop)
+
+        // Phone moves first.
+        phone.library.storeSourceEpub(key, numbered.now.novel, numbered.now.chapters, tick(), numbered.path, numbered.hash, null, numbered.ofPhone)
+        phone.sync()
+
+        // Desktop (on old numbers) reads chapter 3 at T1 and scrolls chapter 4 (no mark on chapter 4), then moves without syncing yet.
+        val oldCh3 = ChapterKey(key, "${key.url}/${numbered.listOf(NumberingApp.COMPUTER).indexOf(2)}")
+        val oldCh4 = ChapterKey(key, "${key.url}/${numbered.listOf(NumberingApp.COMPUTER).indexOf(3)}")
+        desktop.mark(oldCh3, read = true)
+        desktop.scroll(oldCh4, 0.40)
+        assertTrue(desktop.library.moveSourceBook(key))
+
+        // Meanwhile phone marks both chapters read at T2 > T1 and syncs.
+        val ch3 = ChapterKey(key, numbered.addresses[2])
+        val ch4 = ChapterKey(key, numbered.addresses[3])
+        phone.mark(ch3, read = true)
+        phone.mark(ch4, read = true)
+        phone.sync()
+
+        // Before desktop's next sync, the reader bulk-marks all 12 chapters unread at T3 > T2 (queued as PutChapterMarks).
+        val allLasting = numbered.addresses.map { ChapterKey(key, it) }
+        desktop.mark(allLasting, read = false)
+        assertTrue(
+            "Expected PutChapterMarks in outbox",
+            runBlocking { desktop.store.transaction { queued(0, 100) } }.any { it.edit is SyncEdit.PutChapterMarks },
+        )
+
+        // Desktop syncs: sayAll() for the NEW move notes must NOT drop the newer T3 PutChapterMarks members.
+        settle(desktop, phone)
+        assertFalse("Chapter 3 must stay unread (T3 > T2)", desktop.isRead(ch3))
+        assertFalse("Phone chapter 3 must become unread (T3 > T2)", phone.isRead(ch3))
+        assertFalse("Chapter 4 must stay unread even though pre-move decision had only a place", desktop.isRead(ch4))
+        assertFalse("Phone chapter 4 must become unread", phone.isRead(ch4))
+    }
+
+    @Test
     fun sourceEpubUnsentReadSurvivesNewerRemoteProgressForFreshAndPreviouslyReadChapters() {
         val service = FakeSyncService { now }
         val file = epubFile()

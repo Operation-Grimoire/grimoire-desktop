@@ -1034,14 +1034,17 @@ class DesktopLibraryMirror(
                 chapterTitle = row.label.title, chapterNumber = row.label.number,
             )
             sync.dequeue(sync.queuedFor(RecordRef(RecordKind.CHAPTER_STATE, id), 0).filter { it.batch == null && it.rejection == null }.map { it.position })
-            for (entry in sync.queuedChapterMarks(novelId)) {
-                if (entry.batch != null || entry.rejection != null) continue
-                val list = entry.edit as SyncEdit.PutChapterMarks
-                val replaced = list.chapters.indices.filterTo(HashSet()) { list.chapters[it].chapterUrl == url }
-                if (replaced.isEmpty()) continue
-                val rest = entry.splitChapterMarks(replaced) { _, _ -> }
-                if (rest == null) sync.dequeue(listOf(entry.position)) else sync.replace(rest)
-                pendingLists.remove(novelId)
+            if (edit.read != null) {
+                for (entry in sync.queuedChapterMarks(novelId)) {
+                    if (entry.batch != null || entry.rejection != null) continue
+                    if (stamp != null && entry.hlc > stamp) continue
+                    val list = entry.edit as SyncEdit.PutChapterMarks
+                    val replaced = list.chapters.indices.filterTo(HashSet()) { list.chapters[it].chapterUrl == url }
+                    if (replaced.isEmpty()) continue
+                    val rest = entry.splitChapterMarks(replaced) { _, _ -> }
+                    if (rest == null) sync.dequeue(listOf(entry.position)) else sync.replace(rest)
+                    pendingLists.remove(novelId)
+                }
             }
             if (stamp != null) {
                 val device = sync.state()?.deviceId
