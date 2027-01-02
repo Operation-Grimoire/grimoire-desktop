@@ -2,6 +2,29 @@
 use super::*;
 use std::fs;
 
+/// Rune's built-in Windows caption buttons live in its own chrome namespace. Their labels come
+/// from the OS label set, not Grimoire's translations, so exclude only these exact nodes.
+fn is_rune_caption_node(node: &serde_json::Value) -> bool {
+    matches!(
+        node["key"].as_str(),
+        Some("rune-caption-minimize" | "rune-caption-maximize" | "rune-caption-close")
+    )
+}
+
+fn reader_ar_visible_text(nodes: &[serde_json::Value], app_name: &str) -> String {
+    nodes
+        .iter()
+        .filter(|node| !is_rune_caption_node(node))
+        .flat_map(|node| {
+            [node["text"].as_str(), node["label"].as_str()]
+                .into_iter()
+                .flatten()
+        })
+        .filter(|text| *text != app_name)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn compact(s: &mut State, locale: &str) {
     *s = updates::tests::scene(updates::tests::sample(false), locale);
     s.collapsed = true;
@@ -723,16 +746,7 @@ fn integrated_gallery() {
         if name.contains("reader-ar") {
             // The app's name in the titlebar is a name, the same in every language.
             let app_name = grimoire_i18n::I18n::new("ar").t("common.appName");
-            let visible = nodes
-                .iter()
-                .flat_map(|node| {
-                    [node["text"].as_str(), node["label"].as_str()]
-                        .into_iter()
-                        .flatten()
-                })
-                .filter(|text| *text != app_name)
-                .collect::<Vec<_>>()
-                .join(" ");
+            let visible = reader_ar_visible_text(nodes, &app_name);
             assert!(
                 !visible.chars().any(|c| c.is_ascii_alphabetic()),
                 "{name} {visible}"
@@ -776,4 +790,21 @@ fn integrated_gallery() {
         }
     }
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn reader_ar_ascii_check_ignores_rune_caption_but_keeps_app_close() {
+    let nodes = vec![
+        serde_json::json!({"key": "rune-caption-minimize", "label": "Minimize"}),
+        serde_json::json!({"key": "rune-caption-maximize", "label": "Restore"}),
+        serde_json::json!({"key": "rune-caption-close", "label": "Close"}),
+        serde_json::json!({"key": "reader-settings", "label": "الإعدادات"}),
+    ];
+    let visible = reader_ar_visible_text(&nodes, "Grimoire");
+    assert_eq!(visible, "الإعدادات");
+    assert!(!visible.chars().any(|c| c.is_ascii_alphabetic()));
+
+    let mut with_app_close = nodes.clone();
+    with_app_close.push(serde_json::json!({"key": "app-close", "label": "Close"}));
+    assert_eq!(reader_ar_visible_text(&with_app_close, "Grimoire"), "الإعدادات Close");
 }
