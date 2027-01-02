@@ -2615,6 +2615,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 }
             }
             val captured = mutableSetOf<NovelKey>()
+            var collectedWritten = false
             val before = db.query("SELECT COALESCE(MAX(id),0) FROM sync_changes") { it.getLong(1) }.single()
             if (db.query("SELECT 1 FROM sync_state") { true }.isNotEmpty()) asked.groupBy { it.novel }.forEach { (novel, keys) ->
                 val original = request.books.getValue(novel)
@@ -2622,7 +2623,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.rememberAbsent(request, novel, keys, read)
                     return@forEach
                 }
-                if (db.queueMarks(original, keys, read, request, syncAnchor, sourceName, onMirrorWritten)) {
+                if (db.queueMarks(original, keys, read, request, syncAnchor, sourceName, onMirrorWritten = {
+                    collectedWritten = true
+                    onMirrorWritten()
+                })) {
                     captured += novel
                     return@forEach
                 }
@@ -2634,8 +2638,14 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }
             // One that is read since incognito only is not as asked to sync, though it looks so here.
             val hidden = if (read) asked.filter { db.incognitoReadMark(it) != null } else emptyList()
+            // Mirror collection before queuing marks may have populated synced read state on a newly listed chapter
+            // that looked unchanged before collection; apply the explicit command to those chapters too.
+            val syncedMismatch = if (!collectedWritten) emptyList() else asked.groupBy { it.novel }.flatMap { (novel, keys) ->
+                val live = book(novel) ?: return@flatMap emptyList()
+                keys.filter { (it.url in live.readChapters) != read }
+            }
             val askedSet = asked.toHashSet()
-            (chapters + hidden).distinct().groupBy { it.novel }.forEach { (novel, keys) ->
+            (chapters + hidden + syncedMismatch).distinct().groupBy { it.novel }.forEach { (novel, keys) ->
                 val stored = book(novel) ?: return@forEach
                 val listed = stored.chapters.mapTo(HashSet()) { it.url }
                 var updatedProgress = stored.portableProgress

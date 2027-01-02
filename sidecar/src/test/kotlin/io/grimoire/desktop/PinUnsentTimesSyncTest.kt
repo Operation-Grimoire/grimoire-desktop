@@ -600,4 +600,57 @@ class PinUnsentTimesSyncTest {
         assertTrue("/c/3" in desktop.library.book(key)!!.readChapters)
         assertEquals("Auxiliary PIN collection must notify the UI when the mirror writes to the library", 1, published)
     }
+
+    @Test fun bulkMarkUnreadAfterChapterRefreshDoesNotLeaveNewlyListedChapterRead() {
+        now = System.currentTimeMillis()
+        val service = FakeSyncService { now }
+        val desktop = Peer(service)
+        val phone = Peer(service)
+        val key = novelKey()
+
+        // Desktop initially lists only chapters 1..2; Phone lists 1..5 and marks chapters 1 and 3 read.
+        desktop.saveNovel(key, 1..2)
+        phone.saveNovel(key, 1..5)
+        desktop.syncAndReconcile()
+        phone.syncAndReconcile()
+
+        now += 1_000L
+        phone.finishInReader(1, key, at = now)
+        phone.finishInReader(3, key, at = now)
+        phone.syncAndReconcile()
+        desktop.syncAndReconcile()
+        assertEquals(setOf("/c/1"), desktop.library.book(key)!!.readChapters)
+
+        // Enable chapterMarks so markChapters goes through Connection.queueMarks.
+        runBlocking {
+            desktop.store.transaction {
+                val st = checkNotNull(state())
+                saveState(st.copy(features = st.features.copy(chapterMarks = true)))
+            }
+        }
+
+        // Desktop refreshes its chapter list to 1..5, leaving an uncollected CHAPTERS note. Chapter 3 looks unread locally.
+        now += 1_000L
+        val refreshed = (1..5).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+        desktop.library.remember(key, Novel(key.url, "Novel", Language.EN, initialized = true), refreshed)
+        assertFalse("/c/3" in desktop.library.book(key)!!.readChapters)
+
+        // User bulk-marks chapters 1..5 unread: caller passes only currently-read chapters in `chapters` ([/c/1]),
+        // while keeping all 5 in `asked` (matching ReaderModel.bulkMarkBooksRead / markChaptersRead).
+        now += 1_000L
+        val asked = (1..5).map { ChapterKey(key, "/c/$it") }
+        val changedOnly = listOf(ChapterKey(key, "/c/1"))
+        var mirrorWritten = false
+        desktop.library.markChapters(changedOnly, read = false, now = now, asked = asked, onMirrorWritten = { mirrorWritten = true })
+
+        assertTrue("Mirror collection should have reported its write", mirrorWritten)
+        assertFalse("Newly listed chapter 3 must end up unread locally after explicit bulk mark unread", "/c/3" in desktop.library.book(key)!!.readChapters)
+        assertTrue("All chapters 1..5 should be unread locally", desktop.library.book(key)!!.readChapters.isEmpty())
+        val queuedCh3 = desktop.outbox().firstOrNull {
+            (it.edit as? SyncEdit.PutChapterState)?.chapterUrl == "/c/3"
+        }
+        assertNotNull("Chapter 3 unread mark should be queued", queuedCh3)
+        assertEquals(false, (queuedCh3!!.edit as SyncEdit.PutChapterState).read?.read)
+        assertNull("Chapter 3 was changed by mirror collection before queuing, so it must not be masked as unchanged", queuedCh3.unchangedIndices)
+    }
 }
