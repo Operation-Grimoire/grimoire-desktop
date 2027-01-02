@@ -4,6 +4,7 @@ import io.grimoire.reading.sync.HiddenLock
 import io.grimoire.reading.sync.HiddenLockRecord
 import io.grimoire.reading.sync.HiddenPin
 import io.grimoire.reading.sync.HiddenPinHash
+import io.grimoire.reading.sync.MonotonicAnchor
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncSql
@@ -130,12 +131,20 @@ internal class HiddenShelfLock(
     private val database: SyncSqlDatabase = DesktopSyncDatabase(library),
     private val clock: SyncClock = SyncClock.SYSTEM,
     private val random: Random = SecureRandom(),
+    /** Display name of an extension source by 64-bit source id, for [DesktopLibraryMirror]. */
+    private val sourceName: (Long) -> String? = { null },
     /** A failure to bring the PIN in line with sync, by name only. The next sync tries again. */
     private val report: (Exception) -> Unit = {
         System.getLogger("HiddenShelves").log(System.Logger.Level.WARNING, "Hidden shelf PIN sync failed (${it.javaClass.simpleName})")
     },
 ) {
     private val mutex = Mutex()
+
+    /** Monotonic anchor of the running sync engine, if any. Set by [DesktopSync]. */
+    @Volatile var anchor: () -> MonotonicAnchor? = { null }
+
+    /** Called after a transaction when mirror collection wrote synced state to the library. Set by [DesktopSync]. */
+    @Volatile var onLibraryWritten: suspend () -> Unit = {}
 
     /** Asks for a sync soon, once a lock is queued. Set by [DesktopSync]. */
     @Volatile var requestSync: () -> Unit = {}
@@ -182,9 +191,9 @@ internal class HiddenShelfLock(
         reconcile()
         val hash = derive { HiddenPin.create(pin, random) }
         val upgraded = mutex.withLock {
-            transaction {
+            transactionOutcome {
                 // Still the PIN just checked, unless a lock sync brought replaced it meanwhile.
-                if (local() != legacy) return@transaction Outcome(before = legacy.text)
+                if (local() != legacy) return@transactionOutcome Outcome(before = legacy.text)
                 save(LocalPin.Synced(hash))
                 reconcileHere(legacy.text)
             }
@@ -202,7 +211,7 @@ internal class HiddenShelfLock(
      * must lock: another device's lock was taken. A failure is reported, and the PIN here keeps working.
      */
     suspend fun reconcile(): Boolean = try {
-        mutex.withLock { transaction { reconcileHere(local().text) } }.also { it.after() }.relock
+        mutex.withLock { transactionOutcome { reconcileHere(local().text) } }.also { it.after() }.relock
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
@@ -210,10 +219,19 @@ internal class HiddenShelfLock(
         false
     }
 
-    private class Outcome(val before: String?, val after: String? = before, val relock: Boolean = false, val queued: Boolean = false)
+    private class Outcome(
+        val before: String?,
+        val after: String? = before,
+        val relock: Boolean = false,
+        val queued: Boolean = false,
+        val written: Boolean = false,
+    ) {
+        fun withWritten(): Outcome = if (written) this else Outcome(before, after, relock, queued, written = true)
+    }
 
-    private fun Outcome.after() {
+    private suspend fun Outcome.after() {
         if (before != after) pinChanged(before, after)
+        if (written) onLibraryWritten()
         if (queued) requestSync()
     }
 
@@ -225,7 +243,7 @@ internal class HiddenShelfLock(
      */
     private suspend fun change(lock: HiddenLock, allowed: (LocalPin) -> Unit) {
         val outcome = mutex.withLock {
-            transaction {
+            transactionOutcome {
                 val before = local()
                 allowed(before)
                 val view = sync.hiddenLockView()
@@ -238,7 +256,7 @@ internal class HiddenShelfLock(
                     !lock.enabled -> false
                     else -> !view.fullResync
                 }
-                if (send) sync.queueHiddenLock(lock, clock)
+                if (send) sync.queueHiddenLock(lock, clock, anchor())
                 save(lock.pin?.let { LocalPin.Synced(it) } ?: LocalPin.None)
                 // Binds the account's lock when it is this one, and drops a refused lock this one replaces.
                 if (send) Outcome(before.text, local().text, queued = true) else reconcileHere(before.text)
@@ -286,7 +304,7 @@ internal class HiddenShelfLock(
             // Refused once already: it waits for a retry, not for the same lock again.
             wanted != null && wanted == setAside?.lock -> Outcome(before, local.text)
             wanted != null -> {
-                sync.queueHiddenLock(wanted, clock)
+                sync.queueHiddenLock(wanted, clock, anchor())
                 Outcome(before, local.text, queued = true)
             }
             else -> {
@@ -322,10 +340,22 @@ internal class HiddenShelfLock(
         }
     }
 
-    private suspend fun <T> transaction(block: suspend Here.() -> T): T = database.transaction { sql ->
-        SqlSyncStore(object : SyncSqlDatabase {
-            override suspend fun <R> transaction(block: suspend (SyncSql) -> R): R = block(sql)
-        }).transaction { Here(sql, this).block() }
+    private suspend fun transactionOutcome(block: suspend Here.() -> Outcome): Outcome {
+        // Collect earlier library changes before queuing a lock advances lastQueued.
+        // Otherwise an older opening, read/unread mark or reading place takes the PIN's
+        // later time and can overrule newer reading on another device.
+        val mirror = DesktopLibraryMirror(
+            random = random,
+            clock = clock,
+            anchor = { anchor() },
+            sourceName = sourceName,
+            reconcileOnCollect = false,
+            releaseHeldOnCollect = false,
+        )
+        val outcome = SqlSyncStore(database, mirror).transactionWithSql { sql, sync ->
+            Here(sql, sync).block()
+        }
+        return if (mirror.takeWritten()) outcome.withWritten() else outcome
     }
 
     private suspend fun <T> derive(work: () -> T): T = withContext(Dispatchers.Default) { work() }

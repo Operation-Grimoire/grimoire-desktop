@@ -632,7 +632,7 @@ class ReaderModel(
      * The hidden shelves PIN, synced with the account and checked here, offline. Whether the shelves are
      * unlocked is this model's alone.
      */
-    internal val hiddenLock = HiddenShelfLock(library)
+    internal val hiddenLock = HiddenShelfLock(library, sourceName = ::resolveSourceName)
 
     /** How many times another device's lock locked the shelves. Written under [publishLock]. */
     @Volatile private var relocks = 0L
@@ -2426,7 +2426,9 @@ class ReaderModel(
         asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap = library.markTap((asked + chapters).map { it.novel }, now)) =
         withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
-            library.markChapters(chapters, read, tap.at, asked, tap) { context.ensureActive() }
+            var mirrorWritten = false
+            library.markChapters(chapters, read, tap.at, asked, tap, onMirrorWritten = { mirrorWritten = true }) { context.ensureActive() }
+            if (mirrorWritten) publishSyncedLibrary()
         }
 
     private fun markAction(keys: List<NovelKey>, block: suspend (ChapterMarkTap) -> Unit) {

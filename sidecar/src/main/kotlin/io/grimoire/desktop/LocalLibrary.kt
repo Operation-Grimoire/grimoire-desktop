@@ -7,6 +7,7 @@ import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.*
 import io.grimoire.reading.epub.NumberingApp
 import io.grimoire.reading.sync.LocalBooks
+import io.grimoire.reading.sync.MonotonicAnchor
 import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.place.ContinueChapter
 import io.grimoire.reading.place.ContinueRule
@@ -241,6 +242,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     constructor(directory: Path) : this(directory, checkpoint = {})
     /** Original files of imported books, named by their SHA-256. */
     private val importedOriginals: Path = directory.resolve("books")
+    /** Monotonic anchor of the running sync engine, if any. Set by [DesktopSync]. */
+    @Volatile internal var syncAnchor: () -> MonotonicAnchor? = { null }
+    /** Display name of an extension source by 64-bit source id. Set by [DesktopSync]. */
+    @Volatile internal var sourceName: (Long) -> String? = { null }
     // Imports survive account replacement even when no current library row refers to them.
     private val sourceOriginals = importedOriginals.resolve("sources")
 
@@ -2585,7 +2590,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * device made before now and sends later does not undo it.
      */
     @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long,
-        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap? = null, beforeCommit: () -> Unit = {}) {
+        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap? = null,
+        onMirrorWritten: () -> Unit = {}, beforeCommit: () -> Unit = {}) {
         if (closed || chapters.isEmpty() && asked.isEmpty()) return
         val request = tap ?: markTap((asked + chapters).map { it.novel }, now)
         val requested = asked
@@ -2609,6 +2615,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 }
             }
             val captured = mutableSetOf<NovelKey>()
+            var collectedWritten = false
             val before = db.query("SELECT COALESCE(MAX(id),0) FROM sync_changes") { it.getLong(1) }.single()
             if (db.query("SELECT 1 FROM sync_state") { true }.isNotEmpty()) asked.groupBy { it.novel }.forEach { (novel, keys) ->
                 val original = request.books.getValue(novel)
@@ -2616,7 +2623,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.rememberAbsent(request, novel, keys, read)
                     return@forEach
                 }
-                if (db.queueMarks(original, keys, read, request)) {
+                if (db.queueMarks(original, keys, read, request, syncAnchor, sourceName, alreadyWritten = collectedWritten, onMirrorWritten = {
+                    collectedWritten = true
+                    onMirrorWritten()
+                })) {
                     captured += novel
                     return@forEach
                 }
@@ -2628,8 +2638,14 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }
             // One that is read since incognito only is not as asked to sync, though it looks so here.
             val hidden = if (read) asked.filter { db.incognitoReadMark(it) != null } else emptyList()
+            // Mirror collection before queuing marks may have populated synced read state on a newly listed chapter
+            // that looked unchanged before collection; apply the explicit command to those chapters too.
+            val syncedMismatch = if (!collectedWritten) emptyList() else asked.groupBy { it.novel }.flatMap { (novel, keys) ->
+                val live = book(novel) ?: return@flatMap emptyList()
+                keys.filter { (it.url in live.readChapters) != read }
+            }
             val askedSet = asked.toHashSet()
-            (chapters + hidden).distinct().groupBy { it.novel }.forEach { (novel, keys) ->
+            (chapters + hidden + syncedMismatch).distinct().groupBy { it.novel }.forEach { (novel, keys) ->
                 val stored = book(novel) ?: return@forEach
                 val listed = stored.chapters.mapTo(HashSet()) { it.url }
                 var updatedProgress = stored.portableProgress

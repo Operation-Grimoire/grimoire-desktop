@@ -155,6 +155,10 @@ internal class DesktopSync(
 
     init {
         model.extensions?.sync = extensions
+        model.hiddenLock.anchor = { extensions.active?.engine?.monotonicAnchor }
+        model.hiddenLock.onLibraryWritten = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } }
+        library.syncAnchor = { extensions.active?.engine?.monotonicAnchor }
+        library.sourceName = model::resolveSourceName
         // A PIN set or removed here goes at once.
         model.hiddenLock.requestSync = {
             extensions.active?.engine?.signalLibraryWork()
