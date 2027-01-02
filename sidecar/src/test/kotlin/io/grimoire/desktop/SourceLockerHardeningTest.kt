@@ -165,6 +165,26 @@ class SourceLockerHardeningTest {
         Device().use { assertFalse(it.books.downloads.enabled) }
     }
 
+    @Test fun continueWaitsForAManualSourceDownloadAndOpensTheInstalledEdition() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            var requests = 0
+            intercept = { requests++; hold() }
+            val download = async { d.books.downloadSource(key) }
+            withTimeout(5000) { reached.await() }
+            var opened = false
+            val tap = async(start = CoroutineStart.UNDISPATCHED) {
+                d.books.downloadSource(key) { valid -> opened = valid() }
+            }
+            assertFalse(tap.isCompleted)
+            release.complete(Unit)
+            assertTrue(download.await())
+            assertTrue(withTimeout(5000) { tap.await() })
+            assertEquals(1, requests)
+            assertTrue(opened)
+        }
+    }
+
     @Test fun manualContinueTakesOverAndFinishesWithSwitchOff() = runBlocking {
         Device().use { d ->
             d.ready()

@@ -765,6 +765,18 @@ internal class DesktopBookLocker(
             if (open != null) throw DismissedDownload()
             return false
         }
+        suspend fun waitingForSource(): Boolean {
+            join(key, running, open)?.let { return it }
+            // A manual Download may already have stored the file and still be publishing the library.
+            val finished = transfers.first { it[key.slot] != BookTransfer.Downloading }
+            if (!request.active() || !visible(key)) return dismissed()
+            if (finished[key.slot] is BookTransfer.Failed) return false
+            fun installed() = library.syncWrite { request.current(JdbcSyncSql(it), installed = true) }
+            if (!installed()) return dismissed()
+            open?.invoke(::installed)
+            return true
+        }
+        if (transfers.value[key.slot] == BookTransfer.Downloading) return waitingForSource()
         if (request.initial.content != null || library.sourceOriginal(key) != null) return dismissed()
         val id = request.id
         val expected = request.initial.cloud ?: run {
@@ -775,7 +787,7 @@ internal class DesktopBookLocker(
         val title = library.book(key)?.novel?.title ?: return false
         while (true) {
             val current = transfers.value
-            if (current[key.slot] == BookTransfer.Downloading) return join(key, running, open) ?: dismissed()
+            if (current[key.slot] == BookTransfer.Downloading) return waitingForSource()
             if (_transfers.compareAndSet(current, current + (key.slot to BookTransfer.Downloading))) break
         }
         touched()
