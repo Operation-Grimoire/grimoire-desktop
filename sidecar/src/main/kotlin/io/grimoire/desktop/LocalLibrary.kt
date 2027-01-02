@@ -7,6 +7,7 @@ import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.*
 import io.grimoire.reading.epub.NumberingApp
 import io.grimoire.reading.sync.LocalBooks
+import io.grimoire.reading.sync.MonotonicAnchor
 import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.place.ContinueChapter
 import io.grimoire.reading.place.ContinueRule
@@ -241,6 +242,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     constructor(directory: Path) : this(directory, checkpoint = {})
     /** Original files of imported books, named by their SHA-256. */
     private val importedOriginals: Path = directory.resolve("books")
+    /** Monotonic anchor of the running sync engine, if any. Set by [DesktopSync]. */
+    @Volatile internal var syncAnchor: () -> MonotonicAnchor? = { null }
+    /** Display name of an extension source by 64-bit source id. Set by [DesktopSync]. */
+    @Volatile internal var sourceName: (Long) -> String? = { null }
     // Imports survive account replacement even when no current library row refers to them.
     private val sourceOriginals = importedOriginals.resolve("sources")
 
@@ -2616,7 +2621,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.rememberAbsent(request, novel, keys, read)
                     return@forEach
                 }
-                if (db.queueMarks(original, keys, read, request)) {
+                if (db.queueMarks(original, keys, read, request, syncAnchor, sourceName)) {
                     captured += novel
                     return@forEach
                 }

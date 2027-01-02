@@ -32,10 +32,10 @@ private fun SyncSql.localChoice(kind: String, id: String, removed: Boolean) {
 
 /** The mutation and its typed edit are committed by the same SQLite transaction. */
 internal sealed interface CatalogEdit {
-    suspend fun enqueue(sql: SyncSql, tx: SyncTransaction, ticket: ExtensionAction?, anchor: MonotonicAnchor?)
+    suspend fun enqueue(sql: SyncSql, tx: SyncTransaction, ticket: ExtensionAction?, clock: SyncClock, anchor: MonotonicAnchor?)
 
     class Repo(val trust: RepositoryTrust, val name: String?, val add: Boolean) : CatalogEdit {
-        override suspend fun enqueue(sql: SyncSql, tx: SyncTransaction, ticket: ExtensionAction?, anchor: MonotonicAnchor?) {
+        override suspend fun enqueue(sql: SyncSql, tx: SyncTransaction, ticket: ExtensionAction?, clock: SyncClock, anchor: MonotonicAnchor?) {
             val id = trust.syncId()?.takeUnless { it == "official" } ?: return
             // Several local enrollments may name the same canonical repository.
             if (!add && sql.query("SELECT index_url FROM extension_repositories") {
@@ -44,22 +44,22 @@ internal sealed interface CatalogEdit {
             sql.localChoice("repo", id, !add)
             sql.execute("DELETE FROM extension_sibling_probes WHERE repo_id=?", listOf(id))
             ticket?.queue(tx) {
-                if (add) queueRepoAdd(trust.indexUrl, ExtensionPlatform.DESKTOP, name, trust.publicKey.ifEmpty { null }, anchor = anchor)
-                else queueRepoRemove(trust.indexUrl, anchor = anchor)
+                if (add) queueRepoAdd(trust.indexUrl, ExtensionPlatform.DESKTOP, name, trust.publicKey.ifEmpty { null }, clock = clock, anchor = anchor)
+                else queueRepoRemove(trust.indexUrl, clock = clock, anchor = anchor)
             }
         }
     }
 
     class Source(val pkg: String, val owner: RepositoryTrust?, val install: InstalledArtifact?) : CatalogEdit {
-        override suspend fun enqueue(sql: SyncSql, tx: SyncTransaction, ticket: ExtensionAction?, anchor: MonotonicAnchor?) {
+        override suspend fun enqueue(sql: SyncSql, tx: SyncTransaction, ticket: ExtensionAction?, clock: SyncClock, anchor: MonotonicAnchor?) {
             val id = SyncRepoUrls.sourceIdForPackage(pkg) ?: return
             sql.localChoice("source", id, install == null)
             val parent = owner?.syncId()
             if (install != null && (parent == null || tx.hasExtensionLimit(RecordRef(RecordKind.REPO, parent)))) return
             if (install == null && parent == null && tx.storedSources().none { it.sourceId == id && it.installed }) return
             ticket?.queue(tx) {
-                if (install == null) queueSourceUninstall(pkg, anchor = anchor)
-                else queueSourceInstall(pkg, owner?.indexUrl, install.name, install.lang, anchor = anchor)
+                if (install == null) queueSourceUninstall(pkg, clock = clock, anchor = anchor)
+                else queueSourceInstall(pkg, owner?.indexUrl, install.name, install.lang, clock = clock, anchor = anchor)
             }
         }
     }
@@ -69,6 +69,7 @@ internal class DesktopExtensionSync(
     val library: LocalLibrary,
     val model: ReaderModel,
     private val accounts: SyncAccounts,
+    private val clock: SyncClock = SyncClock.SYSTEM,
 ) {
     internal class Binding(val session: SyncSession, val engine: SyncEngine, @Volatile var preference: String) {
         @Volatile var available = false
@@ -218,12 +219,24 @@ internal class DesktopExtensionSync(
         fun commit(edits: List<CatalogEdit>, write: (Connection) -> Unit) {
             require(edits.size <= count)
             runBlocking {
-                store.transactionWithSql { sql, tx ->
+                val activeBinding = binding
+                val txStore = if (activeBinding != null && edits.isNotEmpty()) {
+                    // Collect earlier library changes before queuing extension edits advances lastQueued.
+                    val mirror = DesktopLibraryMirror(
+                        clock = clock,
+                        anchor = { activeBinding.engine.monotonicAnchor },
+                        sourceName = model::resolveSourceName,
+                        reconcileOnCollect = false,
+                        releaseHeldOnCollect = false,
+                    )
+                    SqlSyncStore(DesktopSyncDatabase(library), mirror)
+                } else store
+                txStore.transactionWithSql { sql, tx ->
                     check(binding === active) { "Account changed" }
                     val valid = binding?.switchGeneration == switchGeneration
                     write((sql as JdbcSyncSql).connection)
                     if (binding != null) edits.forEachIndexed { index, edit ->
-                        edit.enqueue(sql, tx, tickets[index].takeIf { valid }, binding.engine.monotonicAnchor)
+                        edit.enqueue(sql, tx, tickets[index].takeIf { valid }, clock, binding.engine.monotonicAnchor)
                     }
                 }
             }

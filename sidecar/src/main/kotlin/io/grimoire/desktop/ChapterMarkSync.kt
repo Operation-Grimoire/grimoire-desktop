@@ -5,6 +5,8 @@ import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.ChapterMark
 import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.MonotonicAnchor
+import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncState
 import io.grimoire.reading.sync.syncState
 import io.grimoire.reading.sync.ReadCause
@@ -89,7 +91,14 @@ internal fun Connection.rememberAbsent(tap: ChapterMarkTap, key: NovelKey, keys:
 
 /** Capture directly into the outbox inside the mark transaction. No later scan can
  * combine the command with a subsequent position, label or individual mark. */
-internal fun Connection.queueMarks(book: SavedBook, asked: List<ChapterKey>, read: Boolean, tap: ChapterMarkTap): Boolean {
+internal fun Connection.queueMarks(
+    book: SavedBook,
+    asked: List<ChapterKey>,
+    read: Boolean,
+    tap: ChapterMarkTap,
+    anchor: () -> MonotonicAnchor? = { null },
+    sourceName: (Long) -> String? = { null },
+): Boolean {
     val at = tap.at
     val novel = DesktopLibraryMirror.syncNovelId(book.key) ?: return false
     val sql = JdbcSyncSql(this)
@@ -106,8 +115,28 @@ internal fun Connection.queueMarks(book: SavedBook, asked: List<ChapterKey>, rea
             if (urls.isEmpty()) return@transaction true
             val marks = book.chapters.filter { it.url in urls && ImportedBookIdentity.syncsChapter(book.key, it.url) }
                 .map { ChapterMark(it.url, it.name, it.chapterNumber.toString().toDoubleOrNull()) }
+            if (marks.isEmpty()) return@transaction true
             val unchanged = marks.mapNotNullTo(HashSet()) {
                 it.chapterUrl.takeIf { url -> url !in book.incognitoRead && (url in book.readChapters) == read }
+            }
+            // Collect earlier library changes before queuing marks advances lastQueued.
+            // Otherwise an older opening, read/unread mark or reading place takes this
+            // mark's later time and can overrule newer reading on another device.
+            if (sql.query("SELECT 1 FROM sync_changes LIMIT 1") { true }.isNotEmpty()) {
+                val mirrorClock = object : SyncClock {
+                    override fun wallMillis(): Long = maxOf(System.currentTimeMillis(), at)
+                    override fun monotonicMillis(): Long? =
+                        if (at <= System.currentTimeMillis()) SyncClock.SYSTEM.monotonicMillis() else null
+                }
+                val mirror = DesktopLibraryMirror(
+                    clock = mirrorClock,
+                    anchor = anchor,
+                    sourceName = sourceName,
+                    reconcileOnCollect = false,
+                    releaseHeldOnCollect = false,
+                )
+                mirror.collect(sql, this)
+                mirror.settle(sql)
             }
             // A later read replaces an unsent bulk unread, including an unchanged request.
             // Keep frozen batches intact and preserve the request flags on the surviving chapters.

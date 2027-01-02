@@ -632,7 +632,7 @@ class ReaderModel(
      * The hidden shelves PIN, synced with the account and checked here, offline. Whether the shelves are
      * unlocked is this model's alone.
      */
-    internal val hiddenLock = HiddenShelfLock(library)
+    internal val hiddenLock = HiddenShelfLock(library, sourceName = ::resolveSourceName)
 
     /** How many times another device's lock locked the shelves. Written under [publishLock]. */
     @Volatile private var relocks = 0L

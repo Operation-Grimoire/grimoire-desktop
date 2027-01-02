@@ -139,6 +139,10 @@ class DesktopLibraryMirror(
     private val open: () -> ChapterKey? = { null },
     /** Display name of an extension source by 64-bit source id, for [NovelSnapshot.sourceName]. */
     private val sourceName: (Long) -> String? = { null },
+    /** Whether [collect] runs one-time record reconciliation and pending reentry/retraction projection. */
+    private val reconcileOnCollect: Boolean = true,
+    /** Whether [collect] releases places held for chapters no longer open in the reader. */
+    private val releaseHeldOnCollect: Boolean = true,
 ) : SyncMirror {
     /** The newest note that was there when the transaction began. Later ones are this mirror's own writes. */
     private var before = 0L
@@ -313,7 +317,7 @@ class DesktopLibraryMirror(
         // Without a sync state nothing can be stamped: the notes wait.
         if (sync.state() == null) return
         releaseChapterEdits(sql, sync, exchanges)
-        if (releaseHeldPlaces(sql, sync, open(), notes = false, guards = exchanges)) written = true
+        if (releaseHeldOnCollect && releaseHeldPlaces(sql, sync, open(), notes = false, guards = exchanges)) written = true
         privatePlaces.clear()
         val settled = settled(sync)
         val taken = if (before == 0L) emptyList() else booksFirst(notes(sql).filter { settled || !it.waits })
@@ -324,8 +328,8 @@ class DesktopLibraryMirror(
         // What waits for the account's own records stays until a pull has brought them.
         if (before != 0L) sql.execute("DELETE FROM sync_changes WHERE id <= ? AND NOT ${waitsOutside()} AND field != '$NUMBERS'${if (settled) "" else " AND field != '$BACKFILL'"}", listOf(before))
         // After the notes, whose edits now wait in the queue and so win over what sync holds.
-        if (settled) pass.projectPending()
-        if (!reconciled) {
+        if (reconcileOnCollect && settled) pass.projectPending()
+        if (reconcileOnCollect && !reconciled) {
             pass.reconcile()
             reconciling = true
         }
