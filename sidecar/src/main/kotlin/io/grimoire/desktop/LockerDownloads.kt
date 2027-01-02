@@ -93,8 +93,10 @@ internal class LockerDownloads(
                 }
             } catch (cancel: CancellationException) {
                 currentCoroutineContext().ensureActive()
-            } catch (_: Exception) {
-                // A failed background check must not bring down sync or log a book's identity.
+            } catch (failure: Exception) {
+                // Do not include the message or stack trace. Either can identify a hidden book.
+                System.getLogger("Sync").log(System.Logger.Level.WARNING,
+                    "Automatic Book Locker check failed (${failure.javaClass.simpleName})")
                 delay(60_000)
                 wake()
             }
@@ -134,9 +136,11 @@ internal class LockerDownloads(
     /** Null means no automatic request owns this book. */
     suspend fun takeOver(key: NovelKey): Pair<String, BookFetchResult>? {
         val flight = synchronized(this) {
-            active?.takeIf { it.key == key && !it.job.isCancelled }?.also { it.manual = true }
+            active?.takeIf { it.key == key }?.also { if (!it.job.isCancelled) it.manual = true }
         } ?: return null
-        return flight.sha to flight.result.await()
+        val result = flight.result.await()
+        // A cancelled automatic transfer must first release its slot for the new manual request.
+        return if (flight.manual) flight.sha to result else null
     }
 
     private inner class Run(val owner: SyncSession, val epoch: Long, val last: Long) : BookFetchShelf {

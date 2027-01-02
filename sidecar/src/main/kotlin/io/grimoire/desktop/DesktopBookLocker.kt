@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -730,7 +731,7 @@ internal class DesktopBookLocker(
         val current = capture(owner, key) ?: return false
         if (key.sourceId != 0L && current.initial.cloud?.sha256 != sha && current.initial.content == null) {
             // The tap follows a replacement, but cannot undo a removal or a later deletion.
-            return if (bulkMissing(key)) null else false
+            return bulkMissing(key) && fetchSource(key, owner, open, takeover = true)
         }
         if (result != BookFetchResult.Fetched) {
             val problem = when ((result as? BookFetchResult.Rests)?.reason) {
@@ -750,7 +751,12 @@ internal class DesktopBookLocker(
         if (!visible(key)) return false
         if (bulk && !bulkMissing(key)) return false
         if (!bulk) library.tapLocker(key)
-        join(key, running, open)?.let { return it }
+        return join(key, running, open) ?: fetchSource(key, running, open, takeover = false)
+    }
+
+    private suspend fun fetchSource(
+        key: NovelKey, running: SyncSession, open: ((() -> Boolean) -> Unit)?, takeover: Boolean,
+    ): Boolean {
         val request = capture(running, key) ?: run {
             if (session() === running) changed()
             return false
@@ -782,8 +788,10 @@ internal class DesktopBookLocker(
                     if (!request.active()) throw StaleTransfer()
                     withContext(Dispatchers.IO) {
                         try {
-                            checkNotNull(library.keepSourceEpub(key, target, title, now()) {
-                                request.requireCurrent(JdbcSyncSql(it))
+                            checkNotNull(library.keepSourceEpub(key, target, title, now(), automatic = takeover) {
+                                val sql = JdbcSyncSql(it)
+                                request.requireCurrent(sql)
+                                if (takeover && LockerShelf.missing(sql, library, id).isEmpty()) throw StaleTransfer()
                             })
                         } catch (bad: IllegalArgumentException) {
                             throw UnreadableBookException(bad)
@@ -891,7 +899,13 @@ internal class DesktopBookLocker(
         // One download of a book at a time.
         while (true) {
             val current = _transfers.value
-            if (current[novelUrl] == BookTransfer.Downloading) return join(local, running, null) ?: false
+            if (current[novelUrl] == BookTransfer.Downloading) {
+                join(local, running, null)?.let { return it }
+                // Continue can also arrive while a manual Download is running.
+                transfers.first { it[novelUrl] != BookTransfer.Downloading }
+                if (session() !== running || !visible(local)) throw DismissedDownload()
+                return library.hasBookText(local)
+            }
             if (_transfers.compareAndSet(current, current + (novelUrl to BookTransfer.Downloading))) break
         }
         touched()

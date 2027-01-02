@@ -30,6 +30,9 @@ import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncRecord
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -501,6 +504,52 @@ class BookLockerTest {
         }
     }
 
+    @Test fun refuseDeletingAnImportWhenTheLockerCannotConfirmTheCopy() = runBlocking {
+        locker.enabled = true
+        val path = epub()
+        val key = NovelKey(0, inCloud(path))
+        val id = LocalBooks.parse(key.url)!!.novelId
+        val desktop = Desktop()
+        desktop.sync()
+        assertTrue(desktop.books.download(key.url))
+        suspend fun checkRetained() {
+            assertFalse(desktop.books.deleteDownload(key))
+            assertTrue(desktop.library.hasBookText(key))
+            assertEquals(sha256(path), sha256(desktop.library.importedOriginal(key)!!))
+            assertEquals(0L, desktop.rows.long("SELECT count(*) FROM locker_deleted"))
+        }
+        val original = locker.prepareDownload(id).file
+        val other = txt()
+        locker.hold(id, original.copy(sha256 = sha256(other)), Files.readAllBytes(other))
+        checkRetained()
+        locker.delete(id)
+        checkRetained()
+    }
+
+    @Test fun continueWaitsForAnExistingManualImportDownload() = runBlocking {
+        locker.enabled = true
+        val url = inCloud(epub())
+        val desktop = Desktop()
+        desktop.sync()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var requests = 0
+        locker.beforeDownload = {
+            requests++
+            started.complete(Unit)
+            release.await()
+        }
+        val download = async { desktop.books.download(url) }
+        kotlinx.coroutines.withTimeout(5_000) { started.await() }
+        val resume = async(start = CoroutineStart.UNDISPATCHED) { desktop.books.download(url) }
+        assertFalse(resume.isCompleted)
+        release.complete(Unit)
+        assertTrue(download.await())
+        assertTrue(resume.await())
+        assertEquals(1, requests)
+        assertTrue(desktop.library.hasBookText(NovelKey(0, url)))
+    }
+
     @Test fun automaticImportIsReadableOfflineAndDeletingOnlyTheDownloadIsReversible() = runBlocking {
         locker.enabled = true
         val path = epub()
@@ -884,6 +933,7 @@ class BookLockerTest {
         var unavailable = false
         var statusFails = false
         var corrupt = false
+        var beforeDownload: suspend () -> Unit = {}
         val blocked = HashSet<String>()
         val held = HashMap<String, ByteArray>()
         private val files = HashMap<String, NovelFile>()
@@ -941,6 +991,7 @@ class BookLockerTest {
             BookDownload("https://store.test/$novelId", "2026-12-01T00:15:00Z", files[novelId] ?: throw BookNotFoundException(novelId, "None (HTTP 404)"))
 
         override suspend fun download(novelId: String, target: File, expected: NovelFile?): NovelFile {
+            beforeDownload()
             val file = prepareDownload(novelId).file
             if (expected != null && expected.sha256 != file.sha256) throw BookFileMismatchException("Another file")
             // HttpBookLocker checks size and hash before the file takes its place; BookLockerHttpTest has it.

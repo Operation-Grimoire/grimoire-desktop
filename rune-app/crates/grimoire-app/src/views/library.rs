@@ -1477,11 +1477,15 @@ fn card_grid(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) 
             i.t_args("cover.resume", &[("title", &b.novel.title)]),
             move |s: &mut State| {
                 if restore {
-                    s.send(Command::BookLockerDownload {
-                        source_id: key.source_id.clone(),
-                        novel_url: key.novel_url.clone(),
-                        open: true,
-                    });
+                    super::book_detail::query_bool(
+                        s,
+                        "bookLockerDownload",
+                        serde_json::json!({
+                            "sourceId": key.source_id,
+                            "novelUrl": key.novel_url,
+                            "open": true,
+                        }),
+                    );
                 } else {
                     s.send(resume(&key));
                 }

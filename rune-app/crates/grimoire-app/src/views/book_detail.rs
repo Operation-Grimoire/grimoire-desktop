@@ -600,8 +600,7 @@ pub enum FileAction {
     Delete,
 }
 
-/// What a Book Locker line offers. A source book fetches its file through Continue and never gets a
-/// second Download action, even after a failure.
+/// Download and Try again save the file. Continue also opens the book.
 pub fn file_action(
     status: FileStatus,
     file: &BookLockerFile,

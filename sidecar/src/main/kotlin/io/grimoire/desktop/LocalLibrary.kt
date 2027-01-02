@@ -820,10 +820,9 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     }
 
     /**
-     * Deletes what an import or a download from the Book Locker left half written in the originals folder,
-     * such as when the app was closed during one. Only at a start: otherwise one may be running. A whole
-     * original stays, also one no stored book has any more: the file is the user's (see
-     * [LibraryAccount.replaceLibrary]). Returns how many files went.
+     * At startup remove partial writes and finish explicitly committed import deletions.
+     * Keep every other original, including files left by [LibraryAccount.replaceLibrary].
+     * Returns the number of files removed.
      */
     @Synchronized internal fun sweepOriginals(): Int {
         if (!Files.isDirectory(importedOriginals) || !database.canSweepBookFiles()) return 0
@@ -1491,13 +1490,13 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     }
 
     internal fun keepSourceEpub(key: NovelKey, path: Path, title: String, now: Long, automaticAccount: String? = null,
-        validate: (Connection) -> Unit = {},
+        automatic: Boolean = false, validate: (Connection) -> Unit = {},
     ): SavedBook? {
         val hash = Files.newInputStream(path).use(LocalBooks::sha256)
         // What the old numbers mean is said best by the file they were made of, which another edition replaces.
         if (sourceFileIdentity(key)?.first != hash) moveSourceBook(key)
         val book = readSourceBook(path, hash, key.url, title, lasting = hasLastingChapters(key))
-        return storeSourceEpub(key, book.novel, book.chapters, now, path, hash, automaticAccount, book.addresses, validate = validate)
+        return storeSourceEpub(key, book.novel, book.chapters, now, path, hash, automaticAccount, book.addresses, automatic, validate)
     }
 
     /** Whether the chapters of the source EPUB at [key] left the numbers that earlier versions gave them. */

@@ -3621,10 +3621,18 @@ class ReaderModel(
     fun prepareBookImport(path: Path) = operate {
         pendingBook = null
         mutable.update { it.copy(bookImportPreview = null) }
-        val imported = parseLocalBook(path, identified = { key ->
-            requireVisible(key)
-            library.tapLocker(key)
-        })
+        // A successful preview can still be cancelled. Confirmation clears the mark in importLocalBook.
+        var attempted: NovelKey? = null
+        val imported = try {
+            parseLocalBook(path, identified = { key ->
+                requireVisible(key)
+                attempted = key
+            })
+        } catch (failure: Exception) {
+            // An identified import attempt counts even when the file fails to parse.
+            attempted?.let(library::tapLocker)
+            throw failure
+        }
         val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
         requireVisible(key)
         pendingBook = imported

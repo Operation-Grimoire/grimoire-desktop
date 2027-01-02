@@ -58,6 +58,11 @@ class SourceLockerHardeningTest {
         }
 
         override suspend fun download(novelId: String, target: File, expected: NovelFile?): NovelFile {
+            manualReplacement?.let { (replacement, bytes) ->
+                assertEquals(replacement, expected)
+                target.writeBytes(bytes)
+                return replacement
+            }
             assertEquals(file, expected)
             Files.copy(path, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             intercept(target)
@@ -116,6 +121,7 @@ class SourceLockerHardeningTest {
     private var free = Long.MAX_VALUE
     private var time = 1_800_000_000_000L
     private var online = true
+    private var manualReplacement: Pair<NovelFile, ByteArray>? = null
     private var calls = 0
     private var betweenRequests: () -> Unit = {}
     private var intercept: suspend (File) -> Unit = { hold() }
@@ -175,6 +181,30 @@ class SourceLockerHardeningTest {
             assertTrue(opened)
             assertEquals(1, calls)
             assertTrue(d.library.hasBookText(key))
+        }
+    }
+
+    @Test fun continueFollowsTheNewEditionEvenWithAutomaticDownloadsOff() = runBlocking {
+        Device().use { d ->
+            d.ready()
+            d.save(Book(1, lastUpdated = 42))
+            val bytes = EpubSourceTest.book(listOf("New" to "Here"))
+            val replacement = file.copy(sha256 = bytes.inputStream().use(LocalBooks::sha256), size = bytes.size.toLong())
+            manualReplacement = replacement to bytes
+            val work = async { d.books.downloads.drain() }
+            withTimeout(5000) { reached.await() }
+            var opened = false
+            val tap = async(start = CoroutineStart.UNDISPATCHED) {
+                d.books.downloadSource(key) { valid -> opened = valid() }
+            }
+            d.books.downloads.enabled = false
+            d.store.transaction { put(record(replacement), 1) }
+            release.complete(Unit)
+            assertTrue(tap.await())
+            work.await()
+            assertTrue(opened)
+            assertEquals(replacement.sha256, d.library.sourceFileIdentity(key)?.first)
+            assertEquals(42L, d.library.book(key)!!.lastUpdated)
         }
     }
 

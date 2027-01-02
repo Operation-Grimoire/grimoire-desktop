@@ -314,6 +314,8 @@ export function BookDetailView({
     }).then((done) => {
       if (done === false && method === "bookLockerDownload") {
         window.setTimeout(() => showToast(t(downloadFailureKey(lockerFileRef.current)), "error"), 50);
+      } else if (done === false && method === "deleteSourceDownload") {
+        showToast(t("errors.generic"), "error");
       }
     }).catch((err) => showToast(String(err), "error"));
   };
