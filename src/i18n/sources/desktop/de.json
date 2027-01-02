@@ -1040,6 +1040,8 @@
   "reader.tabBehavior": "Verhalten",
   "cloud.deviceLimit": "Gerätelimit erreicht",
   "cloud.deviceLimitBody": "Das Gerätelimit deines Tarifs ist erreicht. Entferne ein älteres Gerät oder führe unter Konto verwalten ein Upgrade durch und tippe dann auf Jetzt synchronisieren.",
+  "bookLocker.autoDownload": "Bücher aus dem Book Locker automatisch herunterladen",
+  "bookLocker.lowSpace": "Automatische Downloads wurden angehalten. Der Speicher dieses Geräts ist fast voll.",
   "bookLocker.automatic": "Bücher aus Quellen automatisch speichern",
   "bookLocker.choose": "Für jedes Buch entscheiden",
   "bookLocker.newOnly": "Nur neue Downloads",

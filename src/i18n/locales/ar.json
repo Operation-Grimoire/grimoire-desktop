@@ -1096,6 +1096,8 @@
   "cloud.introBenefitLocker": "احفظ كتب EPUB وTXT في Book Locker الخاص بك",
   "cloud.introNotNow": "ليس الآن",
   "cloud.introFindLater": "يمكنك إيجاد ذلك في أي وقت ضمن {settings} ‹ {account}",
+  "bookLocker.autoDownload": "تنزيل الكتب من Book Locker تلقائيًا",
+  "bookLocker.lowSpace": "توقفت التنزيلات التلقائية. أوشكت مساحة التخزين على هذا الجهاز على النفاد.",
   "bookLocker.automatic": "حفظ الكتب من المصادر تلقائيًا",
   "bookLocker.choose": "اختيار لكل كتاب",
   "bookLocker.newOnly": "التنزيلات الجديدة فقط",

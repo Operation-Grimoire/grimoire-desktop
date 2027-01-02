@@ -325,6 +325,8 @@ pub enum BookFileProblem {
     Damaged,
     #[serde(rename = "unreadable")]
     Unreadable,
+    #[serde(rename = "invalidEpub")]
+    InvalidEpub,
     #[serde(rename = "failed")]
     Failed,
 }
@@ -1306,6 +1308,8 @@ pub struct BookLockerFile {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BookLockerState {
+    pub auto_download_book_locker: Option<bool>,
+    pub auto_download_low_space: Option<bool>,
     pub auto_upload_source_books: Option<bool>,
     pub source_book_files: Option<bool>,
     pub enabled: Option<bool>,

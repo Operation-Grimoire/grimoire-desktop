@@ -964,6 +964,8 @@
   "cloud.introBenefitLocker": "EPUB और TXT किताबें अपने Book Locker में रखें",
   "cloud.introNotNow": "अभी नहीं",
   "cloud.introFindLater": "इसे कभी भी {settings} › {account} में पाएँ",
+  "bookLocker.autoDownload": "Book Locker की किताबें अपने आप डाउनलोड करें",
+  "bookLocker.lowSpace": "अपने आप डाउनलोड होना बंद हो गया है। इस डिवाइस में बहुत कम जगह बची है।",
   "bookLocker.automatic": "स्रोतों से किताबें अपने आप सेव करें",
   "bookLocker.choose": "हर किताब के लिए चुनें",
   "bookLocker.newOnly": "सिर्फ़ नए डाउनलोड",

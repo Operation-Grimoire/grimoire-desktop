@@ -1010,6 +1010,8 @@
   "reader.tabBehavior": "動作",
   "cloud.deviceLimit": "デバイス数の上限に達しました",
   "cloud.deviceLimitBody": "プランの同期デバイス数の上限に達しています。アカウントを管理で古いデバイスを削除するかプランをアップグレードしてから、今すぐ同期をタップしてください。",
+  "bookLocker.autoDownload": "Book Locker の本を自動でダウンロード",
+  "bookLocker.lowSpace": "自動ダウンロードを停止しました。この端末の空き容量が残りわずかです。",
   "bookLocker.automatic": "ソースの本を自動で保存",
   "bookLocker.choose": "本ごとに選択",
   "bookLocker.newOnly": "新規ダウンロードのみ",

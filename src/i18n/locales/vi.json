@@ -931,6 +931,8 @@
   "cloud.introBenefitLocker": "Lưu sách EPUB và TXT trong Book Locker của bạn",
   "cloud.introNotNow": "Để sau",
   "cloud.introFindLater": "Tìm lại bất cứ lúc nào tại {settings} › {account}",
+  "bookLocker.autoDownload": "Tự động tải sách từ Book Locker",
+  "bookLocker.lowSpace": "Đã dừng tải xuống tự động. Bộ nhớ thiết bị này sắp đầy.",
   "bookLocker.automatic": "Tự động lưu sách từ nguồn",
   "bookLocker.choose": "Chọn cho từng cuốn",
   "bookLocker.newOnly": "Chỉ sách mới tải xuống",

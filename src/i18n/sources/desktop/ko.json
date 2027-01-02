@@ -1010,6 +1010,8 @@
   "reader.tabBehavior": "동작",
   "cloud.deviceLimit": "기기 한도에 도달했습니다",
   "cloud.deviceLimitBody": "요금제의 동기화 기기 한도가 가득 찼습니다. 계정 관리에서 이전 기기를 제거하거나 요금제를 업그레이드한 후 지금 동기화를 누르세요.",
+  "bookLocker.autoDownload": "Book Locker의 책 자동 다운로드",
+  "bookLocker.lowSpace": "자동 다운로드가 중지되었습니다. 이 기기의 저장 공간이 거의 가득 찼습니다.",
   "bookLocker.automatic": "소스의 책 자동 저장",
   "bookLocker.choose": "책마다 선택",
   "bookLocker.newOnly": "새로 다운로드하는 책만",

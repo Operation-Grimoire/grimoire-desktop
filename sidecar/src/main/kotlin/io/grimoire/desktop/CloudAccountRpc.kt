@@ -74,6 +74,8 @@ internal class CloudAccountRpc(
         val views = runCatching { sync.books.views(account) }.getOrElse { return null }
         val lockerStatus = sync.books.status.value?.takeIf { it.account == account }
         return bookLockerJson(lockerStatus?.status, views, lockerStatus?.trial == true)
+            .put("autoDownloadBookLocker", sync.books.downloads.enabled)
+            .put("autoDownloadLowSpace", sync.books.lowSpace())
             .put("autoUploadSourceBooks", sync.books.automatic)
             .put("sourceBookFiles", sync.books.sourceEnabled())
     }
@@ -102,6 +104,7 @@ internal class CloudAccountRpc(
             "answerExtensionSyncUpgrade", "setSyncExtensionsEnabled" ->
                 sync.setExtensions(params.getBoolean("enabled"), method == "answerExtensionSyncUpgrade",
                     if (method == "answerExtensionSyncUpgrade") params.getString("promptId") else null)
+            "setAutoDownloadBookLocker" -> sync.books.downloads.enabled = params.getBoolean("enabled")
             "setAutoUploadSourceBooks" -> sync.books.automatic(params.getBoolean("enabled"))
             "startCloudSignIn" -> auth?.start()
             "cancelCloudSignIn" -> auth?.cancel()
@@ -121,7 +124,7 @@ internal class CloudAccountRpc(
     }
 
     companion object {
-        val methods = setOf("setAutoUploadSourceBooks", "answerExtensionSyncUpgrade", "setSyncExtensionsEnabled", "startCloudSignIn", "cancelCloudSignIn", "signOutCloud", "syncCloudNow", "resolveCloudAccountSwitch")
+        val methods = setOf("setAutoDownloadBookLocker", "setAutoUploadSourceBooks", "answerExtensionSyncUpgrade", "setSyncExtensionsEnabled", "startCloudSignIn", "cancelCloudSignIn", "signOutCloud", "syncCloudNow", "resolveCloudAccountSwitch")
         val bookMethods = setOf("bookLockerDownload", "bookLockerDelete", "bookLockerUploadAgain")
     }
 }

@@ -931,6 +931,8 @@
   "cloud.introBenefitLocker": "将 EPUB 和 TXT 图书保存在你的 Book Locker 中",
   "cloud.introNotNow": "暂不",
   "cloud.introFindLater": "随时可在「{settings} › {account}」中找到",
+  "bookLocker.autoDownload": "自动下载 Book Locker 中的图书",
+  "bookLocker.lowSpace": "已停止自动下载。此设备的存储空间即将用尽。",
   "bookLocker.automatic": "自动保存来源中的图书",
   "bookLocker.choose": "逐本选择",
   "bookLocker.newOnly": "仅限新下载的图书",

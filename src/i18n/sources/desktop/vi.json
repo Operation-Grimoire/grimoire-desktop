@@ -1010,6 +1010,8 @@
   "reader.tabBehavior": "Hành vi",
   "cloud.deviceLimit": "Đã đạt giới hạn thiết bị",
   "cloud.deviceLimitBody": "Đã đầy giới hạn thiết bị đồng bộ của gói dịch vụ. Hãy xóa thiết bị cũ hoặc nâng cấp trong Quản lý tài khoản, rồi nhấn Đồng bộ ngay.",
+  "bookLocker.autoDownload": "Tự động tải sách từ Book Locker",
+  "bookLocker.lowSpace": "Đã dừng tải xuống tự động. Bộ nhớ thiết bị này sắp đầy.",
   "bookLocker.automatic": "Tự động lưu sách từ nguồn",
   "bookLocker.choose": "Chọn cho từng cuốn",
   "bookLocker.newOnly": "Chỉ sách mới tải xuống",

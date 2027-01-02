@@ -54,7 +54,15 @@ internal class CloudConnection(
 
     override suspend fun send(request: SyncHttpRequest): SyncHttpResponse {
         whileOnline()
-        return transport.send(request)
+        val hint = kotlinx.coroutines.currentCoroutineContext()[LockerResponse]
+        return try {
+            transport.send(request).also { reply ->
+                hint?.received(reply.status, reply.headers.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value)
+            }
+        } catch (failure: IOException) {
+            hint?.failed(failure)
+            throw failure
+        }
     }
 
     override fun close() {

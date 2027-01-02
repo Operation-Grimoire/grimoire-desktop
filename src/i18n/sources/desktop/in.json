@@ -1010,6 +1010,8 @@
   "reader.tabBehavior": "Perilaku",
   "cloud.deviceLimit": "Batas perangkat tercapai",
   "cloud.deviceLimitBody": "Batas perangkat sinkronisasi paket Anda sudah penuh. Hapus perangkat lama atau tingkatkan paket di Kelola akun, lalu ketuk Sinkronkan sekarang.",
+  "bookLocker.autoDownload": "Unduh buku dari Book Locker secara otomatis",
+  "bookLocker.lowSpace": "Unduhan otomatis dihentikan. Penyimpanan perangkat ini hampir penuh.",
   "bookLocker.automatic": "Simpan buku dari sumber secara otomatis",
   "bookLocker.choose": "Pilih untuk setiap buku",
   "bookLocker.newOnly": "Hanya unduhan baru",

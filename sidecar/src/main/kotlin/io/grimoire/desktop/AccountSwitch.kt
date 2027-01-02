@@ -111,6 +111,8 @@ internal class LibraryAccount(private val sql: SyncSql, private val clock: SyncC
         sql.execute("DELETE FROM local_extension_dismissals")
         sql.execute("DELETE FROM extension_sibling_probes")
         sql.execute("DELETE FROM settings WHERE name IN ('extension_sync','extension_replace','sync_endpoint')")
+        sql.execute("DELETE FROM locker_rest")
+        sql.execute("UPDATE locker_queue SET reason=NULL,synced=0")
         sql.execute("DELETE FROM sync_history")
         sql.execute("DELETE FROM chapter_holds WHERE account IS NOT NULL")
         sql.execute("DELETE FROM sync_reentry")

@@ -7,6 +7,7 @@ import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.state.ReadStatus
 import io.grimoire.reading.storage.decodeReadingStateRecord
+import io.grimoire.reading.sync.BookFetchState
 import io.grimoire.reading.sync.BookDownload
 import io.grimoire.reading.sync.BookFileBlockedException
 import io.grimoire.reading.sync.BookFileMismatchException
@@ -29,6 +30,9 @@ import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncRecord
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -86,6 +90,8 @@ class BookLockerTest {
             },
             session = { activeSession },
             uploadAsked = { uploadsAsked++ },
+            random = { 0.0 },
+            space = { Long.MAX_VALUE },
             now = clock,
         )
 
@@ -460,6 +466,160 @@ class BookLockerTest {
         return url
     }
 
+    @Test fun anEndedPlanStopsThePullButExistingImportsStillDownload() = runBlocking {
+        locker.enabled = true
+        val url = inCloud(epub())
+        val desktop = Desktop()
+        desktop.sync()
+        service.beforePull = { throw SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "HTTP 402") }
+        val failure = runCatching { desktop.sync() }.exceptionOrNull() as SyncRemoteException
+        assertEquals(RemoteFailure.QUOTA_EXCEEDED, failure.failure)
+        desktop.books.downloads.drain()
+        assertTrue(desktop.library.hasBookText(NovelKey(0L, url)))
+    }
+
+    @Test fun interruptionAroundImportCommitLeavesNoOriginalWithoutChapters() {
+        val file = epub()
+        val imported = parseLocalBook(file)
+        val key = NovelKey(0, imported.novel.url)
+        for (cut in listOf(StorageCheckpoint.BEFORE_COMMIT, StorageCheckpoint.AFTER_COMMIT)) {
+            val folder = temp.newFolder().toPath()
+            var armed = false
+            LocalLibrary(folder) { point -> if (armed && point == cut) error("Power lost") }.use { library ->
+                val stage = library.lockerStage("epub")
+                Files.copy(file, stage, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                val parsed = parseLocalBook(stage)
+                armed = true
+                assertTrue(runCatching { library.importDownloadedBook(parsed, 1, automatic = true) }.isFailure)
+                armed = false
+            }
+            LocalLibrary(folder).use { library ->
+                library.sweepOriginals()
+                assertNull(library.importedOriginal(key))
+                assertEquals(cut == StorageCheckpoint.AFTER_COMMIT, library.hasBookText(key))
+                library.importDownloadedBook(imported, 2)
+                assertTrue(library.hasBookText(key))
+                assertNotNull(library.importedOriginal(key))
+            }
+        }
+    }
+
+    @Test fun refuseDeletingAnImportWhenTheLockerCannotConfirmTheCopy() = runBlocking {
+        locker.enabled = true
+        val path = epub()
+        val key = NovelKey(0, inCloud(path))
+        val id = LocalBooks.parse(key.url)!!.novelId
+        val desktop = Desktop()
+        desktop.sync()
+        assertTrue(desktop.books.download(key.url))
+        suspend fun checkRetained() {
+            assertFalse(desktop.books.deleteDownload(key))
+            assertTrue(desktop.library.hasBookText(key))
+            assertEquals(sha256(path), sha256(desktop.library.importedOriginal(key)!!))
+            assertEquals(0L, desktop.rows.long("SELECT count(*) FROM locker_deleted"))
+        }
+        val original = locker.prepareDownload(id).file
+        val other = txt()
+        locker.hold(id, original.copy(sha256 = sha256(other)), Files.readAllBytes(other))
+        checkRetained()
+        locker.delete(id)
+        checkRetained()
+    }
+
+    @Test fun continueWaitsForAnExistingManualImportDownload() = runBlocking {
+        locker.enabled = true
+        val url = inCloud(epub())
+        val desktop = Desktop()
+        desktop.sync()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var requests = 0
+        locker.beforeDownload = {
+            requests++
+            started.complete(Unit)
+            release.await()
+        }
+        val download = async { desktop.books.download(url) }
+        kotlinx.coroutines.withTimeout(5_000) { started.await() }
+        val resume = async(start = CoroutineStart.UNDISPATCHED) { desktop.books.download(url) }
+        assertFalse(resume.isCompleted)
+        release.complete(Unit)
+        assertTrue(download.await())
+        assertTrue(resume.await())
+        assertEquals(1, requests)
+        assertTrue(desktop.library.hasBookText(NovelKey(0, url)))
+    }
+
+    @Test fun automaticImportIsReadableOfflineAndDeletingOnlyTheDownloadIsReversible() = runBlocking {
+        locker.enabled = true
+        val path = epub()
+        val key = NovelKey(0, inCloud(path))
+        val id = LocalBooks.parse(key.url)!!.novelId
+        val next = androidEpubChapters(key.url)[1]
+        service.insert(SyncRecord.Resume(id, SyncIds.chapterId(id, next), seq = 0,
+            hlc = io.grimoire.reading.sync.Hlc(hourAgo + 1_000, 0, "dev_android")))
+        val desktop = Desktop()
+        desktop.sync()
+        val before = desktop.library.book(key)!!
+        val history = desktop.rows.long("SELECT count(*) FROM sync_history")
+        assertEquals(BookFetchState.Done(null), desktop.books.downloads.drain())
+        val ready = desktop.library.book(key)!!
+        assertEquals(next, ready.resumeChapterUrl)
+        assertEquals(history, desktop.rows.long("SELECT count(*) FROM sync_history"))
+        assertEquals(before.lastUpdated, ready.lastUpdated)
+        assertEquals(before.lastReadAt, ready.lastReadAt)
+        assertEquals("From elsewhere", ready.novel.title)
+        assertEquals(androidEpubChapters(key.url).toSet(), ready.downloaded)
+        assertEquals(sha256(path), sha256(desktop.library.importedOriginal(key)!!))
+        assertTrue(desktop.books.deleteDownload(key))
+        assertTrue(desktop.library.book(key)!!.favorite)
+        assertFalse(desktop.library.hasBookText(key))
+        assertNull(desktop.library.importedOriginal(key))
+        desktop.sync()
+        desktop.books.downloads.drain()
+        assertTrue(desktop.view(key.url)!!.cloudOnly)
+        assertTrue(desktop.books.download(key.url))
+        assertTrue(desktop.library.hasBookText(key))
+        assertEquals(0L, desktop.rows.long("SELECT count(*) FROM locker_deleted"))
+    }
+
+    @Test fun bulkClearsMarksAtTapButLaterDeletionWinsAndReadableBooksStay() = runBlocking {
+        locker.enabled = true
+        val first = NovelKey(0, inCloud(epub()))
+        val second = NovelKey(0, inCloud(txt(), "txt"))
+        val desktop = Desktop()
+        desktop.sync()
+        assertTrue(desktop.books.download(first.url))
+        assertTrue(desktop.books.deleteDownload(first))
+        val selected = desktop.books.prepareBulk(listOf(first, second))
+        assertEquals(0L, desktop.rows.long("SELECT count(*) FROM locker_deleted"))
+        assertTrue(desktop.books.download(second.url))
+        assertTrue(desktop.books.deleteDownload(second))
+        desktop.books.bulk(selected)
+        assertTrue(desktop.library.hasBookText(first))
+        assertFalse(desktop.library.hasBookText(second))
+        Files.delete(desktop.library.importedOriginal(first)!!)
+        desktop.books.bulk(listOf(first))
+        assertNull(desktop.library.importedOriginal(first))
+        assertTrue(desktop.library.hasBookText(first))
+        assertTrue(desktop.books.download(first.url))
+        assertNotNull(desktop.library.importedOriginal(first))
+    }
+
+    @Test fun anUnreadableAutomaticImportWaitsForAManualAttempt() = runBlocking {
+        locker.enabled = true
+        val url = inCloud(Files.writeString(temp.newFile("bad.epub").toPath(), "not an epub"))
+        val desktop = Desktop()
+        desktop.sync()
+        desktop.books.downloads.drain()
+        desktop.books.downloads.drain()
+        assertEquals(1L, desktop.rows.long("SELECT tries FROM locker_rest"))
+        assertTrue(desktop.view(url)!!.cloudOnly)
+        assertNull(desktop.library.importedOriginal(NovelKey(0, url)))
+        assertFalse(desktop.books.download(url))
+        assertEquals(0L, desktop.rows.long("SELECT count(*) FROM locker_rest"))
+    }
+
     @Test fun aVerifiedFileThatDoesNotOpenIsNotKeptAndTheBookStaysInTheCloud() {
         locker.enabled = true
         val path = temp.root.toPath().resolve("Broken.epub").also { Files.writeString(it, "not an epub") }
@@ -474,7 +634,7 @@ class BookLockerTest {
         assertTrue(desktop.library.book(key)!!.chapters.isEmpty())
     }
 
-    @Test fun aBookWhoseFileIsAlreadyHereOpensFromItAtTheNextSync() {
+    @Test fun aKeptOriginalWithoutTextIsOnlyOpenedOnRequest() {
         locker.enabled = true
         val path = epub()
         val url = inCloud(path)
@@ -486,6 +646,9 @@ class BookLockerTest {
         Files.createDirectories(desktop.library.originalPlace(key)!!.parent)
         Files.copy(path, desktop.library.originalPlace(key)!!)
         desktop.sync()
+        runBlocking { desktop.books.downloads.drain() }
+        assertTrue(desktop.library.book(key)!!.chapters.isEmpty())
+        assertTrue(runBlocking { desktop.books.download(url) })
         assertEquals(androidEpubChapters(url), desktop.library.book(key)!!.chapters.map { it.url })
         assertEquals("From elsewhere", desktop.library.book(key)!!.novel.title)
         assertEquals(BookFileView(local = true, inCloud = true, localMatchesCloud = true, size = Files.size(path)), desktop.view(url))
@@ -770,6 +933,7 @@ class BookLockerTest {
         var unavailable = false
         var statusFails = false
         var corrupt = false
+        var beforeDownload: suspend () -> Unit = {}
         val blocked = HashSet<String>()
         val held = HashMap<String, ByteArray>()
         private val files = HashMap<String, NovelFile>()
@@ -827,6 +991,7 @@ class BookLockerTest {
             BookDownload("https://store.test/$novelId", "2026-12-01T00:15:00Z", files[novelId] ?: throw BookNotFoundException(novelId, "None (HTTP 404)"))
 
         override suspend fun download(novelId: String, target: File, expected: NovelFile?): NovelFile {
+            beforeDownload()
             val file = prepareDownload(novelId).file
             if (expected != null && expected.sha256 != file.sha256) throw BookFileMismatchException("Another file")
             // HttpBookLocker checks size and hash before the file takes its place; BookLockerHttpTest has it.

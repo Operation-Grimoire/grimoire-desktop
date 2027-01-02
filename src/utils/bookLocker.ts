@@ -10,6 +10,7 @@ export type BookFileProblem =
   | "unavailable"
   | "notFound"
   | "damaged"
+  | "invalidEpub"
   | "unreadable"
   | "failed";
 
@@ -36,6 +37,8 @@ export interface BookLockerFile {
 /** The signed-in account's Book Locker, as the sidecar projects it. Absent while signed out. */
 export interface BookLocker {
   /** Unknown until the account was read once. */
+  autoDownloadBookLocker?: boolean;
+  autoDownloadLowSpace?: boolean;
   autoUploadSourceBooks?: boolean;
   sourceBookFiles?: boolean;
   enabled?: boolean;
@@ -127,6 +130,7 @@ export function bookFileProblemKey(problem: BookFileProblem): MessageKey {
     case "unavailable": return "bookLocker.unavailable";
     case "notFound": return "bookLocker.notFound";
     case "damaged": return "bookLocker.damaged";
+    case "invalidEpub": return "errors.invalidEpub";
     case "unreadable": return "bookLocker.unreadable";
     default: return "bookLocker.failed";
   }
@@ -161,8 +165,6 @@ export function bookFileAction(
   status: BookFileStatus, file: BookLockerFile, sourceBook = false, limit?: number,
 ): "download" | "uploadAgain" | "delete" | null {
   if (sourceBook) {
-    // Continue fetches the file. Never add a second Download action here, even on failure.
-    if (file.inCloud && !file.local) return null;
     if (status.kind === "saved") return "delete";
     if (!file.inCloud && (file.canUpload === false || !limit)) return null;
   }

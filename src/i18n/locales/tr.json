@@ -964,6 +964,8 @@
   "cloud.introBenefitLocker": "EPUB ve TXT kitaplarını Book Locker’ınızda saklayın",
   "cloud.introNotNow": "Şimdi değil",
   "cloud.introFindLater": "İstediğin zaman {settings} › {account} bölümünde bulabilirsin",
+  "bookLocker.autoDownload": "Book Locker kitaplarını otomatik indir",
+  "bookLocker.lowSpace": "Otomatik indirmeler durduruldu. Bu cihazın depolama alanı dolmak üzere.",
   "bookLocker.automatic": "Kaynaklardaki kitapları otomatik kaydet",
   "bookLocker.choose": "Her kitap için ayrı seç",
   "bookLocker.newOnly": "Yalnızca yeni indirmeler",

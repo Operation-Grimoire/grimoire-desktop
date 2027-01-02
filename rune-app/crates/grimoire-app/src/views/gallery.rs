@@ -808,3 +808,59 @@ fn reader_ar_ascii_check_ignores_rune_caption_but_keeps_app_close() {
     with_app_close.push(serde_json::json!({"key": "app-close", "label": "Close"}));
     assert_eq!(reader_ar_visible_text(&with_app_close, "Grimoire"), "الإعدادات Close");
 }
+
+#[test]
+fn automatic_download_gallery() {
+    let root = std::env::temp_dir().join("rune-locker-shots");
+    fs::create_dir_all(&root).unwrap();
+    type Scene = (&'static str, fn(&mut State));
+    let scenes: [Scene; 6] = [
+        ("01-account-sync-switch", settings::locker_scene),
+        ("02-account-sync-low-space", |s| {
+            settings::locker_scene(s);
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.cloud
+                .as_mut()
+                .unwrap()
+                .book_locker
+                .as_mut()
+                .unwrap()
+                .auto_download_low_space = Some(true);
+        }),
+        ("03-book-downloading", |s| {
+            book_detail::scene_remote(s);
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            let locker = m.cloud.as_mut().unwrap().book_locker.as_mut().unwrap();
+            locker.files.values_mut().next().unwrap().transfer =
+                Some(grimoire_core::BookLockerFileTransfer::Downloading);
+        }),
+        ("04-book-ready", |s| book_detail::audit_scene(s, "en", "")),
+        ("account-compact-dark", settings::locker_scene),
+        ("library-compact-dark", |s| book_detail::audit_scene(s, "en", "")),
+    ];
+    for (name, scene) in scenes {
+        let mut state = State::default();
+        scene(&mut state);
+        state.collapsed = name.ends_with("-compact-dark");
+        let png = root.join(format!("{name}.png"));
+        crate::desktop()
+            .with_state(state)
+            .args(
+                [
+                    "--theme",
+                    if name.ends_with("-compact-dark") { "dark" } else { "light" },
+                    "--size",
+                    "1280x920",
+                    "--scale",
+                    "1",
+                    "--settle",
+                    "--snap",
+                    png.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .try_run()
+            .unwrap();
+        assert!(fs::metadata(png).unwrap().len() > 10000);
+    }
+}

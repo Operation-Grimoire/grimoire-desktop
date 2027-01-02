@@ -55,13 +55,21 @@ internal class DesktopSync(
         database, library, lockers,
         session = { accounts.session.value },
         unlocked = { model.state.value.hiddenShelvesUnlocked },
+        online = { networkEnabled.get() && !model.state.value.offline },
         changed = { scheduler.nudged() },
         uploadAsked = { scheduler.uploadAsked() },
         published = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
     )
 
-    suspend fun downloadAndRead(key: io.grimoire.reading.NovelKey, tap: ReaderModel.LockerTap = model.lockerTap()): Boolean =
-        books.downloadSource(key) { valid -> model.openLockerBook(key, tap, valid) }
+    suspend fun downloadAndRead(key: io.grimoire.reading.NovelKey, tap: ReaderModel.LockerTap = model.lockerTap()): Boolean {
+        return if (key.sourceId != 0L) books.downloadSource(key) { valid -> model.openLockerBook(key, tap, valid) }
+        else {
+            val owner = accounts.session.value ?: return false
+            books.download(key.url).also { done ->
+                if (done) model.openLockerBook(key, tap) { accounts.session.value === owner && library.hasBookText(key) }
+            }
+        }
+    }
 
     private val scheduler: SyncScheduler = SyncScheduler(
         accounts,
@@ -177,16 +185,29 @@ internal class DesktopSync(
         }
         launch {
             model.state.map { it.hiddenShelvesUnlocked to it.hiddenShelfPinConfigured }
-                .distinctUntilChanged().collect { extensions.changed(true) }
+                .distinctUntilChanged().collect {
+                    books.touched()
+                    extensions.changed(true)
+                }
         }
         launch {
             var previous = accounts.session.value
             accounts.session.collect { next ->
                 if (previous?.accountId != next?.accountId) model.accountChanged()
-                if (previous !== next) books.reset()
+                if (previous !== next) {
+                    books.reset()
+                    if (next != null) books.downloads.wake()
+                }
                 previous = next
             }
         }
+        launch { books.downloads.run() }
+        launch {
+            model.state.map { it.offline }.distinctUntilChanged().collect {
+                if (it) books.downloads.stop(false) else books.downloads.wake()
+            }
+        }
+        launch { scheduler.status.collect { if (it is SyncStatus.Failed) books.downloads.wake() } }
         launch { scheduler.synced.collect { reconcileHiddenLock() } }
         launch { scheduler.synced.collect { learnWriters() } }
         nudges?.let {
@@ -231,6 +252,7 @@ internal class DesktopSync(
         presence.activity()
         nudges?.networkReturned()
         scheduler.networkReturned()
+        books.downloads.wake()
     }
 
     /** A novel of the library was opened. See [SyncScheduler.opened]. */

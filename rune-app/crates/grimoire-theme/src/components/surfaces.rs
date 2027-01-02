@@ -607,7 +607,7 @@ impl ProgressBar {
             .w_full()
             .h(self.height)
             .radius(self.height / 2.)
-            .fill(c.control_bg_hover)
+            .fill(c.control_border_hover)
             .clip_rounded(self.height / 2.);
         let bar = el()
             .h_full()

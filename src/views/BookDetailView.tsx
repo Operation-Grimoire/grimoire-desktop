@@ -292,7 +292,7 @@ export function BookDetailView({
   const numbered = book?.chapters?.length && book.chapters.every((ch, index) => ch.url === `${book.novelUrl}/${index}`);
   const whole = Boolean(book && book.sourceId !== "0" &&
     (book.sourceOriginal || lockerFile?.local || lockerFile?.inCloud || (sourceInfo ? sourceInfo.epub : numbered)));
-  const remote = whole && lockerFile?.inCloud && !lockerFile.local && !book?.downloadedCount;
+  const remote = lockerFile?.inCloud && !lockerFile.local && !book?.downloadedCount;
   const needsEpub = whole && !remote && !book?.downloadedCount;
   const legacy = Boolean(whole && book?.downloadedCount && !book.sourceOriginal);
   const lockerAction = lockerStatus && lockerFile && locker
@@ -300,25 +300,32 @@ export function BookDetailView({
   const bookFileRequest = (
     method: "bookLockerDownload" | "bookLockerDelete" | "bookLockerUploadAgain" | "deleteSourceDownload",
     deletion?: LocalDeletion | null,
+    open = false,
   ) => {
     if (!book) return;
     rpc<boolean | null>(method, {
       sourceId: book.sourceId,
       novelUrl: book.novelUrl,
       expectedSha256: confirmCloudDelete,
-      open: Boolean(remote && method === "bookLockerDownload"),
+      open,
       // Only the file the person was told about is deleted.
       localSha256: deletion?.sha256 ?? "",
       localSize: deletion?.size ?? 0,
     }).then((done) => {
       if (done === false && method === "bookLockerDownload") {
         window.setTimeout(() => showToast(t(downloadFailureKey(lockerFileRef.current)), "error"), 50);
+      } else if (done === false && method === "deleteSourceDownload") {
+        showToast(t("errors.generic"), "error");
       }
     }).catch((err) => showToast(String(err), "error"));
   };
   // One fresh look at the Book Locker before the last copy of a book goes: nothing is lost when it holds the same file.
   const askDeleteLocal = () => {
     if (!book) return;
+    if (book.sourceId === "0") {
+      bookFileRequest("deleteSourceDownload");
+      return;
+    }
     if (!locker || !lockerFile) {
       setDeleteLocal({ kind: "local", book: bookIdentity });
       return;
@@ -678,7 +685,7 @@ export function BookDetailView({
                   {t(refreshing ? "detail.downloading" : "bookLocker.again")}
                 </DropdownMenuItem>
               )}
-              {whole && book.downloadedCount > 0 && (
+              {(whole || (book.sourceId === "0" && lockerFile?.localMatchesCloud)) && book.downloadedCount > 0 && (
                 <DropdownMenuItem variant="destructive" disabled={state.busy || checkingCopy || Boolean(lockerFile?.transfer)}
                   onSelect={askDeleteLocal}>
                   {t("detail.deleteDownload")}
@@ -852,9 +859,9 @@ export function BookDetailView({
                       variant="primary"
                       size="lg"
                       className="max-w-full"
-                      disabled={remote ? Boolean(lockerFile?.transfer) : needsEpub ? refreshing || state.offline || !sourceInfo : !canReadTarget}
+                      disabled={remote ? state.offline || Boolean(lockerFile?.transfer && lockerFile.transfer !== "downloading") : needsEpub ? refreshing || state.offline || !sourceInfo : !canReadTarget}
                       onClick={() => {
-                        if (remote) bookFileRequest("bookLockerDownload");
+                        if (remote) bookFileRequest("bookLockerDownload", null, true);
                         else if (needsEpub) void rpc("refreshBook");
                         else if (startChapter) void rpc("read", { chapterSession: state.chapterSession, chapterUrl: startChapter.url, fromContinue: true });
                       }}
