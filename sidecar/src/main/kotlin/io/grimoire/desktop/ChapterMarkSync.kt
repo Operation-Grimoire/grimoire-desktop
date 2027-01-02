@@ -98,6 +98,7 @@ internal fun Connection.queueMarks(
     tap: ChapterMarkTap,
     anchor: () -> MonotonicAnchor? = { null },
     sourceName: (Long) -> String? = { null },
+    onMirrorWritten: () -> Unit = {},
 ): Boolean {
     val at = tap.at
     val novel = DesktopLibraryMirror.syncNovelId(book.key) ?: return false
@@ -137,6 +138,7 @@ internal fun Connection.queueMarks(
                 )
                 mirror.collect(sql, this)
                 mirror.settle(sql)
+                if (mirror.takeWritten()) onMirrorWritten()
             }
             // A later read replaces an unsent bulk unread, including an unchanged request.
             // Keep frozen batches intact and preserve the request flags on the surviving chapters.

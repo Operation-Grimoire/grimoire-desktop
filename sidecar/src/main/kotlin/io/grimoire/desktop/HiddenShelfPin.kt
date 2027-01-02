@@ -143,6 +143,9 @@ internal class HiddenShelfLock(
     /** Monotonic anchor of the running sync engine, if any. Set by [DesktopSync]. */
     @Volatile var anchor: () -> MonotonicAnchor? = { null }
 
+    /** Called after a transaction when mirror collection wrote synced state to the library. Set by [DesktopSync]. */
+    @Volatile var onLibraryWritten: suspend () -> Unit = {}
+
     /** Asks for a sync soon, once a lock is queued. Set by [DesktopSync]. */
     @Volatile var requestSync: () -> Unit = {}
 
@@ -188,9 +191,9 @@ internal class HiddenShelfLock(
         reconcile()
         val hash = derive { HiddenPin.create(pin, random) }
         val upgraded = mutex.withLock {
-            transaction {
+            transactionOutcome {
                 // Still the PIN just checked, unless a lock sync brought replaced it meanwhile.
-                if (local() != legacy) return@transaction Outcome(before = legacy.text)
+                if (local() != legacy) return@transactionOutcome Outcome(before = legacy.text)
                 save(LocalPin.Synced(hash))
                 reconcileHere(legacy.text)
             }
@@ -208,7 +211,7 @@ internal class HiddenShelfLock(
      * must lock: another device's lock was taken. A failure is reported, and the PIN here keeps working.
      */
     suspend fun reconcile(): Boolean = try {
-        mutex.withLock { transaction { reconcileHere(local().text) } }.also { it.after() }.relock
+        mutex.withLock { transactionOutcome { reconcileHere(local().text) } }.also { it.after() }.relock
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
@@ -216,10 +219,19 @@ internal class HiddenShelfLock(
         false
     }
 
-    private class Outcome(val before: String?, val after: String? = before, val relock: Boolean = false, val queued: Boolean = false)
+    private class Outcome(
+        val before: String?,
+        val after: String? = before,
+        val relock: Boolean = false,
+        val queued: Boolean = false,
+        val written: Boolean = false,
+    ) {
+        fun withWritten(): Outcome = if (written) this else Outcome(before, after, relock, queued, written = true)
+    }
 
-    private fun Outcome.after() {
+    private suspend fun Outcome.after() {
         if (before != after) pinChanged(before, after)
+        if (written) onLibraryWritten()
         if (queued) requestSync()
     }
 
@@ -231,7 +243,7 @@ internal class HiddenShelfLock(
      */
     private suspend fun change(lock: HiddenLock, allowed: (LocalPin) -> Unit) {
         val outcome = mutex.withLock {
-            transaction {
+            transactionOutcome {
                 val before = local()
                 allowed(before)
                 val view = sync.hiddenLockView()
@@ -328,7 +340,7 @@ internal class HiddenShelfLock(
         }
     }
 
-    private suspend fun <T> transaction(block: suspend Here.() -> T): T {
+    private suspend fun transactionOutcome(block: suspend Here.() -> Outcome): Outcome {
         // Collect earlier library changes before queuing a lock advances lastQueued.
         // Otherwise an older opening, read/unread mark or reading place takes the PIN's
         // later time and can overrule newer reading on another device.
@@ -340,9 +352,10 @@ internal class HiddenShelfLock(
             reconcileOnCollect = false,
             releaseHeldOnCollect = false,
         )
-        return SqlSyncStore(database, mirror).transactionWithSql { sql, sync ->
+        val outcome = SqlSyncStore(database, mirror).transactionWithSql { sql, sync ->
             Here(sql, sync).block()
         }
+        return if (mirror.takeWritten()) outcome.withWritten() else outcome
     }
 
     private suspend fun <T> derive(work: () -> T): T = withContext(Dispatchers.Default) { work() }

@@ -1515,7 +1515,11 @@ class DesktopLibraryMirror(
             }
             if (open != null) queueOpen(nothing.copy(category = open), last)
             // A book that comes in, or back with Undo, follows the account's place at the next complete pull, unless it said otherwise.
-            if (entering || returning) pulledResumes += id
+            // Persist in Pending as well so an auxiliary mirror collecting before the pull does not lose it.
+            if (entering || returning) {
+                pulledResumes += id
+                Pending.add(sql, id)
+            }
             if (entering) {
                 if (settled()) resume(id, key, null, at, signIn = SignIns.has(sql, key.sourceId, key.url)) else if (opened(key).isNotEmpty()) later(RESUME, key, null)
             }

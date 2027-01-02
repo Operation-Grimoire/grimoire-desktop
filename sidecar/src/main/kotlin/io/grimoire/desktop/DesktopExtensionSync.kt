@@ -218,19 +218,20 @@ internal class DesktopExtensionSync(
         private val tickets = List(count) { binding?.takeIf { it.enabled }?.engine?.captureExtensionAction() }
         fun commit(edits: List<CatalogEdit>, write: (Connection) -> Unit) {
             require(edits.size <= count)
+            var written = false
             runBlocking {
                 val activeBinding = binding
-                val txStore = if (activeBinding != null && edits.isNotEmpty()) {
+                val mirror = if (activeBinding != null && edits.isNotEmpty()) {
                     // Collect earlier library changes before queuing extension edits advances lastQueued.
-                    val mirror = DesktopLibraryMirror(
+                    DesktopLibraryMirror(
                         clock = clock,
                         anchor = { activeBinding.engine.monotonicAnchor },
                         sourceName = model::resolveSourceName,
                         reconcileOnCollect = false,
                         releaseHeldOnCollect = false,
                     )
-                    SqlSyncStore(DesktopSyncDatabase(library), mirror)
-                } else store
+                } else null
+                val txStore = if (mirror != null) SqlSyncStore(DesktopSyncDatabase(library), mirror) else store
                 txStore.transactionWithSql { sql, tx ->
                     check(binding === active) { "Account changed" }
                     val valid = binding?.switchGeneration == switchGeneration
@@ -239,7 +240,9 @@ internal class DesktopExtensionSync(
                         edit.enqueue(sql, tx, tickets[index].takeIf { valid }, clock, binding.engine.monotonicAnchor)
                     }
                 }
+                written = mirror?.takeWritten() == true
             }
+            if (written) model.publishSyncedLibrary()
             changed(true)
         }
     }

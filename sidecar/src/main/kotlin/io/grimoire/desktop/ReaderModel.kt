@@ -2426,7 +2426,9 @@ class ReaderModel(
         asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap = library.markTap((asked + chapters).map { it.novel }, now)) =
         withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
-            library.markChapters(chapters, read, tap.at, asked, tap) { context.ensureActive() }
+            var mirrorWritten = false
+            library.markChapters(chapters, read, tap.at, asked, tap, onMirrorWritten = { mirrorWritten = true }) { context.ensureActive() }
+            if (mirrorWritten) publishSyncedLibrary()
         }
 
     private fun markAction(keys: List<NovelKey>, block: suspend (ChapterMarkTap) -> Unit) {

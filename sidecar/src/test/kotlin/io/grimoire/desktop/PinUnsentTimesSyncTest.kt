@@ -529,4 +529,75 @@ class PinUnsentTimesSyncTest {
         assertTrue("/c/1" in desktop.library.book(key)!!.readChapters)
         assertTrue("/c/1" in phone.library.book(key)!!.readChapters)
     }
+
+    @Test fun reAddingBookBeforePinStillFollowsAccountPlaceAfterPull() {
+        now = System.currentTimeMillis()
+        val service = FakeSyncService { now }
+        val desktop = Peer(service)
+        val phone = Peer(service)
+        val key = novelKey()
+        val novel = novelId(key)
+
+        desktop.saveNovel(key, 1..5)
+        phone.saveNovel(key, 1..5)
+        desktop.open(1, key, at = now)
+        desktop.syncAndReconcile()
+        phone.syncAndReconcile()
+
+        // Desktop removes the book and syncs while Phone later opens chapter 5.
+        now += 1_000L
+        desktop.library.favorite(key, false)
+        desktop.syncAndReconcile()
+
+        now += 2_000L
+        runBlocking {
+            phone.engine.queue(SyncEdit.PutResume(novel, chapterId(key, "/c/5"), chapterTitle = "Chapter 5", chapterNumber = 5.0, knownRead = false))
+        }
+        phone.syncAndReconcile()
+
+        // Desktop re-adds the book (Undo) and sets its first PIN before the next sync.
+        now += 2_000L
+        desktop.library.favorite(key, true)
+        runBlocking { desktop.lock.create("2468") }
+
+        // The pending follow survived the auxiliary mirror collection in Pending.
+        val pending = runBlocking { desktop.database.transaction { Pending.all(it) } }
+        assertTrue("Re-added book should remain in Pending for followAccount", novel in pending)
+
+        // At the next complete pull on Desktop's long-lived mirror, Continue follows the account's chapter 5.
+        desktop.syncAndReconcile()
+        assertEquals("/c/5", desktop.continueUrl(key))
+    }
+
+    @Test fun pinCollectionNotifiesWhenMirrorWritesToLibrary() {
+        now = System.currentTimeMillis()
+        val service = FakeSyncService { now }
+        val desktop = Peer(service)
+        val phone = Peer(service)
+        val key = novelKey()
+
+        // Desktop initially lists only chapters 1..2; Phone lists 1..5 and marks chapter 3 read.
+        desktop.saveNovel(key, 1..2)
+        phone.saveNovel(key, 1..5)
+        desktop.syncAndReconcile()
+        phone.syncAndReconcile()
+
+        now += 1_000L
+        phone.finishInReader(3, key, at = now)
+        phone.syncAndReconcile()
+        desktop.syncAndReconcile()
+        assertFalse("/c/3" in desktop.library.book(key)!!.readChapters)
+
+        // Desktop refreshes its chapter list to include chapter 3, leaving a CHAPTERS note in sync_changes.
+        now += 1_000L
+        val refreshed = (1..5).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+        desktop.library.remember(key, Novel(key.url, "Novel", Language.EN, initialized = true), refreshed)
+
+        var published = 0
+        desktop.lock.onLibraryWritten = { published++ }
+        runBlocking { desktop.lock.create("2468") }
+
+        assertTrue("/c/3" in desktop.library.book(key)!!.readChapters)
+        assertEquals("Auxiliary PIN collection must notify the UI when the mirror writes to the library", 1, published)
+    }
 }

@@ -2590,7 +2590,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * device made before now and sends later does not undo it.
      */
     @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long,
-        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap? = null, beforeCommit: () -> Unit = {}) {
+        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap? = null,
+        onMirrorWritten: () -> Unit = {}, beforeCommit: () -> Unit = {}) {
         if (closed || chapters.isEmpty() && asked.isEmpty()) return
         val request = tap ?: markTap((asked + chapters).map { it.novel }, now)
         val requested = asked
@@ -2621,7 +2622,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.rememberAbsent(request, novel, keys, read)
                     return@forEach
                 }
-                if (db.queueMarks(original, keys, read, request, syncAnchor, sourceName)) {
+                if (db.queueMarks(original, keys, read, request, syncAnchor, sourceName, onMirrorWritten)) {
                     captured += novel
                     return@forEach
                 }
